@@ -3204,7 +3204,7 @@ export default function InvoiceDetail() {
                         <tr>
                           <th className="px-4 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">Product</th>
                           <th className="px-4 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">SKU</th>
-                          <th className="px-4 py-3 text-right text-xs font-semibold text-gray-700 uppercase tracking-wider">Purchase Price</th>
+                          <th className="px-4 py-3 text-right text-xs font-semibold text-gray-700 uppercase tracking-wider">Sell / Cost</th>
                           <th className="px-4 py-3 text-center text-xs font-semibold text-gray-700 uppercase tracking-wider">Quantity</th>
                           <th className="px-4 py-3 text-right text-xs font-semibold text-gray-700 uppercase tracking-wider">Unit Price</th>
                           <th className="px-4 py-3 text-right text-xs font-semibold text-gray-700 uppercase tracking-wider">Total</th>
@@ -3287,9 +3287,27 @@ export default function InvoiceDetail() {
                                         );
                                       }
                                       const hasValidSellingPrice = !Number.isNaN(rawSelling) && rawSelling > 0;
-                                      const displayVal = hasValidSellingPrice ? rawSelling : rawPurchase;
-                                      if (!Number.isNaN(displayVal) && !showPurchasePrice) return <span className="text-sm text-gray-400">•••</span>;
-                                      return <span className="text-sm text-gray-900">{Number.isNaN(displayVal) ? '—' : `₹${formatNumber(displayVal)}`}</span>;
+                                      const hasValidPurchasePrice = !Number.isNaN(rawPurchase) && rawPurchase > 0;
+                                      const hasAnyRef = hasValidSellingPrice || hasValidPurchasePrice;
+                                      if (hasAnyRef && !showPurchasePrice) {
+                                        return <span className="text-sm text-gray-400">•••</span>;
+                                      }
+                                      if (!hasAnyRef) return <span className="text-sm text-gray-900">—</span>;
+                                      return (
+                                        <div
+                                          className="inline-flex px-2 py-1 bg-blue-50 rounded-md border border-blue-200 text-left"
+                                          title={hasValidSellingPrice ? (hasValidPurchasePrice ? 'Selling & cost' : 'Selling Price') : 'Purchase Price (cost)'}
+                                        >
+                                          <div className="flex flex-col gap-0.5 items-end">
+                                            {hasValidSellingPrice && (
+                                              <span className="text-xs font-medium text-blue-700">Sell: ₹{formatNumber(rawSelling)}</span>
+                                            )}
+                                            {hasValidPurchasePrice && (
+                                              <span className="text-xs font-medium text-blue-600">Cost: ₹{formatNumber(rawPurchase)}</span>
+                                            )}
+                                          </div>
+                                        </div>
+                                      );
                                     })()}
                                   </td>
                                   <td className="px-4 py-4">
@@ -3408,43 +3426,28 @@ export default function InvoiceDetail() {
                                             setCheckoutPriceErrors(newErrors);
                                           }
 
-                                          // Apply price to all items in group (auto-fill) unless they have been explicitly overridden
+                                          // Keep SKU (expanded) prices in sync with the parent price.
+                                          // If the parent price changes, it becomes the single source of truth for all rows in the group.
                                           const newPrices = { ...checkoutPrices };
-                                          const oldParentPrice = parentPrice; // Store old parent price before update
                                           group.items.forEach((item) => {
-                                            const currentItemPrice = checkoutPrices[item.id];
-                                            const originalItemPrice = (item.manual_unit_price || item.unit_price || '0').toString();
+                                            newPrices[item.id] = newPrice;
 
-                                            // Update item price if:
-                                            // 1. It doesn't have a price set in checkoutPrices, OR
-                                            // 2. It matches the old parent price, OR
-                                            // 3. It matches the original item price (meaning it hasn't been manually overridden)
-                                            const shouldUpdate = !currentItemPrice ||
-                                              currentItemPrice === oldParentPrice ||
-                                              currentItemPrice === originalItemPrice;
-
-                                            if (shouldUpdate) {
-                                              newPrices[item.id] = newPrice;
-
-                                              // Validate individual item price
-                                              const effectivePurchaseItem = item.product_name?.startsWith('Other -')
-                                                ? (parseFloat(checkoutPurchasePrices[item.id]) || undefined)
-                                                : undefined;
-                                              const itemError = validatePriceThreshold(newPrice, item, effectivePurchaseItem);
-                                              if (itemError) {
-                                                setCheckoutPriceErrors(prev => ({
-                                                  ...prev,
-                                                  [`item_${item.id} `]: itemError,
-                                                }));
-                                              } else {
-                                                setCheckoutPriceErrors(prev => {
-                                                  const updated = { ...prev };
-                                                  delete updated[`item_${item.id} `];
-                                                  return updated;
-                                                });
-                                              }
+                                            const effectivePurchaseItem = item.product_name?.startsWith('Other -')
+                                              ? (parseFloat(checkoutPurchasePrices[item.id]) || undefined)
+                                              : undefined;
+                                            const itemError = validatePriceThreshold(newPrice, item, effectivePurchaseItem);
+                                            if (itemError) {
+                                              setCheckoutPriceErrors((prev) => ({
+                                                ...prev,
+                                                [`item_${item.id} `]: itemError,
+                                              }));
+                                            } else {
+                                              setCheckoutPriceErrors((prev) => {
+                                                const updated = { ...prev };
+                                                delete updated[`item_${item.id} `];
+                                                return updated;
+                                              });
                                             }
-                                            // Otherwise, keep the manually overridden price
                                           });
                                           setCheckoutPrices(newPrices);
                                         }}
@@ -3680,7 +3683,7 @@ export default function InvoiceDetail() {
                                     </button>
                                   </div>
                                   <div className="text-right">
-                                    <span className="text-xs text-gray-500 block">Purchase Price</span>
+                                    <span className="text-xs text-gray-500 block">Sell / Cost</span>
                                     {(() => {
                                       const isCustom = firstItem.product_name?.startsWith('Other -');
                                       if (isCustom) {
@@ -3705,9 +3708,25 @@ export default function InvoiceDetail() {
                                       const rawSelling = firstItem.product_selling_price != null ? parseFloat(String(firstItem.product_selling_price)) : NaN;
                                       const rawPurchase = firstItem.product_purchase_price != null ? parseFloat(String(firstItem.product_purchase_price)) : firstItem.purchase_price != null ? parseFloat(String(firstItem.purchase_price)) : NaN;
                                       const hasValidSellingPrice = !Number.isNaN(rawSelling) && rawSelling > 0;
-                                      const displayVal = hasValidSellingPrice ? rawSelling : rawPurchase;
-                                      if (!Number.isNaN(displayVal) && !showPurchasePrice) return <span className="text-sm text-gray-400">•••</span>;
-                                      return <span className="text-sm font-medium text-gray-900">{Number.isNaN(displayVal) ? '—' : `₹${formatNumber(displayVal)}`}</span>;
+                                      const hasValidPurchasePrice = !Number.isNaN(rawPurchase) && rawPurchase > 0;
+                                      const hasAnyRef = hasValidSellingPrice || hasValidPurchasePrice;
+                                      if (hasAnyRef && !showPurchasePrice) return <span className="text-sm text-gray-400">•••</span>;
+                                      if (!hasAnyRef) return <span className="text-sm font-medium text-gray-900">—</span>;
+                                      return (
+                                        <div
+                                          className="inline-flex px-2 py-1 bg-blue-50 rounded-md border border-blue-200"
+                                          title={hasValidSellingPrice ? (hasValidPurchasePrice ? 'Selling & cost' : 'Selling Price') : 'Purchase Price (cost)'}
+                                        >
+                                          <div className="flex flex-col gap-0.5 items-end">
+                                            {hasValidSellingPrice && (
+                                              <span className="text-[11px] font-medium text-blue-700">Sell: ₹{formatNumber(rawSelling)}</span>
+                                            )}
+                                            {hasValidPurchasePrice && (
+                                              <span className="text-[11px] font-medium text-blue-600">Cost: ₹{formatNumber(rawPurchase)}</span>
+                                            )}
+                                          </div>
+                                        </div>
+                                      );
                                     })()}
                                   </div>
                                 </div>
