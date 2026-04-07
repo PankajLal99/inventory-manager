@@ -361,16 +361,26 @@ export default function Invoices() {
   const isCreditInvoice = (inv: Invoice) =>
     String(inv.invoice_type || '').toLowerCase() === 'credit' ||
     String(inv.status || '').toLowerCase() === 'credit';
-  // Profit summary (Paid − Total) for Super group footer row; bifurcate Paid vs Credit
-  const totalSum = filteredInvoices.reduce((s, inv) => s + parseAmount(inv.computed_total), 0);
-  const paidSum = filteredInvoices.reduce((s, inv) => s + parseAmount(inv.computed_paid), 0);
-  const profitSum = paidSum - totalSum;
-  const paidSumNonCredit = filteredInvoices
+  // Footer totals should exclude pending type and draft status rows.
+  const footerTotalsInvoices = filteredInvoices.filter((inv) => {
+    const type = String(inv.invoice_type || '').toLowerCase();
+    const status = String(inv.status || '').toLowerCase();
+    return type !== 'pending' && status !== 'draft';
+  });
+  // Profit summary for Super group footer row; bifurcate Paid vs Credit
+  const paidSales = footerTotalsInvoices
     .filter((inv) => !isCreditInvoice(inv))
     .reduce((s, inv) => s + parseAmount(inv.computed_paid), 0);
-  const creditDifference = filteredInvoices
+  const paidDifference = footerTotalsInvoices
+    .filter((inv) => !isCreditInvoice(inv))
+    .reduce((s, inv) => s + (parseAmount(inv.computed_paid) - parseAmount(inv.computed_total)), 0);
+  const creditDifference = footerTotalsInvoices
     .filter((inv) => isCreditInvoice(inv))
     .reduce((s, inv) => s + (parseAmount(inv.computed_paid) - parseAmount(inv.computed_total)), 0);
+  const pendingAmount = filteredInvoices
+    .filter((inv) => String(inv.invoice_type || '').toLowerCase() === 'pending')
+    .reduce((s, inv) => s + parseAmount(inv.display_total ?? inv.total), 0);
+  const combinedProfit = paidDifference + creditDifference;
 
   const buildInvoiceDetailPath = (invoiceId: number) => {
     const params = new URLSearchParams();
@@ -712,10 +722,17 @@ export default function Invoices() {
               })}
               {canSeeTotalColumn && filteredInvoices.length > 0 && (
                 <>
-                  <TableRow className="bg-gray-50 border-t border-gray-200 font-medium">
-                    <TableCell colSpan={5}>Paid (non-credit)</TableCell>
+                  <TableRow className="bg-green-50/80 border-t border-gray-200 font-medium">
+                    <TableCell colSpan={5}>Sales</TableCell>
                     <TableCell align="right" className="text-green-700">
-                      ₹{formatNumber(paidSumNonCredit)}
+                      ₹{formatNumber(paidSales)}
+                    </TableCell>
+                    <TableCell>{' '}</TableCell>
+                  </TableRow>
+                  <TableRow className="bg-gray-50 border-t border-gray-200 font-medium">
+                    <TableCell colSpan={5}>Paid Profit (Paid − Total)</TableCell>
+                    <TableCell align="right" className="text-green-700">
+                      ₹{formatNumber(paidDifference)}
                     </TableCell>
                     <TableCell>{' '}</TableCell>
                   </TableRow>
@@ -726,10 +743,17 @@ export default function Invoices() {
                     </TableCell>
                     <TableCell>{' '}</TableCell>
                   </TableRow>
+                  <TableRow className="bg-yellow-50/80 border-t border-gray-200 font-medium">
+                    <TableCell colSpan={5}>Pending</TableCell>
+                    <TableCell align="right" className="text-yellow-800">
+                      ₹{formatNumber(pendingAmount)}
+                    </TableCell>
+                    <TableCell>{' '}</TableCell>
+                  </TableRow>
                   <TableRow className="bg-gray-100 border-t-2 border-gray-300 font-semibold">
-                    <TableCell colSpan={5}> </TableCell>
+                    <TableCell colSpan={5}>Profit (Paid + Credit)</TableCell>
                     <TableCell align="right" className="text-emerald-700">
-                      ₹{formatNumber(profitSum)}
+                      ₹{formatNumber(combinedProfit)}
                     </TableCell>
                     <TableCell>{' '}</TableCell>
                   </TableRow>
@@ -808,16 +832,24 @@ export default function Invoices() {
             {canSeeTotalColumn && filteredInvoices.length > 0 && (
               <div className="rounded-lg border border-gray-200 bg-gray-50 space-y-2 px-4 py-3 text-sm font-medium">
                 <div className="flex justify-between items-center">
-                  <span className="text-gray-700">Paid (non-credit)</span>
-                  <span className="text-green-700">₹{formatNumber(paidSumNonCredit)}</span>
+                  <span className="text-gray-700">Paid (non-credit) / Sales</span>
+                  <span className="text-green-700">₹{formatNumber(paidSales)}</span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-gray-700">Paid (Paid − Total)</span>
+                  <span className="text-green-700">₹{formatNumber(paidDifference)}</span>
                 </div>
                 <div className="flex justify-between items-center">
                   <span className="text-gray-700">Credit (Paid − Total)</span>
                   <span className="text-amber-800">₹{formatNumber(creditDifference)}</span>
                 </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-gray-700">Pending</span>
+                  <span className="text-yellow-800">₹{formatNumber(pendingAmount)}</span>
+                </div>
                 <div className="flex justify-between items-center pt-2 border-t border-gray-200 font-semibold">
-                  <span className="text-gray-700"> </span>
-                  <span className="text-emerald-700">₹{formatNumber(profitSum)}</span>
+                  <span className="text-gray-700">Profit (Paid + Credit)</span>
+                  <span className="text-emerald-700">₹{formatNumber(combinedProfit)}</span>
                 </div>
               </div>
             )}
