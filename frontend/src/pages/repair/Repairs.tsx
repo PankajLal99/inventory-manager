@@ -85,8 +85,8 @@ interface RepairInvoiceItem {
 
 // Matches backend pos.models.Repair.STATUS_CHOICES
 const STATUS_OPTIONS = [
-  { value: 'received', label: 'Received' },
   { value: 'work_in_progress', label: 'Work in Progress' },
+  { value: 'received', label: 'Received' },
   { value: 'delivered', label: 'Delivered' },
   { value: 'not_repaired', label: 'Not Repaired' },
   { value: 'cancelled', label: 'Cancelled' },
@@ -262,7 +262,9 @@ export default function Repairs() {
       const response = await posApi.repair.invoices.list(params);
       return response.data;
     },
-    enabled: true,
+    // Avoid an initial unscoped fetch before repair store is resolved.
+    // Allow fetch without store only when user is actively searching.
+    enabled: Boolean(repairStore?.id) || Boolean(search.trim()) || Boolean(barcodeSearch.trim()),
     placeholderData: keepPreviousData,
     retry: false,
   });
