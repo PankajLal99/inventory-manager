@@ -343,7 +343,7 @@ export default function InvoiceDetail() {
   });
   const repairStatusOptions: { value: string; label: string }[] = repairStatusChoicesResponse?.data ?? [];
   const limitedRepairStatusOptions: { value: string; label: string; disabled?: boolean }[] = useMemo(() => {
-    const allowed = ['received', 'work_in_progress', 'delivered'] as const;
+    const allowed = ['received', 'work_in_progress', 'delivered', 'not_repaired'] as const;
     const allowedSet = new Set<string>(allowed);
     const byValue = new Map<string, { value: string; label: string }>(repairStatusOptions.map((o) => [o.value, o]));
 
@@ -882,12 +882,14 @@ export default function InvoiceDetail() {
     const inv = invoice?.data;
     if (showCheckoutModal && inv?.repair) {
       const hasProducts = Array.isArray(inv.items) && inv.items.length > 0;
+      const pendingAllowed = new Set(['received', 'not_repaired']);
+      const currentPending = (checkoutRepairStatus || inv.repair.status || '').trim();
       const initialStatus = checkoutInvoiceType === 'pending'
-        ? (hasProducts ? 'work_in_progress' : 'received')
+        ? (hasProducts ? 'work_in_progress' : (pendingAllowed.has(currentPending) ? currentPending : 'received'))
         : inv.repair.status;
       setCheckoutRepairStatus(initialStatus);
     }
-  }, [showCheckoutModal, checkoutInvoiceType, invoice?.data?.repair?.status, invoice?.data?.items?.length]);
+  }, [showCheckoutModal, checkoutInvoiceType, checkoutRepairStatus, invoice?.data?.repair?.status, invoice?.data?.items?.length]);
 
   // Prefill repair delivery date from existing value (do not auto-set to today)
   useEffect(() => {
@@ -1067,8 +1069,11 @@ export default function InvoiceDetail() {
   const isPending = inv.invoice_type === 'pending' && inv.status === 'draft';
   const isDraftPendingCheckout = inv.status === 'draft' && checkoutInvoiceType === 'pending';
   const hasProductsInCheckout = Array.isArray(inv.items) && inv.items.length > 0;
+  const pendingAllowedStatus = new Set(['received', 'not_repaired']);
   const forcedPendingRepairStatus = checkoutInvoiceType === 'pending'
-    ? (hasProductsInCheckout ? 'work_in_progress' : 'received')
+    ? (hasProductsInCheckout
+      ? 'work_in_progress'
+      : (pendingAllowedStatus.has((checkoutRepairStatus || '').trim()) ? (checkoutRepairStatus || '').trim() : 'received'))
     : '';
   const effectiveCheckoutRepairStatus = (checkoutRepairStatus || inv.repair?.status || '').trim();
   const shouldShowCheckoutDeliveryDate =
@@ -1332,12 +1337,33 @@ export default function InvoiceDetail() {
     const freshInv = freshInvoice?.data;
     const submitRepairStatus =
       checkoutInvoiceType === 'pending'
-        ? ((freshInv?.items?.length ?? 0) > 0 ? 'work_in_progress' : 'received')
+        ? (
+            (freshInv?.items?.length ?? 0) > 0
+              ? 'work_in_progress'
+              : (pendingAllowedStatus.has((checkoutRepairStatus || '').trim()) ? (checkoutRepairStatus || '').trim() : 'received')
+          )
         : (
             checkoutInvoiceType !== freshInv?.invoice_type
               ? 'delivered'
               : ((checkoutRepairStatus || '').trim() || (freshInv?.repair?.status || '').trim())
           );
+
+    const canSavePendingNotRepairedWithoutItems =
+      !!freshInv?.repair && checkoutInvoiceType === 'pending' && submitRepairStatus === 'not_repaired';
+
+    if ((!freshInv?.items || freshInv.items.length === 0) && canSavePendingNotRepairedWithoutItems) {
+      try {
+        await posApi.repair.updateStatus(invoiceId, { repair_status: 'not_repaired' });
+        await posApi.repair.update(invoiceId, { delivery_date: null });
+        await queryClient.invalidateQueries({ queryKey: ['invoice', invoiceId] });
+        queryClient.invalidateQueries({ queryKey: ['repair-invoices'] });
+        setShowCheckoutModal(false);
+        return;
+      } catch (error: any) {
+        alert(error?.response?.data?.error || error?.response?.data?.message || 'Failed to save repair status');
+        return;
+      }
+    }
 
     if (!freshInv?.items || freshInv.items.length === 0) {
       alert('Invoice has no items');
@@ -4485,6 +4511,24 @@ export default function InvoiceDetail() {
                 onChange={(e) => {
                   const newType = e.target.value as 'cash' | 'upi' | 'pending' | 'mixed' | 'credit';
 
+                  // Allow switching back to pending even when products are removed.
+                  // Product/line-total guards are only for checkout types.
+                  if (newType === 'pending') {
+                    setCheckoutInvoiceType(newType);
+                    setCheckoutCashAmount('');
+                    setCheckoutUpiAmount('');
+                    if (inv?.repair) {
+                      const hasProducts = Array.isArray(inv.items) && inv.items.length > 0;
+                      const currentPendingStatus = (checkoutRepairStatus || inv.repair.status || '').trim();
+                      const pendingStatusToSet = hasProducts
+                        ? 'work_in_progress'
+                        : (currentPendingStatus === 'not_repaired' ? 'not_repaired' : 'received');
+                      setCheckoutRepairStatus(pendingStatusToSet);
+                      setCheckoutDeliveryDate('');
+                    }
+                    return;
+                  }
+
                   // Guard invoice type changes: invoice must have products and each line total must be > 0.
                   const currentItems = Array.isArray(inv?.items) ? inv.items : [];
                   if (currentItems.length === 0) {
@@ -4547,20 +4591,15 @@ export default function InvoiceDetail() {
                     setCheckoutUpiAmount('');
                   }
 
-                  // Auto-update repair status to 'delivered' when changing to a checkout type
-                  if (inv?.repair && newType !== 'pending') {
+                  // Auto-update repair status to 'delivered' when changing to a checkout type.
+                  // (pending is handled in the early-return block above)
+                  if (inv?.repair) {
                     const statusToSet = 'delivered';
                     setCheckoutRepairStatus(statusToSet);
                     // Prefill delivery date to today (UI only). Do NOT auto-save because user may switch back to pending.
                     const existingDeliveryDate = inv.repair.delivery_date ? String(inv.repair.delivery_date).slice(0, 10) : '';
                     const today = new Date().toISOString().slice(0, 10);
                     setCheckoutDeliveryDate(existingDeliveryDate || today);
-                  } else if (inv?.repair && newType === 'pending') {
-                    const hasProducts = Array.isArray(inv.items) && inv.items.length > 0;
-                    const pendingStatusToSet = hasProducts ? 'work_in_progress' : 'received';
-                    setCheckoutRepairStatus(pendingStatusToSet);
-                    // If switching back to pending, clear any prefilled delivery date (it should not be saved in pending flow).
-                    setCheckoutDeliveryDate('');
                   }
                 }}
                 className="w-full font-semibold border-2 border-blue-300 hover:border-blue-400 cursor-pointer bg-white"
@@ -4700,15 +4739,15 @@ export default function InvoiceDetail() {
                         }
                       }}
                       className="w-full"
-                      disabled={checkoutInvoiceType === 'pending'}
                     >
                       {limitedRepairStatusOptions
                         .filter((opt) => {
-                          // For pending invoice type, status is frozen:
-                          // - work_in_progress when products exist
-                          // - received when there are no products
+                          // For pending invoice type:
+                          // - with products: only work_in_progress
+                          // - without products: received / not_repaired
                           if (checkoutInvoiceType === 'pending') {
-                            return opt.value === forcedPendingRepairStatus;
+                            if (hasProductsInCheckout) return opt.value === 'work_in_progress';
+                            return opt.value === 'received' || opt.value === 'not_repaired';
                           }
                           // When invoice type is NOT pending, only Delivered can be selected.
                           return opt.value === 'delivered';
@@ -4851,7 +4890,10 @@ export default function InvoiceDetail() {
                   }
 
                   const payload: { items: any[]; delivery_date?: string | null; repair_status?: string } = { items };
-                  const submitRepairStatus = (checkoutRepairStatus || freshInv?.repair?.status || '').trim();
+                  const submitRepairStatus =
+                    checkoutInvoiceType === 'credit'
+                      ? 'delivered'
+                      : (checkoutRepairStatus || freshInv?.repair?.status || '').trim();
                   const canSubmitDeliveryDate =
                     submitRepairStatus === 'done' ||
                     submitRepairStatus === 'delivered';
@@ -4874,7 +4916,10 @@ export default function InvoiceDetail() {
                   checkoutMutation.isPending ||
                   markCreditMutation.isPending ||
                   checkoutInvoiceType === 'credit' ||
-                  (!inv?.items || inv.items.length === 0)
+                  (
+                    (!inv?.items || inv.items.length === 0) &&
+                    !(inv?.repair && checkoutInvoiceType === 'pending' && (checkoutRepairStatus || inv.repair?.status || '').trim() === 'not_repaired')
+                  )
                 }
                 className="w-full sm:w-auto"
               >
