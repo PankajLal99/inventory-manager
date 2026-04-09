@@ -96,16 +96,16 @@ const STATUS_FILTER_OPTIONS = STATUS_OPTIONS.filter((status) =>
 );
 
 const STATUS_ORDER: string[] = [
-  'received',
   'work_in_progress',
+  'received',
   'delivered',
   'not_repaired',
 ];
 
-// Row order: when sorting table rows by status, received first, WIP second, not_repaired at the end
+// Row order: when sorting table rows by status, WIP first, received second, not_repaired at the end
 const ROW_STATUS_ORDER: string[] = [
-  'received',
   'work_in_progress',
+  'received',
   'delivered',
   'not_repaired',
 ];
@@ -749,7 +749,7 @@ export default function Repairs() {
                       <span className="text-gray-600 block text-xs">Invoice Number</span>
                       <span className="font-medium">{selectedInvoice.invoice_number}</span>
                     </div>
-                    {selectedInvoice.customer_group_name !== 'REPAIR' && (
+                    {!['REPAIR', 'NO GROUP'].includes((selectedInvoice.customer_group_name || '').toUpperCase()) && (
                       <div>
                         <span className="text-gray-600 block text-xs">Customer</span>
                         <span className="font-medium">{selectedInvoice.customer_name || 'N/A'}</span>

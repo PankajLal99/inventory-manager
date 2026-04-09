@@ -18,6 +18,7 @@ import {
   Box,
   Barcode as BarcodeIcon,
   Camera,
+  X,
 } from 'lucide-react';
 import { formatNumber, getProductNameColor } from '../../lib/utils';
 import Input from '../../components/ui/Input';
@@ -140,6 +141,14 @@ export default function Search() {
       if (type !== 'product') params.type = type;
       setSearchParams(params);
     }
+  };
+
+  const handleClearSearch = () => {
+    setInputValue('');
+    setDebouncedQuery('');
+    const params: any = {};
+    if (searchType !== 'product') params.type = searchType;
+    setSearchParams(params);
   };
 
   const handleBarcodeScan = async (barcode: string) => {
@@ -266,9 +275,20 @@ export default function Search() {
               placeholder="Search products, customers, invoices, SKUs, barcodes..."
               value={inputValue}
               onChange={(e) => setInputValue(e.target.value)}
-              className="pl-12 pr-4 py-3 text-lg"
+              className="pl-12 pr-12 py-3 text-lg"
               autoFocus
             />
+            {inputValue.trim() && (
+              <button
+                type="button"
+                onClick={handleClearSearch}
+                className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 rounded-md text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors"
+                aria-label="Clear search"
+                title="Clear"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
           </div>
           <Button
             type="button"
@@ -414,11 +434,35 @@ export default function Search() {
                         const val = Number(s.selling_price_value ?? 0) || 0;
                         return val > max ? val : max;
                       }, 0);
+                      const maxPurchasePriceFromBreakdown = breakdown.reduce((max: number, s: any) => {
+                        const raw = s.purchase_price_value ?? s.purchase_price ?? s.price;
+                        const cleaned = typeof raw === 'string' ? raw.replace(/[^0-9.-]/g, '') : raw;
+                        const val = Number(cleaned);
+                        if (Number.isNaN(val)) return max;
+                        return val > max ? val : max;
+                      }, 0);
+                      const parsedSellingPrice = Number(item.selling_price);
+                      const parsedPurchasePrice = Number(item.purchase_price);
+                      const hasSellingPrice =
+                        item.selling_price !== null &&
+                        item.selling_price !== undefined &&
+                        item.selling_price !== '' &&
+                        !Number.isNaN(parsedSellingPrice);
+                      const hasPurchasePrice =
+                        item.purchase_price !== null &&
+                        item.purchase_price !== undefined &&
+                        item.purchase_price !== '' &&
+                        !Number.isNaN(parsedPurchasePrice);
                       // Top-right price should prefer max selling price from all purchase rows.
                       const price = maxSellingPriceFromBreakdown > 0
                         ? maxSellingPriceFromBreakdown
-                        : (item.selling_price && item.selling_price > 0 ? item.selling_price : (item.purchase_price || null));
-                      const priceDisplay = price ? `₹${formatNumber(price)}` : 'N/A';
+                        : (
+                            hasSellingPrice
+                              ? parsedSellingPrice
+                              : (hasPurchasePrice ? parsedPurchasePrice : (maxPurchasePriceFromBreakdown > 0 ? maxPurchasePriceFromBreakdown : null))
+                          );
+                      const hasPrice = price !== null && price !== undefined;
+                      const priceDisplay = hasPrice ? `₹${formatNumber(price)}` : 'N/A';
 
                       // Warehouse + Available = sum of (Whse + Shop Qty) from table so total matches the breakdown
                       const totalFromTable = breakdown.reduce(
@@ -438,7 +482,7 @@ export default function Search() {
                         <div
                           key={idx}
                           onClick={() => navigate(`/products/${item.id}`)}
-                          className="p-4 bg-white border border-gray-200 rounded-lg hover:border-blue-500 hover:shadow-md transition-all cursor-pointer group"
+                          className="p-3 bg-white border border-gray-200 rounded-lg hover:border-blue-500 hover:shadow-md transition-all cursor-pointer group"
                         >
                           <div className="flex items-start justify-between gap-4">
                             <div className="flex-1 min-w-0">
@@ -476,18 +520,18 @@ export default function Search() {
                               </div>
 
                             </div>
-                            <div className="flex flex-col items-end gap-2 flex-shrink-0 pt-0.5">
-                              {price && (
+                            <div className="flex flex-col items-end gap-1 flex-shrink-0 pt-0.5">
+                              <div className="flex items-center gap-3">
                                 <div className="text-right">
-                                  <div className="text-2xl font-bold text-green-600 group-hover:text-green-700 leading-none">
+                                  <div className={`text-xl font-bold leading-none ${hasPrice ? 'text-green-600 group-hover:text-green-700' : 'text-gray-400 group-hover:text-gray-500'}`}>
                                     {priceDisplay}
                                   </div>
                                 </div>
-                              )}
-                              <div className="text-right">
-                                <div className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-0.5">Warehouse + Available</div>
-                                <div className="text-xl font-bold text-green-600 group-hover:text-green-700 leading-none">
-                                  {warehousePlusAvailable}
+                                <div className="text-right">
+                                  <div className="text-[10px] font-bold text-gray-400 uppercase tracking-wider leading-none">QTY</div>
+                                  <div className="text-xl font-bold text-indigo-600 group-hover:text-indigo-700 leading-none">
+                                    {warehousePlusAvailable}
+                                  </div>
                                 </div>
                               </div>
                               <ExternalLink className="h-4 w-4 text-gray-400 group-hover:text-blue-600 transition-colors mt-auto" />
