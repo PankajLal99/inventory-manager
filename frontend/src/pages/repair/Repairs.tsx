@@ -898,13 +898,13 @@ export default function Repairs() {
                   </Badge>
                   {hasGroupDateSelector && (
                     <div className="ml-auto flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
-                      <span className="text-xs text-gray-500 whitespace-nowrap">Date (repair or delivery)</span>
+                      <span className="text-xs text-gray-500 whitespace-nowrap">Delivery date</span>
                       <input
                         type="date"
                         value={selectedGroupDate}
                         onChange={(e) => setGroupDateFilters((prev) => ({ ...prev, [group.status]: e.target.value }))}
                         className="h-8 rounded-md border border-gray-200 px-2 text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                        aria-label={`Filter ${group.label} by repair or delivery date`}
+                        aria-label={`Filter ${group.label} by delivery date`}
                       />
                     </div>
                   )}
@@ -977,26 +977,28 @@ export default function Repairs() {
                               <div className="text-gray-900 text-xs font-medium truncate" title={invoice.customer_name || 'Walk-in Customer'}>
                                 {invoice.customer_name || 'Walk-in'}
                               </div>
-                              {invoice.customer_group_name && (
-                                <div className="mt-0.5">
-                                  <span className="inline-flex items-center rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-blue-700">
+                              <div className="mt-0.5 flex items-center gap-1.5 min-w-0">
+                                {invoice.repair?.contact_no && (
+                                  <div className="flex items-center gap-0.5 text-[11px] text-gray-600 tabular-nums min-w-0">
+                                    <Phone className="h-3 w-3 text-gray-400 shrink-0" />
+                                    <span className="truncate" title={invoice.repair.contact_no}>
+                                      {invoice.repair.contact_no}
+                                    </span>
+                                  </div>
+                                )}
+                                {invoice.customer_group_name && (
+                                  <span className="inline-flex items-center rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-blue-700 shrink-0">
                                     {invoice.customer_group_name}
                                   </span>
-                                </div>
-                              )}
-                              <div className="flex items-center gap-0.5 text-[11px] text-gray-600 tabular-nums">
-                                <Phone className="h-3 w-3 text-gray-400 shrink-0" />
-                                <span className="truncate" title={invoice.repair?.contact_no || undefined}>
-                                  {invoice.repair?.contact_no || '—'}
-                                </span>
+                                )}
                               </div>
                             </div>
                           </div>
                         </TableCell>
-                        <TableCell className="max-w-[6.5rem]">
+                        <TableCell className="max-w-[10rem] whitespace-normal">
                           <div className="flex items-center gap-1 min-w-0">
                             <Package className="h-3 w-3 text-gray-400 shrink-0" />
-                            <span className="text-gray-600 text-xs truncate" title={invoice.repair?.model_name || undefined}>
+                            <span className="text-gray-600 text-xs whitespace-normal break-words leading-4">
                               {invoice.repair?.model_name || '—'}
                             </span>
                           </div>
@@ -1132,7 +1134,9 @@ export default function Repairs() {
                   })}
                   {canSeeTotalColumn && displayedGroupItems.length > 0 && (
                     <TableRow className="bg-gray-100 border-t-2 border-gray-300 font-semibold">
-                      <TableCell colSpan={10}> </TableCell>
+                      <TableCell colSpan={10} className="text-right text-gray-700 text-xs whitespace-nowrap">
+                        Profit (Σ paid − Σ total)
+                      </TableCell>
                       <TableCell align="right" className="text-emerald-700 text-xs tabular-nums">
                         ₹{formatNumber(groupProfit)}
                       </TableCell>
@@ -1310,9 +1314,9 @@ export default function Repairs() {
                   );
                 })}
                 {canSeeTotalColumn && displayedGroupItems.length > 0 && (
-                  <div className="rounded-lg border border-gray-200 bg-gray-100 px-4 py-3 text-sm font-semibold flex justify-between items-center">
-                    <span className="text-gray-700"> </span>
-                    <span className="text-emerald-700">₹{formatNumber(groupProfit)}</span>
+                  <div className="rounded-lg border border-gray-200 bg-gray-100 px-4 py-3 text-sm font-semibold flex justify-between items-center gap-3">
+                    <span className="text-gray-700">Profit (Σ paid − Σ total)</span>
+                    <span className="text-emerald-700 tabular-nums shrink-0">₹{formatNumber(groupProfit)}</span>
                   </div>
                 )}
               </div>
