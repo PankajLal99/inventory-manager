@@ -106,12 +106,53 @@ export default function POS() {
   }
 
   const [scanQueue, setScanQueue] = useState<QueueItem[]>([]);
-  const [isProcessingQueue, setIsProcessingQueue] = useState(false);
+  const processingQueueIdsRef = useRef<Set<string>>(new Set());
+  const MAX_PARALLEL_SCAN_WORKERS = 4;
+  const queuedKnownBarcodesRef = useRef<Set<string>>(new Set());
+  const queueRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const queryClient = useQueryClient();
   const barcodeInputRef = useRef<HTMLInputElement>(null);
   const priceInputRefs = useRef<Record<number, HTMLInputElement | null>>({});
   const isTypingInPriceInput = useRef(false);
   const processingBarcodesRef = useRef<Set<string>>(new Set());
   const cartTabsRef = useRef<CartTab[]>([]);
+
+  // Keep an in-memory set of barcodes known to be in cart (or just added by queue)
+  // so queue processing doesn't need to block on cart refetch after every item.
+  useEffect(() => {
+    const nextSet = new Set<string>();
+    const currentCartData = queryClient.getQueryData(['cart', cartId]) as any;
+    const items = currentCartData?.data?.items || [];
+    for (const item of items) {
+      const scannedBarcodes = item.scanned_barcodes || [];
+      for (const bc of scannedBarcodes) {
+        const normalized = String(bc || '').trim();
+        if (normalized) nextSet.add(normalized);
+      }
+      const itemBarcode = String(item?.barcode || '').trim();
+      if (itemBarcode) nextSet.add(itemBarcode);
+    }
+    queuedKnownBarcodesRef.current = nextSet;
+  }, [cartId, queryClient]);
+
+  const scheduleQueueCartRefresh = useCallback(() => {
+    if (queueRefreshTimerRef.current) return;
+    queueRefreshTimerRef.current = setTimeout(() => {
+      if (cartId) {
+        queryClient.invalidateQueries({ queryKey: ['cart', cartId] });
+      }
+      queueRefreshTimerRef.current = null;
+    }, 250);
+  }, [cartId, queryClient]);
+
+  useEffect(() => {
+    return () => {
+      if (queueRefreshTimerRef.current) {
+        clearTimeout(queueRefreshTimerRef.current);
+        queueRefreshTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Helper to add item to queue
   const addToQueue = useCallback((barcodes: string[]) => {
@@ -159,8 +200,6 @@ export default function POS() {
       clearTimeout(handler);
     };
   }, [barcodeInput]);
-
-  const queryClient = useQueryClient();
 
   // Bulk add: parse barcodes (line or space separated)
   const parseBulkBarcodes = useCallback((text: string): string[] => {
@@ -674,15 +713,7 @@ export default function POS() {
 
   // Process the queue
   useEffect(() => {
-    const processNextItem = async () => {
-      // If already processing or no pending items, stop
-      if (isProcessingQueue) return;
-
-      const nextItem = scanQueue.find(item => item.status === 'pending');
-      if (!nextItem) return;
-
-      setIsProcessingQueue(true);
-
+    const startWorker = async (nextItem: QueueItem) => {
       // Mark as processing
       setScanQueue(prev => prev.map(item =>
         item.id === nextItem.id ? { ...item, status: 'processing' } : item
@@ -691,55 +722,18 @@ export default function POS() {
       const barcodeToScan = nextItem.code;
       let scannedBarcodeForAdd = barcodeToScan;
 
-      // Use queryClient to get the LATEST cart data directly from cache
-      // The 'cart' closure variable might be stale during rapid processing
-      const currentCartData = queryClient.getQueryData(['cart', cartId]) as any;
-      const currentItems = currentCartData?.data?.items || [];
-
-      // Check against current processing/success items in queue to prevent race conditions within the queue itself
-      // If we have another item with same code in queue that is already 'success' or 'processing', we should wait or skip?
-      // Actually, if 'success' is in queue, it means we handled it.
-      const isAlreadyProcessedInQueue = scanQueue.some(item =>
-        item.id !== nextItem.id &&
-        item.code === barcodeToScan &&
-        (item.status === 'success' || item.status === 'processing')
-      );
-
-      if (isAlreadyProcessedInQueue) {
-        setScanQueue(prev => prev.map(item =>
-          item.id === nextItem.id ? { ...item, status: 'error', message: 'Duplicate scan' } : item
-        ));
-        setIsProcessingQueue(false);
-        return;
-      }
-
       try {
-        // UI-LEVEL CHECK: Check if barcode is already in cart items (using FRESH data)
-        let alreadyInCart = false;
-        // Check both raw scan and potential variations (though raw scan is most important first)
-        for (const item of currentItems) {
-          const scannedBarcodes = item.scanned_barcodes || [];
-          if (scannedBarcodes.some((bc: string) => bc && typeof bc === 'string' && bc.trim() === barcodeToScan)) {
-            alreadyInCart = true;
-            break;
-          }
-          // Also check if the matched_barcode matches (will be done after API lookup too, but good to check here)
-          if (item.barcode === barcodeToScan) {
-            alreadyInCart = true;
-            break;
-          }
-        }
+        // Fast local check from in-memory set to avoid waiting on per-item cart refetches.
+        const alreadyInCart = queuedKnownBarcodesRef.current.has(barcodeToScan);
 
         if (alreadyInCart) {
           setScanQueue(prev => prev.map(item =>
             item.id === nextItem.id ? { ...item, status: 'success', message: 'Already in cart' } : item
           ));
-          setIsProcessingQueue(false);
           return;
         }
 
         // Check product existence and availability via API
-        // Use barcode_only=true to strictly match barcodes
         let productData = null;
 
         try {
@@ -748,12 +742,11 @@ export default function POS() {
             if (barcodeCheck.data.barcode_available === false) {
               const errorMsg = barcodeCheck.data.sold_invoice
                 ? `Sold (Inv #${barcodeCheck.data.sold_invoice})`
-                : `Sold / Unavailable`;
+                : 'Sold / Unavailable';
 
               setScanQueue(prev => prev.map(item =>
                 item.id === nextItem.id ? { ...item, status: 'error', message: errorMsg } : item
               ));
-              setIsProcessingQueue(false);
               return;
             }
             productData = barcodeCheck.data;
@@ -761,13 +754,10 @@ export default function POS() {
             scannedBarcodeForAdd = (barcodeCheck.data as any).canonical_barcode ?? barcodeCheck.data.matched_barcode ?? barcodeToScan;
           }
         } catch (err: any) {
-          // Not found as strict barcode
-          // Verify if it is really not found or some other error
           const errorMsg = err?.response?.data?.message || err?.message || 'Product not found';
           setScanQueue(prev => prev.map(item =>
             item.id === nextItem.id ? { ...item, status: 'error', message: errorMsg } : item
           ));
-          setIsProcessingQueue(false);
           return;
         }
 
@@ -775,15 +765,9 @@ export default function POS() {
           setScanQueue(prev => prev.map(item =>
             item.id === nextItem.id ? { ...item, status: 'error', message: 'Product not found' } : item
           ));
-          setIsProcessingQueue(false);
           return;
         }
 
-
-
-        // Add to cart
-        // IMPORTANT: Pass the scannedBarcode to ensure backend uses THIS specific barcode
-        // and doesn't auto-assign a new one if it's a serialized product
         const result = await processItemMutation.mutateAsync({
           product: productData.id,
           quantity: 1,
@@ -797,48 +781,72 @@ export default function POS() {
           item.id === nextItem.id ? { ...item, status: 'success', message: msg } : item
         ));
 
-        // Refetch cart to ensure next item sees correct state
-        // We do this via the global mutation onSuccess usually, but here manually awaiting
-        await queryClient.invalidateQueries({ queryKey: ['cart', cartId] });
+        queuedKnownBarcodesRef.current.add(String(barcodeToScan || '').trim());
+        queuedKnownBarcodesRef.current.add(String(scannedBarcodeForAdd || '').trim());
+        scheduleQueueCartRefresh();
 
       } catch (error: any) {
         const errorMsg = error?.response?.data?.message || error?.message || 'Failed';
         const isAlreadyInCartError =
           errorMsg?.includes('already in another cart') || errorMsg?.includes('already been scanned');
         if (isAlreadyInCartError && cartId) {
-          try {
-            await queryClient.invalidateQueries({ queryKey: ['cart', cartId] });
-            const freshCart = await queryClient.fetchQuery({ queryKey: ['cart', cartId] }) as any;
-            const items = freshCart?.data?.items || [];
-            const isInCurrentCart = [barcodeToScan, scannedBarcodeForAdd].some(bc => {
-              const b = String(bc || '').trim();
-              return b && items.some(
-                (item: any) =>
-                  (item.scanned_barcodes || []).some((x: string) => x && String(x).trim() === b)
-              );
-            });
-            if (isInCurrentCart) {
-              setScanQueue(prev => prev.map(item =>
-                item.id === nextItem.id ? { ...item, status: 'success', message: 'Already in cart' } : item
-              ));
-              await queryClient.invalidateQueries({ queryKey: ['cart', cartId] });
-              setIsProcessingQueue(false);
-              return;
-            }
-          } catch (_e) {
-            // Refetch failed, fall through to show error
+          const isAnotherCart = errorMsg?.includes('another cart');
+          if (!isAnotherCart) {
+            setScanQueue(prev => prev.map(item =>
+              item.id === nextItem.id ? { ...item, status: 'success', message: 'Already in cart' } : item
+            ));
+            queuedKnownBarcodesRef.current.add(String(barcodeToScan || '').trim());
+            queuedKnownBarcodesRef.current.add(String(scannedBarcodeForAdd || '').trim());
+            scheduleQueueCartRefresh();
+            return;
           }
         }
         setScanQueue(prev => prev.map(item =>
           item.id === nextItem.id ? { ...item, status: 'error', message: errorMsg } : item
         ));
       } finally {
-        setIsProcessingQueue(false);
+        processingQueueIdsRef.current.delete(nextItem.id);
       }
     };
 
-    processNextItem();
-  }, [scanQueue, isProcessingQueue, cartId, queryClient, strictBarcodeMode]); // Added strictBarcodeMode dependency
+    const running = processingQueueIdsRef.current.size;
+    const availableSlots = Math.max(0, MAX_PARALLEL_SCAN_WORKERS - running);
+    if (availableSlots <= 0) return;
+
+    const pendingItems = scanQueue.filter(item => item.status === 'pending');
+    if (pendingItems.length === 0) return;
+
+    const inFlightCodes = new Set(
+      scanQueue
+        .filter(item => item.status === 'processing')
+        .map(item => item.code)
+    );
+
+    let started = 0;
+    for (const nextItem of pendingItems) {
+      if (started >= availableSlots) break;
+      if (processingQueueIdsRef.current.has(nextItem.id)) continue;
+
+      // Skip duplicate code when same code already succeeded/processing in this queue window.
+      const isDuplicate = scanQueue.some(item =>
+        item.id !== nextItem.id &&
+        item.code === nextItem.code &&
+        (item.status === 'success' || item.status === 'processing')
+      ) || inFlightCodes.has(nextItem.code);
+
+      if (isDuplicate) {
+        setScanQueue(prev => prev.map(item =>
+          item.id === nextItem.id ? { ...item, status: 'error', message: 'Duplicate scan' } : item
+        ));
+        continue;
+      }
+
+      processingQueueIdsRef.current.add(nextItem.id);
+      inFlightCodes.add(nextItem.code);
+      started += 1;
+      void startWorker(nextItem);
+    }
+  }, [scanQueue, cartId, strictBarcodeMode, scheduleQueueCartRefresh, processItemMutation]);
 
   // Initialize username and load carts on mount
   useEffect(() => {
