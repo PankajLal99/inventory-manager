@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { auth } from '../../lib/auth';
 import { LogIn, Eye, EyeOff } from 'lucide-react';
@@ -11,12 +11,20 @@ export default function Login() {
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
 
+  useEffect(() => {
+    // /login is not a credit path — only skip if already signed into main POS
+    if (auth.isMainAuthenticated()) {
+      navigate('/', { replace: true });
+    }
+  }, [navigate]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setLoading(true);
     try {
-      await auth.login(username, password);
+      // Main session only — credit login (if any) stays active
+      await auth.login(username, password, { creditPortal: false });
       navigate('/');
     } catch (err: any) {
       setError(err.response?.data?.detail || 'Login failed');
@@ -95,6 +103,15 @@ export default function Login() {
             <Link to="/register" className="text-blue-600 hover:text-blue-800 font-medium">
               Sign up
             </Link>
+          </div>
+          <div className="text-center text-sm text-gray-500">
+            Need credit sales in another tab?{' '}
+            <Link to="/credit-login" className="text-amber-700 hover:text-amber-900 font-medium">
+              Credit login
+            </Link>
+            <span className="block mt-1 text-xs text-gray-400">
+              Both logins can stay active at once.
+            </span>
           </div>
         </form>
       </div>
