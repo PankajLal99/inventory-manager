@@ -51,6 +51,15 @@ from .serializers import (
     SoldCreditProductSerializer,
 )
 
+# Main-app customers eligible for Credit POS/ledger are marked with a heart in the name
+# (❤ U+2764; also matches ❤️ with variation selector).
+CREDIT_ELIGIBLE_NAME_MARKER = '❤'
+
+
+def _credit_eligible_name_q(field: str = 'name') -> Q:
+    """Filter customers whose name contains the credit heart marker."""
+    return Q(**{f'{field}__contains': CREDIT_ELIGIBLE_NAME_MARKER})
+
 
 def _generate_cart_number():
     while True:
@@ -154,7 +163,9 @@ def ensure_credit_customer(*, credit_customer_id=None, parties_customer_id=None,
 @permission_classes([IsAuthenticated])
 def credit_customer_list_create(request):
     if request.method == 'GET':
-        qs = CreditCustomer.objects.filter(is_active=True).select_related('customer_group', 'linked_customer')
+        qs = CreditCustomer.objects.filter(
+            is_active=True
+        ).filter(_credit_eligible_name_q()).select_related('customer_group', 'linked_customer')
         search = request.query_params.get('search', '').strip()
         if search:
             qs = qs.filter(
@@ -205,6 +216,8 @@ def credit_customer_search(request):
     seen_phones = set()
 
     credit_qs = CreditCustomer.objects.filter(is_active=True).filter(
+        _credit_eligible_name_q()
+    ).filter(
         Q(name__icontains=search) | Q(phone__icontains=search)
     ).select_related('linked_customer', 'customer_group')[:30]
 
@@ -228,6 +241,8 @@ def credit_customer_search(request):
         })
 
     party_qs = Customer.objects.filter(is_active=True).filter(
+        _credit_eligible_name_q()
+    ).filter(
         Q(name__icontains=search) | Q(phone__icontains=search)
     ).select_related('customer_group')[:30]
 
@@ -609,7 +624,23 @@ def credit_cart_checkout(request, pk):
         return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
     notes = request.data.get('notes', '') or ''
-    created_at = request.data.get('created_at')
+    created_at_raw = request.data.get('created_at')
+    created_at_override = None
+    if created_at_raw not in (None, ''):
+        raw_str = str(created_at_raw).strip()
+        if raw_str.endswith('Z'):
+            raw_str = raw_str[:-1] + '+00:00'
+        parsed_created_at = parse_datetime(raw_str)
+        if parsed_created_at is None:
+            return Response(
+                {'detail': 'Invalid created_at datetime format'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if timezone.is_naive(parsed_created_at):
+            parsed_created_at = timezone.make_aware(
+                parsed_created_at, timezone.get_current_timezone()
+            )
+        created_at_override = parsed_created_at
 
     for item in items:
         if item.unit_price < 0:
@@ -642,8 +673,8 @@ def credit_cart_checkout(request, pk):
             'notes': notes,
             'created_by': request.user,
         }
-        if created_at:
-            invoice_kwargs['created_at'] = created_at
+        if created_at_override is not None:
+            invoice_kwargs['created_at'] = created_at_override
 
         invoice = CreditInvoice.objects.create(**invoice_kwargs)
 
@@ -975,6 +1006,7 @@ def credit_ledger_statement(request):
     elif txn_type == 'sale':
         qs = qs.filter(payment__isnull=True, credit_return__isnull=True)
 
+    # Chronological statement: oldest first (ascending by date)
     entries = list(qs.order_by('created_at', 'id'))
     serializer = CreditLedgerEntrySerializer(entries, many=True)
 
@@ -996,6 +1028,14 @@ def credit_ledger_statement(request):
             'running_balance': abs(running),
             'balance_side': bal_side,
         })
+
+    # Keep response rows strictly ascending by date (oldest on top)
+    rows.sort(
+        key=lambda r: (
+            str(r.get('created_at') or ''),
+            int(r.get('id') or 0),
+        )
+    )
 
     closing = running
     closing_side = 'Dr' if closing >= 0 else 'Cr'
@@ -1049,11 +1089,19 @@ def credit_ledger_by_customer(request):
     """Summary list of credit customers with balances and collection status (ledger index)."""
     search = request.query_params.get('search', '').strip()
     only_with_balance = (request.query_params.get('with_balance') or '').strip().lower()
+    # Default: heart-marked only. Pass with_heart=0 / false / all to show everyone.
+    with_heart_raw = (request.query_params.get('with_heart') or '1').strip().lower()
+    only_with_heart = with_heart_raw not in ('0', 'false', 'all', 'no')
 
     latest_desc = (
         CreditLedgerEntry.objects.filter(customer_id=OuterRef('pk'))
         .order_by('-created_at', '-id')
         .values('description')[:1]
+    )
+    latest_activity = (
+        CreditLedgerEntry.objects.filter(customer_id=OuterRef('pk'))
+        .order_by('-created_at', '-id')
+        .values('created_at')[:1]
     )
     last_payment = (
         CreditPayment.objects.filter(customer_id=OuterRef('pk'))
@@ -1071,7 +1119,10 @@ def credit_ledger_by_customer(request):
         .values('created_at')[:1]
     )
 
-    qs = CreditCustomer.objects.filter(is_active=True).select_related(
+    qs = CreditCustomer.objects.filter(is_active=True)
+    if only_with_heart:
+        qs = qs.filter(_credit_eligible_name_q())
+    qs = qs.select_related(
         'customer_group',
         'linked_customer',
     ).annotate(
@@ -1095,6 +1146,7 @@ def credit_ledger_by_customer(request):
         ),
         entry_count=Count('ledger_entries', distinct=True),
         latest_description=Subquery(latest_desc),
+        last_activity_at=Subquery(latest_activity),
         last_payment_at=Subquery(last_payment),
         last_sale_at=Subquery(last_sale),
     )
@@ -1107,7 +1159,8 @@ def credit_ledger_by_customer(request):
     if only_with_balance in ('1', 'true'):
         qs = qs.exclude(balance=0)
 
-    qs = qs.order_by('name')[:200]
+    # Oldest ledger activity first; newest at the bottom; no-entry accounts last
+    qs = qs.order_by(F('last_activity_at').asc(nulls_last=True), 'name')[:200]
 
     out = []
     for row in qs:
@@ -1128,6 +1181,7 @@ def credit_ledger_by_customer(request):
             'net_amount': str(total_debit - total_credit),
             'entry_count': row.entry_count or 0,
             'latest_description': row.latest_description or '',
+            'last_activity_at': row.last_activity_at.isoformat() if row.last_activity_at else None,
             'last_payment_at': row.last_payment_at.isoformat() if row.last_payment_at else None,
             'days_since_last_payment': days_since,
             'collection_status': collection_status,
