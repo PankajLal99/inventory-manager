@@ -47,6 +47,17 @@ import CartLineScannedTime from '../../components/pos/CartLineScannedTime';
 import { addScannedBarcodeToInvoice } from '../../lib/scanningQueue';
 import InvoiceTagEditor, { InvoiceTagChip } from '../../components/invoices/InvoiceTagEditor';
 import type { InvoiceTag } from '../../lib/invoiceTags';
+import {
+  buildThermalPrintCss,
+  buildThermalReceiptHeaderHtml,
+  buildThermalReceiptFooterHtml,
+  formatThermalItemName,
+  loadThermalPrintSettings,
+  printThermalHtml,
+  THERMAL_ITEMS_TABLE_HEAD_HTML,
+} from '../../utils/thermalPrintStyles';
+import { useGuardedAsync } from '../../hooks/useGuardedAsync';
+import { isSubmitBlocked } from '../../hooks/useSubmitLock';
 
 /** A4 width at 96dpi — fixed capture size for sharp images regardless of on-screen preview scale */
 const INVOICE_CAPTURE_WIDTH_PX = 794;
@@ -534,6 +545,8 @@ export default function InvoiceDetail() {
 
   const stores = storesData?.data || [];
 
+  const { runGuarded, isSubmitting: isCheckoutGuardActive } = useGuardedAsync();
+
   // Mutations - must be defined before any early returns
   const checkoutMutation = useMutation({
     mutationFn: (data: { invoice_type: 'cash' | 'upi' | 'pending' | 'mixed' | 'credit'; items: any[]; cash_amount?: number; upi_amount?: number }) => {
@@ -594,6 +607,12 @@ export default function InvoiceDetail() {
       alert(errorMsg);
     },
   });
+
+  const isCheckoutSubmitting = isSubmitBlocked(
+    isCheckoutGuardActive,
+    checkoutMutation.isPending,
+    markCreditMutation.isPending,
+  );
 
   // Finalize a pending replacement-return invoice (settlement only — no price editing)
   const finalizeReplacementMutation = useMutation({
@@ -1427,7 +1446,9 @@ export default function InvoiceDetail() {
     setShowCheckoutModal(true);
   };
 
-  const handleCheckoutSubmit = async () => {
+  const handleCheckoutSubmit = () => {
+    if (isCheckoutSubmitting) return;
+    runGuarded(async () => {
     // Refetch invoice to ensure we have the latest data (in case items were deleted)
     await queryClient.refetchQueries({ queryKey: ['invoice', invoiceId] });
 
@@ -1606,7 +1627,8 @@ export default function InvoiceDetail() {
       }
     }
 
-    checkoutMutation.mutate(checkoutData);
+    await checkoutMutation.mutateAsync(checkoutData);
+    });
   };
 
   const handleUpdateQuantity = (item: any, delta: number) => {
@@ -2000,6 +2022,7 @@ export default function InvoiceDetail() {
   };
 
   const generateThermalInvoiceHTML = (invoice: any) => {
+    const thermalSettings = loadThermalPrintSettings();
     const printableItems = Array.isArray(invoice?.items)
       ? invoice.items.filter((item: any) => !item?.replacement_ref)
       : [];
@@ -2021,98 +2044,22 @@ export default function InvoiceDetail() {
       <head>
         <title>Invoice ${invoice.invoice_number || invoice.id}</title>
         <meta charset="UTF-8">
-          <style>
-            * {margin: 0; padding: 0; box-sizing: border-box; }
-            @page {size: 4in auto; margin: 0.1in; }
-            body {
-              font-family: 'Courier New', monospace;
-            font-size: 10px;
-            width: 4in;
-            max-width: 4in;
-            padding: 5px;
-            color: #000;
-            }
-            .header {
-              text-align: center;
-            margin-bottom: 8px;
-            border-bottom: 1px dashed #000;
-            padding-bottom: 5px; 
-            }
-            .header h1 {font-size: 14px; margin-bottom: 3px; font-weight: bold; }
-            .header p {font-size: 9px; margin: 1px 0; }
-            .info {margin-bottom: 6px; font-size: 9px; }
-            .info-row {margin: 2px 0; }
-            table {width: 100%; border-collapse: collapse; margin-bottom: 6px; font-size: 9px; }
-            th {padding: 3px 2px; text-align: left; border-bottom: 1px dashed #000; font-weight: bold; }
-            td {padding: 2px; border-bottom: 1px dotted #ccc; }
-            .text-right {text-align: right; }
-            .text-center {text-align: center; }
-            .summary {margin-top: 6px; border-top: 1px dashed #000; padding-top: 4px; }
-            .summary-row {display: flex; justify-content: space-between; padding: 2px 0; font-size: 9px; }
-            .summary-total {border-top: 1px solid #000; margin-top: 4px; padding-top: 4px; font-weight: bold; font-size: 11px; }
-            .footer {margin-top: 8px; padding-top: 4px; border-top: 1px dashed #000; text-align: center; font-size: 8px; }
-            /* Watermark - positioned relative to content area */
-            body {position: relative; }
-            .watermark {
-              position: absolute;
-            top: 50%;
-            left: 50%;
-            transform: translate(-50%, -50%) rotate(-45deg);
-            font-size: 60px;
-            font-weight: bold;
-            color: rgba(0, 0, 0, 0.08);
-            z-index: -1;
-            pointer-events: none;
-            white-space: nowrap;
-            text-transform: uppercase;
-            letter-spacing: 5px;
-            width: 100%;
-            text-align: center;
-            }
-            @media print {
-              body {padding: 0; margin: 0; position: relative; }
-            .no-print {display: none; }
-            .watermark {
-              position: absolute;
-            top: 50%;
-            left: 50%;
-            transform: translate(-50%, -50%) rotate(-45deg);
-            font-size: 60px;
-            font-weight: bold;
-            color: rgba(0, 0, 0, 0.08);
-            z-index: -1;
-            pointer-events: none;
-            white-space: nowrap;
-            text-transform: uppercase;
-            letter-spacing: 5px;
-            width: 100%;
-            text-align: center;
-              }
-            }
-          </style>
+          <style>${buildThermalPrintCss(thermalSettings, { includeWatermark: true })}</style>
       </head>
       <body>
         <!-- Watermark -->
         <div class="watermark">${(invoice.invoice_type || 'sale').toUpperCase()}</div>
 
-        <div class="header">
-          <h1>INVOICE</h1>
-          <p>${invoice.invoice_number || `#${invoice.id}`}</p>
-          <p>${formatDate(invoice.created_at)}</p>
-        </div>
-        <div class="info">
-          <div class="info-row"><strong>Store:</strong> ${invoice.store_name || '-'}</div>
-          <div class="info-row"><strong>Customer:</strong> ${invoice.customer_name || 'Walk-in Customer'}</div>
-        </div>
-        <table>
-          <thead>
-            <tr>
-              <th>Item</th>
-              <th class="text-right">Qty</th>
-              <th class="text-right">Price</th>
-              <th class="text-right">Total</th>
-            </tr>
-          </thead>
+        ${buildThermalReceiptHeaderHtml(thermalSettings, {
+          invoiceNumber: invoice.invoice_number,
+          invoiceId: invoice.id,
+          createdAt: invoice.created_at,
+          storeName: invoice.store_name,
+          customerName: invoice.customer_name,
+          formatDate,
+        })}
+        <table class="items-table">
+          ${THERMAL_ITEMS_TABLE_HEAD_HTML}
           <tbody>
             ${printableItems.length > 0 ? (() => {
         // Group items by product name AND brand for thermal layout
@@ -2160,8 +2107,7 @@ export default function InvoiceDetail() {
           const productDisplay = group.brand
             ? `${group.name} (${group.brand})`
             : group.name;
-          // Truncate for thermal printer (max 20 chars)
-          const displayText = productDisplay.substring(0, 20);
+          const displayText = formatThermalItemName(productDisplay, thermalSettings);
           const productColor = getProductNameColor(group.name);
           const productColorStyle = productColor ? ` style="color: ${productColor};"` : '';
 
@@ -2169,7 +2115,7 @@ export default function InvoiceDetail() {
             .map((item: any) => {
               const note = formatExchangeSnapshotNote(exchangeSnapshotForItem(invoice, item.id));
               if (!note) return '';
-              return `<tr><td colspan="4" style="font-size:8px;padding-top:0;padding-bottom:4px;line-height:1.25;">${escapeHtml(note)}</td></tr>`;
+              return `<tr class="sub-row"><td colspan="4">${escapeHtml(note)}</td></tr>`;
             })
             .join('');
           const replacementRows = group.items
@@ -2178,16 +2124,16 @@ export default function InvoiceDetail() {
               if (!rep) return '';
               const tag = rep?.return_tag ? escapeHtml(formatTradeInReturnTag(rep.return_tag)) : '—';
               const ref = rep?.invoice_number || rep?.invoice_id || '—';
-              return `<tr><td colspan="4" style="font-size:8px;padding-top:0;padding-bottom:4px;line-height:1.25;color:#065f46;">Replacement ${escapeHtml(String(ref))} · ${tag}</td></tr>`;
+              return `<tr class="sub-row"><td colspan="4" style="color:#065f46;">Replacement ${escapeHtml(String(ref))} · ${tag}</td></tr>`;
             })
             .join('');
 
           return `
                     <tr>
-                      <td${productColorStyle}>${displayText}</td>
-                      <td class="text-right">${group.totalQuantity}</td>
-                      <td class="text-right">₹${formatNumber(group.avgPrice)}</td>
-                      <td class="text-right">₹${formatNumber(group.totalAmount)}</td>
+                      <td class="col-item"${productColorStyle}>${displayText}</td>
+                      <td class="col-qty text-right">${group.totalQuantity}</td>
+                      <td class="col-price text-right">₹${formatNumber(group.avgPrice)}</td>
+                      <td class="col-total text-right">₹${formatNumber(group.totalAmount)}</td>
                 </tr>
                   ${exchangeRows}${replacementRows}`;
         }).join('');
@@ -2249,9 +2195,7 @@ export default function InvoiceDetail() {
             </div>
             ` : ''}
         </div>
-        <div class="footer">
-          <p>Thank you for your business!</p>
-        </div>
+        ${buildThermalReceiptFooterHtml(thermalSettings)}
       </body>
     </html>
 `;
@@ -2261,21 +2205,7 @@ export default function InvoiceDetail() {
     if (!inv) return;
 
     const thermalHTML = generateThermalInvoiceHTML(inv);
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) {
-      alert('Please allow popups to print invoice');
-      return;
-    }
-
-    printWindow.document.write(thermalHTML);
-    printWindow.document.close();
-
-    // Wait for content to load, then trigger print
-    printWindow.onload = () => {
-      setTimeout(() => {
-        printWindow.print();
-      }, 250);
-    };
+    printThermalHtml(thermalHTML);
   };
 
   return (
@@ -2373,7 +2303,8 @@ export default function InvoiceDetail() {
                   variant="primary"
                   onClick={handleCheckout}
                   className="w-full sm:w-auto sm:min-w-[160px]"
-                  disabled={checkoutMutation.isPending}
+                  disabled={isCheckoutSubmitting}
+                  loading={isCheckoutSubmitting}
                 >
                   <ShoppingCart className="h-4 w-4 mr-2" />
                   {checkoutMutation.isPending ? 'Processing...' : 'Checkout'}
@@ -5137,8 +5068,9 @@ export default function InvoiceDetail() {
               </Button>
               <Button
                 onClick={handleCheckoutSubmit}
+                loading={isCheckoutSubmitting}
                 disabled={
-                  checkoutMutation.isPending ||
+                  isCheckoutSubmitting ||
                   markCreditMutation.isPending ||
                   checkoutInvoiceType === 'credit' ||
                   (
@@ -5148,7 +5080,7 @@ export default function InvoiceDetail() {
                 }
                 className="w-full sm:w-auto"
               >
-                {checkoutMutation.isPending ? 'Processing...' : 'Complete Checkout'}
+                {isCheckoutSubmitting ? 'Processing...' : 'Complete Checkout'}
               </Button>
             </div>
             </>

@@ -27,6 +27,16 @@ import RepairModal from './RepairModal';
 import usePosKeyboardShortcuts from './hooks/usePosKeyboardShortcuts';
 import ShortcutsHelpModal from '../../components/ShortcutsHelpModal';
 import { formatNumber, getStockInfo, getProductNameColor } from '../../lib/utils';
+import {
+  buildThermalPrintCss,
+  buildThermalReceiptHeaderHtml,
+  buildThermalReceiptFooterHtml,
+  formatThermalItemName,
+  loadThermalPrintSettings,
+  printThermalHtml,
+  THERMAL_ITEMS_TABLE_HEAD_HTML,
+} from '../../utils/thermalPrintStyles';
+import { useSubmitLock, isSubmitBlocked } from '../../hooks/useSubmitLock';
 
 export default function POS() {
   const [username, setUsername] = useState<string | null>(null);
@@ -1483,6 +1493,8 @@ export default function POS() {
     },
   });
 
+  const checkoutSubmitLock = useSubmitLock();
+
   const checkoutMutation = useMutation({
     mutationFn: (data: any) => posApi.carts.checkout(cartId!, data),
     onSuccess: () => {
@@ -1533,6 +1545,7 @@ export default function POS() {
       // Don't close repair modal on error so user can retry
       alert(error?.response?.data?.message || 'Checkout failed. Please try again.');
     },
+    onSettled: () => checkoutSubmitLock.release(),
   });
 
   // Auto-save cart state to localStorage whenever cart data changes
@@ -1717,6 +1730,8 @@ export default function POS() {
   };
 
   const handleCheckout = () => {
+    if (isCheckoutSubmitting) return;
+
     if (!cart?.data?.items || cart.data.items.length === 0) {
       alert('Cart is empty');
       return;
@@ -1771,6 +1786,7 @@ export default function POS() {
       checkoutData.upi_amount = parseFloat(upiAmount);
     }
 
+    if (!checkoutSubmitLock.tryAcquire()) return;
     checkoutMutation.mutate(checkoutData);
   };
 
@@ -1788,6 +1804,8 @@ export default function POS() {
 
 
   const generateThermalInvoiceHTML = (invoice: any) => {
+    const thermalSettings = loadThermalPrintSettings();
+
     const formatCurrency = (amount: string | number) => {
       return new Intl.NumberFormat('en-IN', {
         style: 'currency',
@@ -1812,68 +1830,26 @@ export default function POS() {
         <head>
           <title>Invoice ${invoice.invoice_number || invoice.id}</title>
           <meta charset="UTF-8">
-          <style>
-            * { margin: 0; padding: 0; box-sizing: border-box; }
-            @page { size: 4in auto; margin: 0.1in; }
-            body { 
-              font-family: 'Courier New', monospace; 
-              font-size: 10px;
-              width: 4in;
-              max-width: 4in;
-              padding: 5px;
-              color: #000;
-            }
-            .header { 
-              text-align: center; 
-              margin-bottom: 8px; 
-              border-bottom: 1px dashed #000; 
-              padding-bottom: 5px; 
-            }
-            .header h1 { font-size: 14px; margin-bottom: 3px; font-weight: bold; }
-            .header p { font-size: 9px; margin: 1px 0; }
-            .info { margin-bottom: 6px; font-size: 9px; }
-            .info-row { margin: 2px 0; }
-            table { width: 100%; border-collapse: collapse; margin-bottom: 6px; font-size: 9px; }
-            th { padding: 3px 2px; text-align: left; border-bottom: 1px dashed #000; font-weight: bold; }
-            td { padding: 2px; border-bottom: 1px dotted #ccc; }
-            .text-right { text-align: right; }
-            .text-center { text-align: center; }
-            .summary { margin-top: 6px; border-top: 1px dashed #000; padding-top: 4px; }
-            .summary-row { display: flex; justify-content: space-between; padding: 2px 0; font-size: 9px; }
-            .summary-total { border-top: 1px solid #000; margin-top: 4px; padding-top: 4px; font-weight: bold; font-size: 11px; }
-            .footer { margin-top: 8px; padding-top: 4px; border-top: 1px dashed #000; text-align: center; font-size: 8px; }
-            @media print {
-              body { padding: 0; margin: 0; }
-              .no-print { display: none; }
-            }
-          </style>
+          <style>${buildThermalPrintCss(thermalSettings)}</style>
         </head>
         <body>
-          <div class="header">
-            <h1>INVOICE</h1>
-            <p>${invoice.invoice_number || `#${invoice.id}`}</p>
-            <p>${formatDate(invoice.created_at)}</p>
-          </div>
-          <div class="info">
-            <div class="info-row"><strong>Store:</strong> ${invoice.store_name || '-'}</div>
-            <div class="info-row"><strong>Customer:</strong> ${invoice.customer_name || 'Walk-in Customer'}</div>
-          </div>
-          <table>
-            <thead>
-              <tr>
-                <th>Item</th>
-                <th class="text-right">Qty</th>
-                <th class="text-right">Price</th>
-                <th class="text-right">Total</th>
-              </tr>
-            </thead>
+          ${buildThermalReceiptHeaderHtml(thermalSettings, {
+            invoiceNumber: invoice.invoice_number,
+            invoiceId: invoice.id,
+            createdAt: invoice.created_at,
+            storeName: invoice.store_name,
+            customerName: invoice.customer_name,
+            formatDate,
+          })}
+          <table class="items-table">
+            ${THERMAL_ITEMS_TABLE_HEAD_HTML}
             <tbody>
               ${invoice.items && Array.isArray(invoice.items) ? invoice.items.map((item: any) => `
                 <tr>
-                  <td>${(item.product_name || '-').substring(0, 20)}</td>
-                  <td class="text-right">${item.quantity}</td>
-                  <td class="text-right">${formatCurrency(item.manual_unit_price || item.unit_price || '0')}</td>
-                  <td class="text-right">${formatCurrency(item.line_total || '0')}</td>
+                  <td class="col-item">${formatThermalItemName(item.product_name || '-', thermalSettings)}</td>
+                  <td class="col-qty text-right">${item.quantity}</td>
+                  <td class="col-price text-right">${formatCurrency(item.manual_unit_price || item.unit_price || '0')}</td>
+                  <td class="col-total text-right">${formatCurrency(item.line_total || '0')}</td>
                 </tr>
               `).join('') : '<tr><td colspan="4">No items</td></tr>'}
             </tbody>
@@ -1912,9 +1888,7 @@ export default function POS() {
             </div>
             ` : ''}
           </div>
-          <div class="footer">
-            <p>Thank you for your business!</p>
-          </div>
+          ${buildThermalReceiptFooterHtml(thermalSettings)}
         </body>
       </html>
     `;
@@ -1938,23 +1912,7 @@ export default function POS() {
 
         // Generate thermal print HTML
         const thermalHTML = generateThermalInvoiceHTML(invoiceData);
-
-        // Open print window
-        const printWindow = window.open('', '_blank');
-        if (!printWindow) {
-          alert('Please allow popups to print invoice');
-          return;
-        }
-
-        printWindow.document.write(thermalHTML);
-        printWindow.document.close();
-
-        // Wait for content to load, then trigger print
-        printWindow.onload = () => {
-          setTimeout(() => {
-            printWindow.print();
-          }, 250);
-        };
+        printThermalHtml(thermalHTML);
 
         // Also handle the normal checkout success logic
         queryClient.invalidateQueries({ queryKey: ['pos/invoices'] });
@@ -1987,9 +1945,18 @@ export default function POS() {
       const errorMsg = error?.response?.data?.error || error?.response?.data?.message || 'Failed to checkout invoice';
       alert(errorMsg);
     },
+    onSettled: () => checkoutSubmitLock.release(),
   });
 
+  const isCheckoutSubmitting = isSubmitBlocked(
+    checkoutMutation.isPending,
+    checkoutAndPrintThermalMutation.isPending,
+    checkoutSubmitLock.isLocked,
+  );
+
   const handleCheckoutAndPrintThermal = () => {
+    if (isCheckoutSubmitting) return;
+
     if (!cart?.data?.items || cart.data.items.length === 0) {
       alert('Cart is empty');
       return;
@@ -2023,6 +1990,7 @@ export default function POS() {
       checkoutData.upi_amount = parseFloat(upiAmount);
     }
 
+    if (!checkoutSubmitLock.tryAcquire()) return;
     checkoutAndPrintThermalMutation.mutate(checkoutData);
   };
 
@@ -2377,8 +2345,8 @@ export default function POS() {
     onNewSale: handleNewSale,
     onTogglePaymentMode: handleToggleInvoiceType,
     onOpenCustomProduct: handleOpenCustomProductModal,
-    onCheckout: handleCheckoutAndPrintThermal, // F9: Thermal Print checkout
-    onCompleteSale: handleCheckout, // F8: Simple checkout
+    onCheckout: () => { if (!isCheckoutSubmitting) handleCheckoutAndPrintThermal(); },
+    onCompleteSale: () => { if (!isCheckoutSubmitting) handleCheckout(); },
     onDeleteCart: handleDeleteCurrentCart,
     onCancel: () => {
       // Clear search if focused
@@ -4160,8 +4128,9 @@ export default function POS() {
                 className="w-full mb-2 shadow-md hover:shadow-lg transition-shadow"
                 size="lg"
                 onClick={handleCheckout}
+                loading={isCheckoutSubmitting}
                 disabled={
-                  checkoutMutation.isPending ||
+                  isCheckoutSubmitting ||
                   !cart?.data?.items ||
                   cart.data.items.length === 0 ||
                   (invoiceType !== 'pending' && (!allItemsHavePrices() || hasPriceErrors())) ||
@@ -4177,15 +4146,16 @@ export default function POS() {
                         : undefined
                 }
               >
-                {checkoutMutation.isPending ? 'Processing...' : 'Complete Order (F8)'}
+                {isCheckoutSubmitting ? 'Processing...' : 'Complete Order (F8)'}
               </Button>
               <Button
                 className="w-full shadow-md hover:shadow-lg transition-shadow"
                 size="lg"
                 variant="outline"
                 onClick={handleCheckoutAndPrintThermal}
+                loading={isCheckoutSubmitting}
                 disabled={
-                  checkoutAndPrintThermalMutation.isPending ||
+                  isCheckoutSubmitting ||
                   !cart?.data?.items ||
                   cart.data.items.length === 0 ||
                   (invoiceType !== 'pending' && (!allItemsHavePrices() || hasPriceErrors())) ||
@@ -4201,7 +4171,7 @@ export default function POS() {
                         : undefined
                 }
               >
-                {checkoutAndPrintThermalMutation.isPending ? 'Processing...' : 'Complete Order and Print Thermal (F9)'}
+                {isCheckoutSubmitting ? 'Processing...' : 'Complete Order and Print Thermal (F9)'}
               </Button>
             </div>
           </div>

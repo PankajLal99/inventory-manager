@@ -21,6 +21,7 @@ import {
 import { catalogApi, creditApi } from '../../lib/api';
 import { auth } from '../../lib/auth';
 import { amountForInput, dateStringWithCurrentTimeISO, formatNumber, toLocalDateString } from '../../lib/utils';
+import { useGuardedAsync } from '../../hooks/useGuardedAsync';
 import {
   addCreditCartTab,
   getActiveCreditTabId,
@@ -389,7 +390,7 @@ export default function POSCredit() {
   const [showCreateProduct, setShowCreateProduct] = useState(false);
   const [newProductName, setNewProductName] = useState('');
 
-  const [checkingOut, setCheckingOut] = useState(false);
+  const { runGuarded, isSubmitting: isCheckingOut } = useGuardedAsync();
   const [invoiceDate, setInvoiceDate] = useState(loadPersistedCreditInvoiceDate);
   /** Local draft values while editing cart lines (cleared on focus for easy re-entry). */
   const [editingQty, setEditingQty] = useState<Record<number, string>>({});
@@ -756,6 +757,22 @@ export default function POSCredit() {
     return cartItems.reduce((sum: number, item: any) => sum + parseFloat(item.line_total || 0), 0);
   }, [cartItems]);
 
+  const cartLinesReady = useMemo(() => {
+    if (!cartItems.length) return false;
+    return cartItems.every((i: any) => {
+      const qtyRaw =
+        editingQty[i.id] !== undefined ? editingQty[i.id] : String(i.quantity ?? '');
+      const priceRaw =
+        editingPrice[i.id] !== undefined ? editingPrice[i.id] : String(i.unit_price ?? '');
+      const qty = parseFloat(String(qtyRaw).trim());
+      const price = parseFloat(String(priceRaw).trim());
+      return Number.isFinite(qty) && qty > 0 && Number.isFinite(price) && price > 0;
+    });
+  }, [cartItems, editingQty, editingPrice]);
+
+  const canCheckout =
+    !!selectedCustomer && cartLinesReady && !isCartLocked && !isCheckingOut;
+
   const handleNewSale = () => {
     if (!defaultStore) {
       showToast('No store configured for credit POS', 'error');
@@ -1118,7 +1135,9 @@ export default function POSCredit() {
     },
   });
 
-  const handleCheckout = async () => {
+  const handleCheckout = () => {
+    if (isCheckingOut) return;
+    runGuarded(async () => {
     if (!cartId) return;
     if (isCartLocked) {
       showToast('Unlock the cart before checkout.', 'info');
@@ -1150,8 +1169,6 @@ export default function POSCredit() {
       return;
     }
 
-    setCheckingOut(true);
-    try {
       const payload: any = {
         created_at: dateStringWithCurrentTimeISO(invoiceDate),
       };
@@ -1215,11 +1232,9 @@ export default function POSCredit() {
       setSelectedCustomer(null);
       queryClient.invalidateQueries({ queryKey: ['credit-cart'] });
       navigate(`/credit-invoices/${invoice.id}`);
-    } catch (err: any) {
+    }).catch((err: any) => {
       showToast(err?.response?.data?.detail || 'Checkout failed', 'error');
-    } finally {
-      setCheckingOut(false);
-    }
+    });
   };
 
   const snapshotExpectedParts = useMemo(() => {
@@ -1837,9 +1852,15 @@ export default function POSCredit() {
                           })()
                         }
                         disabled={isCartLocked}
-                        onFocus={() => {
+                        onFocus={(e) => {
                           if (isCartLocked) return;
-                          setEditingQty((prev) => ({ ...prev, [item.id]: '' }));
+                          const n = parseFloat(String(item.quantity ?? '0'));
+                          // Only clear placeholder zeros — keep real qty values when tabbing in
+                          if (!Number.isFinite(n) || n <= 0) {
+                            setEditingQty((prev) => ({ ...prev, [item.id]: '' }));
+                          } else {
+                            e.currentTarget.select();
+                          }
                         }}
                         onChange={(e) => {
                           if (isCartLocked) return;
@@ -1877,9 +1898,15 @@ export default function POSCredit() {
                           })()
                         }
                         disabled={isCartLocked}
-                        onFocus={() => {
+                        onFocus={(e) => {
                           if (isCartLocked) return;
-                          setEditingPrice((prev) => ({ ...prev, [item.id]: '' }));
+                          const n = parseFloat(String(item.unit_price ?? '0'));
+                          // Only clear placeholder zeros — keep real prices when tabbing in
+                          if (!Number.isFinite(n) || n <= 0) {
+                            setEditingPrice((prev) => ({ ...prev, [item.id]: '' }));
+                          } else {
+                            e.currentTarget.select();
+                          }
                         }}
                         onChange={(e) => {
                           if (isCartLocked) return;
@@ -1962,11 +1989,12 @@ export default function POSCredit() {
             <Button
               type="button"
               className="w-full"
-              disabled={checkingOut || !cartItems.length || isCartLocked}
+              disabled={!canCheckout}
+              loading={isCheckingOut}
               onClick={handleCheckout}
             >
               <CheckCircle className="h-4 w-4 mr-2" />
-              {checkingOut ? 'Creating…' : 'Checkout (Credit)'}
+              {isCheckingOut ? 'Creating…' : 'Checkout (Credit)'}
             </Button>
             <Button
               type="button"
