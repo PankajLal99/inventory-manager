@@ -4,6 +4,7 @@ import {
   CREDIT_INVOICE_CAPTURE_HEIGHT,
   CREDIT_INVOICE_CAPTURE_WIDTH,
 } from './creditInvoiceHtml';
+import { getInvoiceTheme, getLedgerTheme, docCaptureBackgroundColor } from './creditDocTheme';
 import {
   buildCreditLedgerSnapshotHtml,
   buildCreditLedgerSnapshotPageHtmlList,
@@ -28,6 +29,13 @@ function chunkSnapshotRows<T>(rows: T[], size: number): T[][] {
     chunks.push(rows.slice(i, i + size));
   }
   return chunks.length > 0 ? chunks : [[]];
+}
+
+function captureBackgroundColor(html: string): string {
+  if (html.includes('credit-ledger-copy-root')) {
+    return docCaptureBackgroundColor(getLedgerTheme());
+  }
+  return docCaptureBackgroundColor(getInvoiceTheme());
 }
 
 export async function renderSnapshotHtmlToBlob(
@@ -57,7 +65,7 @@ export async function renderSnapshotHtmlToBlob(
     scale: 2,
     useCORS: true,
     logging: false,
-    backgroundColor: '#ffffff',
+    backgroundColor: captureBackgroundColor(html),
     windowWidth: w,
     windowHeight: h,
     width: w,
