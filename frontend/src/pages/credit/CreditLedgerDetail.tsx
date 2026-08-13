@@ -238,6 +238,13 @@ export default function CreditLedgerDetail() {
     useState<Record<LedgerColumnId, boolean>>(loadColumnVisibility);
   const [search, setSearch] = useState('');
   const { ledger: ledgerTheme } = useCreditDocThemes();
+  const [exportSplit, setExportSplit] = useState<LedgerExportSplit>(loadLedgerExportSplit);
+  const [rowsPerPageDraft, setRowsPerPageDraft] = useState(() =>
+    String(loadLedgerExportSplit().rowsPerPage)
+  );
+  const [daysPerPageDraft, setDaysPerPageDraft] = useState(() =>
+    String(loadLedgerExportSplit().daysPerPage)
+  );
 
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [showDebitModal, setShowDebitModal] = useState(false);
@@ -260,7 +267,6 @@ export default function CreditLedgerDetail() {
   const [copyingPdf, setCopyingPdf] = useState(false);
   const [showLedgerImageBanner, setShowLedgerImageBanner] = useState(false);
   const [copyingLedgerImage, setCopyingLedgerImage] = useState(false);
-  const [exportSplit, setExportSplit] = useState<LedgerExportSplit>(loadLedgerExportSplit);
   const [pictureCopied, setPictureCopied] = useState<boolean[]>([]);
   const [preparingPictures, setPreparingPictures] = useState(false);
   const canManage = canManageCreditRecords();
@@ -329,8 +335,68 @@ export default function CreditLedgerDetail() {
   const oldestRow = rows.length ? rows[0] : undefined;
   const copyPageCount = ledgerSnapshotPageCount(rows, exportSplit);
 
-  const persistExportSplit = (next: LedgerExportSplit) => {
-    setExportSplit(saveLedgerExportSplit(next));
+  const persistExportSplit = (patch: Partial<LedgerExportSplit>) => {
+    const next = saveLedgerExportSplit({ ...exportSplit, ...patch });
+    setExportSplit(next);
+    setRowsPerPageDraft(String(next.rowsPerPage));
+    setDaysPerPageDraft(String(next.daysPerPage));
+    return next;
+  };
+
+  const commitRowsPerPageDraft = () => {
+    const parsed = parseInt(rowsPerPageDraft, 10);
+    const next = persistExportSplit({
+      rowsPerPage: Number.isFinite(parsed) ? parsed : exportSplit.rowsPerPage,
+    });
+    return next;
+  };
+
+  const commitDaysPerPageDraft = () => {
+    const parsed = parseInt(daysPerPageDraft, 10);
+    const next = persistExportSplit({
+      daysPerPage: Number.isFinite(parsed) ? parsed : exportSplit.daysPerPage,
+    });
+    return next;
+  };
+
+  const flushCopySettings = () => {
+    const withRows = saveLedgerExportSplit({
+      ...exportSplit,
+      rowsPerPage: (() => {
+        const parsed = parseInt(rowsPerPageDraft, 10);
+        return Number.isFinite(parsed) ? parsed : exportSplit.rowsPerPage;
+      })(),
+      daysPerPage: (() => {
+        const parsed = parseInt(daysPerPageDraft, 10);
+        return Number.isFinite(parsed) ? parsed : exportSplit.daysPerPage;
+      })(),
+    });
+    setExportSplit(withRows);
+    setRowsPerPageDraft(String(withRows.rowsPerPage));
+    setDaysPerPageDraft(String(withRows.daysPerPage));
+    return withRows;
+  };
+
+  const openCopySettings = () => {
+    const loaded = loadLedgerExportSplit();
+    setExportSplit(loaded);
+    setRowsPerPageDraft(String(loaded.rowsPerPage));
+    setDaysPerPageDraft(String(loaded.daysPerPage));
+    setShowColumnSettings(false);
+    setShowCopySettings(true);
+  };
+
+  const closeCopySettings = () => {
+    flushCopySettings();
+    setShowCopySettings(false);
+  };
+
+  const toggleCopySettings = () => {
+    if (showCopySettings) {
+      closeCopySettings();
+      return;
+    }
+    openCopySettings();
   };
 
   // Reset prepared images when statement / filters / split change
@@ -640,6 +706,63 @@ export default function CreditLedgerDetail() {
     return out;
   }, [statement, rows, dateFrom, oldestRow, showTime]);
 
+  const ledgerPreviewPages = useMemo(() => {
+    const openingRows = statementRows.filter((r) => r.isOpening);
+    const totalRows = statementRows.filter((r) => r.isTotal);
+    const bodyRows = statementRows.filter((r) => !r.isOpening && !r.isTotal);
+    if (!bodyRows.length) {
+      return [
+        {
+          rows: statementRows,
+          period: periodLabel,
+          showSummary: true,
+          showContinued: false,
+        },
+      ];
+    }
+    const chunks = chunkLedgerRowsForExport(
+      bodyRows.map((r) => ({
+        ...r,
+        created_at: r.rawDate,
+        event_at: r.rawDate,
+        event_at_ms: r.eventAtMs,
+      })),
+      exportSplit
+    );
+    return chunks.map((chunk, i) => {
+      const prev = i > 0 ? chunks[i - 1] : undefined;
+      const lastPrev = prev?.[prev.length - 1];
+      const broughtForward: (typeof statementRows)[number] | null =
+        lastPrev != null
+          ? {
+              sr: '',
+              date: '',
+              type: '',
+              vch: '',
+              particulars: 'Balance Carried Forward',
+              narration: '',
+              debit: '',
+              credit: '',
+              balance: lastPrev.balance,
+              isOpening: true,
+            }
+          : null;
+      const from = formatPdfDate(chunk[0]?.rawDate);
+      const to = formatPdfDate(chunk[chunk.length - 1]?.rawDate);
+      const chunkPeriod = !from || from === to ? to || periodLabel : `${from} - ${to}`;
+      return {
+        rows: [
+          ...(i === 0 ? openingRows : broughtForward ? [broughtForward] : []),
+          ...chunk,
+          ...(i === chunks.length - 1 ? totalRows : []),
+        ],
+        period: i === 0 ? periodLabel : chunkPeriod,
+        showSummary: i === 0,
+        showContinued: i > 0,
+      };
+    });
+  }, [statementRows, exportSplit, periodLabel]);
+
   const cellValue = (r: (typeof statementRows)[number], id: LedgerColumnId) => {
     switch (id) {
       case 'sr':
@@ -873,8 +996,26 @@ export default function CreditLedgerDetail() {
     };
 
     rowChunks.forEach((chunk, chunkIdx) => {
+      const prevChunk = chunkIdx > 0 ? rowChunks[chunkIdx - 1] : null;
+      const lastPrev = prevChunk?.[prevChunk.length - 1];
+      const broughtForwardRow: (typeof statementRows)[number] | null =
+        lastPrev != null
+          ? {
+              sr: '',
+              date: '',
+              type: '',
+              vch: '',
+              particulars: 'Balance Carried Forward',
+              narration: '',
+              debit: '',
+              credit: '',
+              balance: lastPrev.balance,
+              isOpening: true,
+            }
+          : null;
+
       const tableRows = [
-        ...(chunkIdx === 0 ? openingRows : []),
+        ...(chunkIdx === 0 ? openingRows : broughtForwardRow ? [broughtForwardRow] : []),
         ...chunk,
         ...(chunkIdx === rowChunks.length - 1 ? totalRows : []),
       ];
@@ -1008,7 +1149,7 @@ export default function CreditLedgerDetail() {
     return { doc, fileName };
   };
 
-  const exportPDF = (split: LedgerExportSplit = exportSplit) => {
+  const exportPDF = (split: LedgerExportSplit = flushCopySettings()) => {
     const built = buildCreditLedgerPdf(split);
     if (!built) return;
     built.doc.save(built.fileName);
@@ -1089,7 +1230,7 @@ export default function CreditLedgerDetail() {
     return -1;
   };
 
-  const copyLedgerPicture = async (split: LedgerExportSplit = exportSplit) => {
+  const copyLedgerPicture = async (split: LedgerExportSplit = flushCopySettings()) => {
     if (!statement) {
       toast('Ledger not ready yet', 'error');
       return;
@@ -1167,7 +1308,7 @@ export default function CreditLedgerDetail() {
           <button
             type="button"
             className="shrink-0 text-xs font-semibold text-amber-900 underline"
-            onClick={() => setShowCopySettings(true)}
+            onClick={() => openCopySettings()}
           >
             Change split
           </button>
@@ -1202,7 +1343,7 @@ export default function CreditLedgerDetail() {
         ? 'Copy again'
         : 'Copy Picture';
 
-  const copyPDF = async (split: LedgerExportSplit = exportSplit) => {
+  const copyPDF = async (split: LedgerExportSplit = flushCopySettings()) => {
     const built = buildCreditLedgerPdf(split);
     if (!built) return;
 
@@ -1375,6 +1516,7 @@ export default function CreditLedgerDetail() {
                 variant="outline"
                 size="sm"
                 onClick={() => {
+                  if (showCopySettings) flushCopySettings();
                   setShowCopySettings(false);
                   setShowColumnSettings((v) => !v);
                 }}
@@ -1429,10 +1571,7 @@ export default function CreditLedgerDetail() {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => {
-                  setShowColumnSettings(false);
-                  setShowCopySettings((v) => !v);
-                }}
+                onClick={() => toggleCopySettings()}
                 className="flex items-center gap-2"
                 title="Copy / PDF page split"
               >
@@ -1449,13 +1588,14 @@ export default function CreditLedgerDetail() {
                     <button
                       type="button"
                       className="text-stone-400 hover:text-stone-600"
-                      onClick={() => setShowCopySettings(false)}
+                      onClick={() => closeCopySettings()}
                     >
                       <X className="h-4 w-4" />
                     </button>
                   </div>
                   <p className="text-xs text-stone-500 mb-2">
-                    Saved on this device. Copy Picture uses these settings immediately.
+                    Saved on this device. When both are on, a new image starts at the row
+                    limit or the day limit — whichever comes first.
                   </p>
                   <label className="flex items-center gap-2 text-sm text-stone-800 cursor-pointer">
                     <input
@@ -1464,7 +1604,6 @@ export default function CreditLedgerDetail() {
                       checked={exportSplit.useRows}
                       onChange={() =>
                         persistExportSplit({
-                          ...exportSplit,
                           useRows: !exportSplit.useRows,
                           useDays: exportSplit.useDays || exportSplit.useRows,
                         })
@@ -1478,13 +1617,16 @@ export default function CreditLedgerDetail() {
                         type="number"
                         min={1}
                         max={200}
-                        value={String(exportSplit.rowsPerPage)}
-                        onChange={(e) =>
-                          persistExportSplit({
-                            ...exportSplit,
-                            rowsPerPage: Number(e.target.value) || 1,
-                          })
-                        }
+                        value={rowsPerPageDraft}
+                        onChange={(e) => setRowsPerPageDraft(e.target.value)}
+                        onBlur={() => commitRowsPerPageDraft()}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            commitRowsPerPageDraft();
+                            (e.target as HTMLInputElement).blur();
+                          }
+                        }}
                         className="h-8 py-1 text-sm"
                       />
                       <div className="mt-1.5 flex flex-wrap gap-1">
@@ -1493,7 +1635,7 @@ export default function CreditLedgerDetail() {
                             key={n}
                             type="button"
                             onClick={() =>
-                              persistExportSplit({ ...exportSplit, useRows: true, rowsPerPage: n })
+                              persistExportSplit({ useRows: true, rowsPerPage: n })
                             }
                             className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${
                               exportSplit.rowsPerPage === n
@@ -1514,7 +1656,6 @@ export default function CreditLedgerDetail() {
                       checked={exportSplit.useDays}
                       onChange={() =>
                         persistExportSplit({
-                          ...exportSplit,
                           useDays: !exportSplit.useDays,
                           useRows: exportSplit.useRows || exportSplit.useDays,
                         })
@@ -1528,13 +1669,16 @@ export default function CreditLedgerDetail() {
                         type="number"
                         min={1}
                         max={366}
-                        value={String(exportSplit.daysPerPage)}
-                        onChange={(e) =>
-                          persistExportSplit({
-                            ...exportSplit,
-                            daysPerPage: Number(e.target.value) || 1,
-                          })
-                        }
+                        value={daysPerPageDraft}
+                        onChange={(e) => setDaysPerPageDraft(e.target.value)}
+                        onBlur={() => commitDaysPerPageDraft()}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            commitDaysPerPageDraft();
+                            (e.target as HTMLInputElement).blur();
+                          }
+                        }}
                         className="h-8 py-1 text-sm"
                       />
                       <div className="mt-1.5 flex flex-wrap gap-1">
@@ -1543,7 +1687,7 @@ export default function CreditLedgerDetail() {
                             key={n}
                             type="button"
                             onClick={() =>
-                              persistExportSplit({ ...exportSplit, useDays: true, daysPerPage: n })
+                              persistExportSplit({ useDays: true, daysPerPage: n })
                             }
                             className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${
                               exportSplit.daysPerPage === n
@@ -1631,7 +1775,10 @@ export default function CreditLedgerDetail() {
             <ErrorState message="Failed to load statement" onRetry={() => refetch()} />
           </div>
         ) : (
+          <div className="space-y-4">
+          {ledgerPreviewPages.map((page, pageIdx) => (
           <div
+            key={pageIdx}
             className="border-[3px] overflow-hidden"
             style={{
               borderColor: ledgerTheme.primary,
@@ -1685,10 +1832,24 @@ export default function CreditLedgerDetail() {
                     fontWeight: docSubHeaderFontWeight(ledgerTheme),
                   }}
                 >
-                  ({periodLabel})
+                  ({page.period})
                 </div>
+                {ledgerPreviewPages.length > 1 ? (
+                  <div
+                    className="mt-1.5"
+                    style={{
+                      color: ledgerTheme.secondary,
+                      fontSize: docSubHeaderFontPx(ledgerTheme),
+                      fontWeight: docSubHeaderFontWeight(ledgerTheme),
+                    }}
+                  >
+                    Part {pageIdx + 1} of {ledgerPreviewPages.length}
+                  </div>
+                ) : null}
               </div>
 
+              {page.showSummary ? (
+              <>
               <div
                 className="mt-3 grid grid-cols-2 lg:grid-cols-4 rounded overflow-hidden"
                 style={{
@@ -1823,6 +1984,19 @@ export default function CreditLedgerDetail() {
               >
                 No. of Entries: {rows.length} {entriesSuffix}
               </div>
+              </>
+              ) : (
+              <div
+                className="mt-3"
+                style={{
+                  color: ledgerTheme.secondary,
+                  fontSize: docSubHeaderFontPx(ledgerTheme),
+                  fontWeight: docSubHeaderFontWeight(ledgerTheme),
+                }}
+              >
+                Entries continued…
+              </div>
+              )}
 
               <div
                 className="mt-1.5 overflow-x-auto rounded"
@@ -1969,7 +2143,7 @@ export default function CreditLedgerDetail() {
                           ))}
                       </>
                     ) : (
-                      statementRows.map((r, idx) => {
+                      page.rows.map((r, idx) => {
                         const balCr = /cr/i.test(r.balance);
                         const balColor = r.isOpening
                           ? ledgerTheme.textMuted
@@ -2087,7 +2261,9 @@ export default function CreditLedgerDetail() {
                 }}
               >
                 <div>Report Generated : {formatCreditDateTime(new Date())}</div>
-                <div>Page 1 of 1</div>
+                <div>
+                  Page {pageIdx + 1} of {ledgerPreviewPages.length}
+                </div>
               </div>
             </div>
 
@@ -2103,6 +2279,7 @@ export default function CreditLedgerDetail() {
               <div>Credit Ledger</div>
             </div>
 
+            {pageIdx === ledgerPreviewPages.length - 1 ? (
             <div
               className="px-4 py-2.5 border-t flex flex-col gap-2 bg-white"
               style={{ borderColor: ledgerTheme.primaryBorder }}
@@ -2135,6 +2312,9 @@ export default function CreditLedgerDetail() {
               </Button>
               </div>
             </div>
+            ) : null}
+          </div>
+          ))}
           </div>
         )}
       </div>
