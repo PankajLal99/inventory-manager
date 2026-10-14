@@ -654,6 +654,118 @@ function SelectedDayPanel({
   );
 }
 
+type CycleDayItem = {
+  iso: string;
+  y: number;
+  m: number;
+  d: number;
+  cell: CalendarDayCell | undefined;
+};
+
+/** Add calendar days (can cross months). */
+function addCalendarDays(y: number, m: number, d: number, delta: number) {
+  const dt = new Date(y, m - 1, d);
+  dt.setDate(dt.getDate() + delta);
+  return { y: dt.getFullYear(), m: dt.getMonth() + 1, d: dt.getDate() };
+}
+
+function isoFromParts(y: number, m: number, d: number) {
+  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
+/**
+ * Build 14 → next 14 (inclusive) for cycleDay > 1; else calendar 1…last.
+ */
+function buildCycleWindowList(
+  employee: CalendarEmployee,
+  year: number,
+  month: number,
+  daysInMonth: number,
+  cycleDay: number,
+): CycleDayItem[] {
+  if (cycleDay <= 1) {
+    return Array.from({ length: daysInMonth }, (_, i) => {
+      const d = i + 1;
+      const iso = isoFromParts(year, month, d);
+      return {
+        iso,
+        y: year,
+        m: month,
+        d,
+        cell: employee.cycle_days?.[iso] || employee.days[String(d)],
+      };
+    });
+  }
+
+  // Period ending this month: previous month's cycleDay → this month's cycleDay
+  const prev = month === 1 ? { y: year - 1, m: 12 } : { y: year, m: month - 1 };
+  const startD = Math.min(cycleDay, new Date(prev.y, prev.m, 0).getDate());
+  const endD = Math.min(cycleDay, daysInMonth);
+  const endIso = isoFromParts(year, month, endD);
+  const list: CycleDayItem[] = [];
+  let cur = { y: prev.y, m: prev.m, d: startD };
+  while (true) {
+    const iso = isoFromParts(cur.y, cur.m, cur.d);
+    const cell =
+      employee.cycle_days?.[iso] ||
+      (cur.y === year && cur.m === month ? employee.days[String(cur.d)] : undefined);
+    list.push({ iso, y: cur.y, m: cur.m, d: cur.d, cell });
+    if (iso >= endIso) break;
+    cur = addCalendarDays(cur.y, cur.m, cur.d, 1);
+  }
+  return list;
+}
+
+/**
+ * Days to show for one employee:
+ * Cycle day 14 → strip is 14th → next month's 14th (not 14…31 of same month).
+ * Prefer API cycle_days when it already spans that window; else build locally.
+ */
+function employeeCycleDayList(
+  employee: CalendarEmployee,
+  year: number,
+  month: number,
+  daysInMonth: number,
+): CycleDayItem[] {
+  const cycleDay = employee.salary_cycle_start_day || 1;
+  const cycle = employee.cycle_days;
+  let list: CycleDayItem[];
+
+  if (cycle && Object.keys(cycle).length > 0) {
+    list = Object.keys(cycle)
+      .sort()
+      .map((iso) => {
+        const [y, m, d] = iso.split('-').map(Number);
+        return { iso, y, m, d, cell: cycle[iso] };
+      });
+
+    // Guard: if API only returned this month through the 31st, rebuild 14→next 14.
+    if (cycleDay > 1) {
+      const last = list[list.length - 1];
+      const expectedEndD = Math.min(cycleDay, daysInMonth);
+      const endsOnMonthLast =
+        last && last.y === year && last.m === month && last.d === daysInMonth;
+      const endsOnCycleMarker =
+        last && last.y === year && last.m === month && last.d === expectedEndD;
+      const hasMarker = list.some((item) => item.cell?.is_cycle_end_marker);
+      if (endsOnMonthLast && !endsOnCycleMarker && !hasMarker) {
+        list = buildCycleWindowList(employee, year, month, daysInMonth, cycleDay);
+      }
+    }
+  } else {
+    list = buildCycleWindowList(employee, year, month, daysInMonth, cycleDay);
+  }
+
+  // For cycle strips only: hide empty pre-join columns (keep end on next cycle day).
+  // Calendar-month employees (day 1) keep 1…last so join mid-month does not look like 14→31.
+  if (cycleDay > 1) {
+    const firstReal = list.findIndex((item) => item.cell?.status !== 'BEFORE_JOINING');
+    if (firstReal > 0) return list.slice(firstReal);
+    if (firstReal === -1) return list.slice(-1);
+  }
+  return list;
+}
+
 export function EmployeeMonthGrid({
   year,
   month,
@@ -669,21 +781,39 @@ export function EmployeeMonthGrid({
   employee: CalendarEmployee;
   onDayClick?: (payload: CalendarDayClick) => void;
 }) {
-  const firstWeekday = new Date(year, month - 1, 1).getDay();
+  const dayList = employeeCycleDayList(employee, year, month, daysInMonth);
+  const first = dayList[0];
+  const firstWeekday = first
+    ? new Date(first.y, first.m - 1, first.d).getDay()
+    : new Date(year, month - 1, 1).getDay();
   const blanks = Array.from({ length: firstWeekday });
-  const days = Array.from({ length: daysInMonth }, (_, i) => i + 1);
-  const todayDay = today.startsWith(`${year}-${String(month).padStart(2, '0')}-`)
-    ? Number(today.slice(-2))
-    : null;
-  const [selectedDay, setSelectedDay] = useState<number | null>(todayDay);
+  const cycleDay = employee.salary_cycle_start_day || 1;
+  const usesCycle = Boolean(employee.cycle_days && Object.keys(employee.cycle_days).length > 0);
+
+  const defaultIso =
+    dayList.find((x) => x.iso === today)?.iso ||
+    dayList.find((x) => x.iso <= today)?.iso ||
+    dayList[0]?.iso ||
+    null;
+
+  const [selectedIso, setSelectedIso] = useState<string | null>(defaultIso);
   useEffect(() => {
-    setSelectedDay(todayDay ?? 1);
-  }, [year, month, todayDay]);
-  const selectedCell = selectedDay != null ? employee.days[String(selectedDay)] : undefined;
+    setSelectedIso(defaultIso);
+  }, [year, month, employee.id, defaultIso]);
+
+  const selected = dayList.find((x) => x.iso === selectedIso);
 
   return (
-    <div className="bg-white rounded-xl border border-emerald-100 p-3 sm:p-4 lg:p-6">
-      {/* Mobile: dense status chips + selected-day detail (avoids mushy IN/OUT in 7 cols) */}
+    <div className="bg-white rounded-xl border border-emerald-100 p-3 sm:p-4 lg:p-6 space-y-2">
+      {cycleDay > 1 && dayList.length > 0 ? (
+        <p className="text-xs text-emerald-800 font-medium px-0.5">
+          Salary cycle day {cycleDay}: grid shows{' '}
+          {dayList[0].iso} → {dayList[dayList.length - 1].iso} (through next {cycleDay}
+          th, not month-end)
+        </p>
+      ) : null}
+
+      {/* Mobile: dense status chips + selected-day detail */}
       <div className="md:hidden">
         <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-medium text-gray-500 mb-2">
           {WEEKDAY_NARROW.map((d, i) => (
@@ -696,30 +826,26 @@ export function EmployeeMonthGrid({
           {blanks.map((_, i) => (
             <div key={`mb-${i}`} />
           ))}
-          {days.map((day) => {
-            const iso = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-            const cell = employee.days[String(day)];
-            return (
-              <MobileDayChip
-                key={day}
-                year={year}
-                month={month}
-                day={day}
-                cell={cell}
-                isToday={iso === today}
-                isPast={iso < today}
-                selected={selectedDay === day}
-                onSelect={() => setSelectedDay(day)}
-              />
-            );
-          })}
+          {dayList.map((item) => (
+            <MobileDayChip
+              key={item.iso}
+              year={item.y}
+              month={item.m}
+              day={item.d}
+              cell={item.cell}
+              isToday={item.iso === today}
+              isPast={item.iso < today}
+              selected={selectedIso === item.iso}
+              onSelect={() => setSelectedIso(item.iso)}
+            />
+          ))}
         </div>
-        {selectedDay != null && (
+        {selected && (
           <SelectedDayPanel
-            year={year}
-            month={month}
-            day={selectedDay}
-            cell={selectedCell}
+            year={selected.y}
+            month={selected.m}
+            day={selected.d}
+            cell={selected.cell}
             today={today}
             employee={employee}
             onAdd={onDayClick}
@@ -727,7 +853,7 @@ export function EmployeeMonthGrid({
         )}
       </div>
 
-      {/* Desktop / tablet: full IN/OUT month grid */}
+      {/* Desktop / tablet: full IN/OUT cycle grid */}
       <div className="hidden md:block">
         <div className="grid grid-cols-7 gap-2 text-center text-sm font-medium text-gray-500 mb-3">
           {WEEKDAY_SHORT.map((d) => (
@@ -740,27 +866,44 @@ export function EmployeeMonthGrid({
           {blanks.map((_, i) => (
             <div key={`b-${i}`} />
           ))}
-          {days.map((day) => {
-            const iso = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-            const cell = employee.days[String(day)];
-            const sunday = isSunday(year, month, day);
-            const canAdd = Boolean(onDayClick) && canEditCalendarDayTimes(cell) && iso <= today;
+          {dayList.map((item) => {
+            const sunday = isSunday(item.y, item.m, item.d);
+            const canAdd =
+              Boolean(onDayClick) && canEditCalendarDayTimes(item.cell) && item.iso <= today;
+            const monthChanged = item.d === 1 || item.iso === dayList[0]?.iso;
+            const isEndMarker = Boolean(item.cell?.is_cycle_end_marker) || item.iso === dayList[dayList.length - 1]?.iso;
             return (
-              <div key={day} title={cellTitle(cell, iso)} className="space-y-1.5">
+              <div key={item.iso} title={cellTitle(item.cell, item.iso)} className="space-y-1.5">
                 <div
                   className={`text-center text-sm font-semibold ${
-                    sunday ? 'text-rose-600' : iso === today ? 'text-emerald-800' : 'text-gray-600'
+                    sunday
+                      ? 'text-rose-600'
+                      : item.iso === today
+                        ? 'text-emerald-800'
+                        : isEndMarker && cycleDay > 1
+                          ? 'text-emerald-700'
+                          : 'text-gray-600'
                   }`}
                 >
-                  {day}
+                  {item.d}
+                  {monthChanged && usesCycle ? (
+                    <span className="block text-[10px] font-medium text-gray-400 leading-none mt-0.5">
+                      {monthLabel(item.y, item.m).split(' ')[0]}
+                    </span>
+                  ) : null}
+                  {isEndMarker && cycleDay > 1 && !monthChanged ? (
+                    <span className="block text-[10px] font-medium text-emerald-600 leading-none mt-0.5">
+                      cycle end
+                    </span>
+                  ) : null}
                 </div>
                 <DayStatusCell
-                  year={year}
-                  month={month}
-                  day={day}
-                  cell={cell}
-                  isToday={iso === today}
-                  isPast={iso < today}
+                  year={item.y}
+                  month={item.m}
+                  day={item.d}
+                  cell={item.cell}
+                  isToday={item.iso === today}
+                  isPast={item.iso < today}
                   clickable={canAdd}
                   onClick={
                     canAdd
@@ -768,8 +911,8 @@ export function EmployeeMonthGrid({
                           onDayClick?.({
                             employeeId: employee.id,
                             employeeName: employee.name,
-                            date: iso,
-                            cell,
+                            date: item.iso,
+                            cell: item.cell,
                           })
                       : undefined
                   }
@@ -930,8 +1073,6 @@ export function AdminMonthGrid({
   onDayClick?: (payload: CalendarDayClick) => void;
   onAddAmount?: (emp: CalendarEmployee) => void;
 }) {
-  const days = Array.from({ length: daysInMonth }, (_, i) => i + 1);
-
   const dayClickProps = (emp: CalendarEmployee, iso: string, cell: CalendarDayCell | undefined) => {
     const canAdd = Boolean(onDayClick) && canEditCalendarDayTimes(cell) && iso <= today;
     return {
@@ -951,147 +1092,156 @@ export function AdminMonthGrid({
 
   return (
     <>
-      {/* Mobile: wrapped day grid (~3 rows) with in/out times always visible */}
+      {/* Mobile: wrapped day grid with in/out — each employee starts at their cycle/join day */}
       <div className="lg:hidden space-y-2">
-        <p className="text-[11px] text-gray-500 px-0.5">Green = in · Blue = out</p>
-        {employees.map((emp) => (
-          <div key={emp.id} className="bg-white rounded-xl border border-emerald-100 px-2.5 py-2">
-            <div className="flex items-center gap-2 mb-1.5 min-h-8">
-              <Link
-                to={`/salary-book/calendar?employee=${emp.id}&year=${year}&month=${month}`}
-                className="min-w-0 flex-1 flex items-baseline gap-1.5"
-              >
-                <span className="font-semibold text-sm text-gray-900 hover:text-emerald-800 truncate">
-                  {emp.name}
-                </span>
-                <span className="text-[11px] text-gray-400 shrink-0">{emp.employee_id}</span>
-              </Link>
-              {onAddAmount && (
-                <button
-                  type="button"
-                  onClick={() => onAddAmount(emp)}
-                  className="shrink-0 inline-flex items-center gap-0.5 min-h-8 px-2 rounded-full border border-emerald-500 text-emerald-800 text-[11px] font-semibold"
+        <p className="text-[11px] text-gray-500 px-0.5">
+          Green = in · Blue = out · Each row starts on that employee&apos;s cycle / join day
+        </p>
+        {employees.map((emp) => {
+          const dayList = employeeCycleDayList(emp, year, month, daysInMonth);
+          return (
+            <div key={emp.id} className="bg-white rounded-xl border border-emerald-100 px-2.5 py-2">
+              <div className="flex items-center gap-2 mb-1.5 min-h-8">
+                <Link
+                  to={`/salary-book/calendar?employee=${emp.id}&year=${year}&month=${month}`}
+                  className="min-w-0 flex-1 flex items-baseline gap-1.5"
                 >
-                  <Plus className="h-3 w-3" />
-                  Add Amount
-                </button>
-              )}
-              <span className="shrink-0 text-[11px] font-semibold text-emerald-800 tabular-nums">
-                {emp.counts.PRESENT}P
-              </span>
+                  <span className="font-semibold text-sm text-gray-900 hover:text-emerald-800 truncate">
+                    {emp.name}
+                  </span>
+                  <span className="text-[11px] text-gray-400 shrink-0">{emp.employee_id}</span>
+                </Link>
+                {onAddAmount && (
+                  <button
+                    type="button"
+                    onClick={() => onAddAmount(emp)}
+                    className="shrink-0 inline-flex items-center gap-0.5 min-h-8 px-2 rounded-full border border-emerald-500 text-emerald-800 text-[11px] font-semibold"
+                  >
+                    <Plus className="h-3 w-3" />
+                    Add Amount
+                  </button>
+                )}
+                <span className="shrink-0 text-[11px] font-semibold text-emerald-800 tabular-nums">
+                  {emp.counts.PRESENT}P
+                </span>
+              </div>
+              <div className="grid grid-cols-10 gap-1 sm:grid-cols-11">
+                {dayList.map((item) => {
+                  const click = dayClickProps(emp, item.iso, item.cell);
+                  return (
+                    <AdminStripDay
+                      key={item.iso}
+                      year={item.y}
+                      month={item.m}
+                      day={item.d}
+                      cell={item.cell}
+                      isToday={item.iso === today}
+                      isPast={item.iso < today}
+                      isFuture={item.iso > today}
+                      onAdd={click.onClick}
+                    />
+                  );
+                })}
+              </div>
+              <EmployeeMoneyFooter emp={emp} />
             </div>
-            <div className="grid grid-cols-10 gap-1 sm:grid-cols-11">
-              {days.map((day) => {
-                const iso = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-                const cell = emp.days[String(day)];
-                const click = dayClickProps(emp, iso, cell);
-                return (
-                  <AdminStripDay
-                    key={day}
-                    year={year}
-                    month={month}
-                    day={day}
-                    cell={cell}
-                    isToday={iso === today}
-                    isPast={iso < today}
-                    isFuture={iso > today}
-                    onAdd={click.onClick}
-                  />
-                );
-              })}
-            </div>
-            <EmployeeMoneyFooter emp={emp} />
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       <div className="hidden lg:block space-y-4">
-        {employees.map((emp) => (
-          <div key={emp.id} className="bg-white rounded-xl border border-emerald-100 overflow-hidden">
-            <div className="flex flex-wrap items-center gap-3 px-4 py-3 border-b border-emerald-50">
-              <Link
-                to={`/salary-book/calendar?employee=${emp.id}&year=${year}&month=${month}`}
-                className="min-w-0 flex-1"
-              >
-                <div className="font-semibold text-gray-900 hover:text-emerald-800">{emp.name}</div>
-                <div className="text-xs text-gray-500">{emp.employee_id}</div>
-              </Link>
-              {onAddAmount && (
-                <button
-                  type="button"
-                  onClick={() => onAddAmount(emp)}
-                  className="inline-flex items-center gap-1 min-h-10 px-3 rounded-full border border-emerald-500 text-emerald-800 text-sm font-semibold"
+        {employees.map((emp) => {
+          const dayList = employeeCycleDayList(emp, year, month, daysInMonth);
+          const cycleDay = emp.salary_cycle_start_day || 1;
+          return (
+            <div key={emp.id} className="bg-white rounded-xl border border-emerald-100 overflow-hidden">
+              <div className="flex flex-wrap items-center gap-3 px-4 py-3 border-b border-emerald-50">
+                <Link
+                  to={`/salary-book/calendar?employee=${emp.id}&year=${year}&month=${month}`}
+                  className="min-w-0 flex-1"
                 >
-                  <Plus className="h-4 w-4" />
-                  Add Amount
-                </button>
-              )}
-              <span className="text-sm font-semibold text-emerald-800 tabular-nums">
-                {emp.counts.PRESENT}P
-              </span>
+                  <div className="font-semibold text-gray-900 hover:text-emerald-800">{emp.name}</div>
+                  <div className="text-xs text-gray-500">
+                    {emp.employee_id}
+                    {cycleDay > 1 && dayList.length > 0
+                      ? ` · ${dayList[0].d} ${monthLabel(dayList[0].y, dayList[0].m).split(' ')[0]} → ${dayList[dayList.length - 1].d} ${monthLabel(dayList[dayList.length - 1].y, dayList[dayList.length - 1].m).split(' ')[0]}`
+                      : ''}
+                  </div>
+                </Link>
+                {onAddAmount && (
+                  <button
+                    type="button"
+                    onClick={() => onAddAmount(emp)}
+                    className="inline-flex items-center gap-1 min-h-10 px-3 rounded-full border border-emerald-500 text-emerald-800 text-sm font-semibold"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Add Amount
+                  </button>
+                )}
+                <span className="text-sm font-semibold text-emerald-800 tabular-nums">
+                  {emp.counts.PRESENT}P
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm border-separate border-spacing-0">
+                  <thead>
+                    <tr className="bg-slate-50 text-gray-600">
+                      {dayList.map((item) => {
+                        const sunday = isSunday(item.y, item.m, item.d);
+                        return (
+                          <th
+                            key={item.iso}
+                            className={`px-1.5 py-3 font-medium min-w-[5.5rem] border-b border-emerald-100 ${
+                              sunday
+                                ? 'text-rose-600 bg-rose-50/60'
+                                : item.iso === today
+                                  ? 'text-emerald-800'
+                                  : ''
+                            }`}
+                          >
+                            <div className="text-base font-semibold leading-none">{item.d}</div>
+                            <div className="mt-1 text-xs font-normal leading-none">
+                              {weekdayShort(item.y, item.m, item.d)}
+                            </div>
+                          </th>
+                        );
+                      })}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr className="hover:bg-emerald-50/30">
+                      {dayList.map((item) => {
+                        const sunday = isSunday(item.y, item.m, item.d);
+                        const click = dayClickProps(emp, item.iso, item.cell);
+                        return (
+                          <td
+                            key={item.iso}
+                            className={`px-1.5 py-1.5 border-t border-emerald-50 align-middle ${
+                              sunday ? 'bg-rose-50/40' : ''
+                            }`}
+                            title={cellTitle(item.cell, item.iso)}
+                          >
+                            <DayStatusCell
+                              year={item.y}
+                              month={item.m}
+                              day={item.d}
+                              cell={item.cell}
+                              isToday={item.iso === today}
+                              {...click}
+                            />
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div className="px-4 py-3 border-t border-emerald-50">
+                <EmployeeMoneyFooter emp={emp} />
+              </div>
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm border-separate border-spacing-0">
-                <thead>
-                  <tr className="bg-slate-50 text-gray-600">
-                    {days.map((day) => {
-                      const iso = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-                      const sunday = isSunday(year, month, day);
-                      return (
-                        <th
-                          key={day}
-                          className={`px-1.5 py-3 font-medium min-w-[5.5rem] border-b border-emerald-100 ${
-                            sunday
-                              ? 'text-rose-600 bg-rose-50/60'
-                              : iso === today
-                                ? 'text-emerald-800'
-                                : ''
-                          }`}
-                        >
-                          <div className="text-base font-semibold leading-none">{day}</div>
-                          <div className="mt-1 text-xs font-normal leading-none">
-                            {weekdayShort(year, month, day)}
-                          </div>
-                        </th>
-                      );
-                    })}
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr className="hover:bg-emerald-50/30">
-                    {days.map((day) => {
-                      const iso = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-                      const cell = emp.days[String(day)];
-                      const sunday = isSunday(year, month, day);
-                      const click = dayClickProps(emp, iso, cell);
-                      return (
-                        <td
-                          key={day}
-                          className={`px-1.5 py-1.5 border-t border-emerald-50 align-middle ${
-                            sunday ? 'bg-rose-50/40' : ''
-                          }`}
-                          title={cellTitle(cell, iso)}
-                        >
-                          <DayStatusCell
-                            year={year}
-                            month={month}
-                            day={day}
-                            cell={cell}
-                            isToday={iso === today}
-                            {...click}
-                          />
-                        </td>
-                      );
-                    })}
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-            <div className="px-4 py-3 border-t border-emerald-50">
-              <EmployeeMoneyFooter emp={emp} />
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </>
   );
