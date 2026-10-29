@@ -22,6 +22,7 @@ import ManualAttendanceDialog, {
 } from './components/ManualAttendanceDialog';
 import AddAmountDialog, { type AddAmountTarget } from './components/AddAmountDialog';
 import TakenHistoryByDate from './components/TakenHistoryByDate';
+import SalaryInvoice from './components/SalaryInvoice';
 import SalarySlipCard from './components/SalarySlipCard';
 import { apiError, cyclePeriodLabel, periodContaining, toTimeInput } from './utils';
 
@@ -144,6 +145,11 @@ export default function CalendarPage() {
     [employeesQuery.data, manualTarget?.employeeId]
   );
 
+  const selectedProfile = useMemo(
+    () => (employeeId ? employeesQuery.data?.results.find((e) => e.id === employeeId) : undefined),
+    [employeesQuery.data, employeeId],
+  );
+
   const invalidateCalendar = async () => {
     await queryClient.invalidateQueries({ queryKey: ['salary-book', 'calendar'] });
     await queryClient.invalidateQueries({ queryKey: ['salary-book', 'salaries'] });
@@ -261,13 +267,13 @@ export default function CalendarPage() {
     <div className="space-y-3 sm:space-y-4 lg:space-y-6" data-tutorial="cal-page">
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 sm:gap-3">
         <div className="min-w-0">
-          <h1 className="text-xl sm:text-2xl lg:text-3xl font-bold text-gray-900 truncate">
-            {isEmployee ? `${selectedEmployee.name}'s Calendar` : 'Employee Attendance'}
+          <h1 className="text-xl sm:text-2xl lg:text-3xl font-semibold tracking-tight text-slate-900 truncate">
+            {isEmployee ? `${selectedEmployee.name}'s Calendar` : 'Attendance calendar'}
           </h1>
-          <p className="text-xs sm:text-sm lg:text-base text-gray-500 mt-1">
+          <p className="text-xs sm:text-sm text-slate-500 mt-1">
             {isEmployee
               ? 'Tap a day for details. Unmarked days can get in/out times.'
-              : 'Each month sits in its own row. Open an employee to change month.'}
+              : 'Each day shows in/out times. Tap a cell to mark or correct.'}
           </p>
           {isEmployee && selectedEmployee?.period_start && selectedEmployee?.period_end_marker ? (
             <p className="text-xs sm:text-sm text-emerald-800 mt-1 font-medium">
@@ -285,7 +291,7 @@ export default function CalendarPage() {
             href="/pos"
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-2 min-h-11 px-4 rounded-xl bg-white border border-emerald-200 text-emerald-800 font-medium text-sm"
+            className="inline-flex items-center gap-2 min-h-11 px-4 rounded-xl bg-white border border-slate-200 text-slate-700 font-medium text-sm hover:bg-slate-50"
           >
             <ShoppingCart className="h-4 w-4" />
             POS
@@ -298,9 +304,7 @@ export default function CalendarPage() {
               void employeesQuery.refetch();
             }}
           />
-          {isEmployee ? (
-            <MonthNav year={data.year} month={data.month} onChange={setMonth} />
-          ) : null}
+          <MonthNav year={data.year} month={data.month} onChange={setMonth} />
         </div>
       </div>
 
@@ -312,7 +316,7 @@ export default function CalendarPage() {
             setSearch('');
           }}
           className={`min-h-11 px-4 rounded-xl text-sm font-medium ${
-            !employeeId ? 'bg-emerald-600 text-white' : 'bg-white border border-gray-200 text-gray-700'
+            !employeeId ? 'bg-emerald-700 text-white' : 'bg-white border border-slate-200 text-slate-700'
           }`}
         >
           All employees
@@ -328,11 +332,11 @@ export default function CalendarPage() {
               if (employeeId) setEmployee('');
             }}
             placeholder="Search employee..."
-            className="w-full min-h-11 pl-9 pr-3 rounded-xl border border-gray-300 bg-white"
+            className="w-full min-h-11 pl-9 pr-3 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
             autoComplete="off"
           />
           {search.trim() && searchMatches.length > 0 && (
-            <div className="absolute z-20 mt-1 w-full rounded-xl border border-emerald-100 bg-white shadow-lg overflow-hidden">
+            <div className="absolute z-20 mt-1 w-full rounded-xl border border-slate-200 bg-white shadow-lg overflow-hidden">
               {searchMatches.map((emp) => (
                 <button
                   key={emp.id}
@@ -368,7 +372,7 @@ export default function CalendarPage() {
               <button
                 type="button"
                 onClick={() => openAddAmount(selectedEmployee)}
-                className="inline-flex items-center gap-1 min-h-10 px-3 rounded-full border border-emerald-500 text-emerald-800 text-sm font-semibold"
+                className="inline-flex items-center gap-1 min-h-10 px-3 rounded-lg border border-emerald-200 text-emerald-800 text-sm font-medium bg-white hover:bg-emerald-50"
               >
                 + Add Amount
               </button>
@@ -381,21 +385,25 @@ export default function CalendarPage() {
               employee={selectedEmployee}
               onDayClick={openManual}
             />
-            <div className="grid grid-cols-2 gap-2">
-              <div className="rounded-xl bg-emerald-50 border border-emerald-100 px-3 py-2">
-                <div className="text-xs text-emerald-800/80">Salary Generated</div>
-                <div className="text-sm font-semibold text-emerald-950 tabular-nums">
+            <div className="grid grid-cols-2 gap-2 sm:gap-3">
+              <div className="rounded-xl bg-emerald-50 border border-emerald-100 px-3 py-3 sm:px-4 sm:py-4">
+                <div className="text-xs sm:text-sm font-medium text-emerald-800">Salary Generated</div>
+                <div className="mt-1 text-2xl sm:text-3xl font-bold tabular-nums leading-none text-emerald-950">
                   ₹{Number(selectedEmployee.salary_generated || 0).toLocaleString('en-IN')}
                 </div>
               </div>
-              <div className="rounded-xl bg-sky-50 border border-sky-100 px-3 py-2">
-                <div className="text-xs text-sky-800/80">Taken</div>
-                <div className="text-sm font-semibold text-sky-950 tabular-nums">
+              <div className="rounded-xl bg-sky-50 border border-sky-100 px-3 py-3 sm:px-4 sm:py-4">
+                <div className="text-xs sm:text-sm font-medium text-sky-800">Taken</div>
+                <div className="mt-1 text-2xl sm:text-3xl font-bold tabular-nums leading-none text-sky-950">
                   ₹{Number(selectedEmployee.taken || 0).toLocaleString('en-IN')}
                 </div>
               </div>
             </div>
-            <SalarySlipCard employee={selectedEmployee} today={data.today} />
+            {selectedProfile ? (
+              <SalaryInvoice profile={selectedProfile} employee={selectedEmployee} today={data.today} />
+            ) : (
+              <SalarySlipCard employee={selectedEmployee} today={data.today} />
+            )}
             <TakenHistoryByDate
               employeeId={selectedEmployee.id}
               employeeName={selectedEmployee.name}
@@ -403,7 +411,7 @@ export default function CalendarPage() {
               month={data.month}
             />
           </div>
-          <div className="bg-white rounded-xl border border-emerald-100 p-4 space-y-2 text-sm">
+          <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-2 text-sm">
             <h2 className="font-semibold text-gray-900">
               {(selectedEmployee.salary_cycle_start_day || 1) > 1 ? 'This cycle' : 'This month'}
             </h2>
@@ -427,9 +435,9 @@ export default function CalendarPage() {
             <Row label="Unmarked" value={selectedEmployee.counts.unmarked} />
             <Link
               to={`/salary-book/employees/${selectedEmployee.id}`}
-              className="mt-3 flex items-center justify-center min-h-11 rounded-xl bg-emerald-600 text-white font-semibold"
+              className="mt-3 flex items-center justify-center min-h-11 rounded-xl bg-emerald-700 text-white font-medium"
             >
-              Salary invoice
+              Open profile
             </Link>
           </div>
         </div>

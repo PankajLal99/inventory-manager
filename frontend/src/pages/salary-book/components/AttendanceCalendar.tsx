@@ -1,18 +1,11 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Briefcase, ChevronLeft, ChevronRight, Plus, RefreshCw, Umbrella, Wallet } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, RefreshCw, Umbrella } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { formatINR, monthLabel, statusLabel } from '../utils';
+import { formatINR, formatTime12, monthLabel, statusLabel } from '../utils';
 import type { CalendarEmployee, CalendarKpis, CalendarTodayKpis, CalendarDayCell } from '../types';
+import { STATUS_STYLE as TOKEN_STATUS } from '../ui/tokens';
 
-export const STATUS_STYLE: Record<string, { bg: string; text: string; short: string }> = {
-  PRESENT: { bg: 'bg-emerald-500', text: 'text-white', short: 'P' },
-  HALF_DAY: { bg: 'bg-amber-400', text: 'text-amber-950', short: '½' },
-  ABSENT: { bg: 'bg-red-500', text: 'text-white', short: 'A' },
-  PAID_LEAVE: { bg: 'bg-sky-500', text: 'text-white', short: 'PL' },
-  UNPAID_LEAVE: { bg: 'bg-orange-500', text: 'text-white', short: 'UL' },
-  HOLIDAY: { bg: 'bg-violet-500', text: 'text-white', short: 'H' },
-  BEFORE_JOINING: { bg: 'bg-gray-100', text: 'text-gray-300', short: '' },
-};
+export const STATUS_STYLE = TOKEN_STATUS;
 
 const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 /** Single-letter headers for narrow month grids (Tue/Thu stay distinct as T/Th via short labels). */
@@ -26,20 +19,12 @@ function weekdayShort(year: number, month: number, day: number) {
   return WEEKDAY_SHORT[new Date(year, month - 1, day).getDay()];
 }
 
-/** Compact 24h HH:MM so afternoon punches are not confused with morning (13:15 vs 1:15). */
-function formatTime24(iso: string | null | undefined) {
-  if (!iso) return '';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
-}
-
 function cellTitle(cell: CalendarDayCell | undefined, iso: string) {
   if (!cell?.status || cell.status === 'BEFORE_JOINING') return iso;
   return [
     statusLabel(cell.status),
-    cell.check_in_time ? `In ${formatTime24(cell.check_in_time)}` : '',
-    cell.check_out_time ? `Out ${formatTime24(cell.check_out_time)}` : '',
+    cell.check_in_time ? `In ${formatTime12(cell.check_in_time)}` : '',
+    cell.check_out_time ? `Out ${formatTime12(cell.check_out_time)}` : '',
     cell.is_late && cell.minutes_late ? `Late ${cell.minutes_late}m` : '',
     cell.is_early && cell.minutes_early ? `Early out ${cell.minutes_early}m` : '',
     cell.rule_penalty_applied ? 'Penalty' : '',
@@ -92,7 +77,7 @@ export function CalendarRefreshButton({
       type="button"
       onClick={onRefresh}
       disabled={fetching}
-      className="inline-flex items-center gap-2 min-h-11 px-3 sm:px-4 rounded-xl bg-white border border-emerald-200 text-emerald-800 font-medium text-sm disabled:opacity-60"
+      className="inline-flex items-center gap-2 min-h-11 px-3 sm:px-4 rounded-xl bg-white border border-slate-200 text-slate-700 font-medium text-sm disabled:opacity-60 hover:bg-slate-50"
       aria-label="Refresh calendar"
       title={
         updatedAt
@@ -130,7 +115,7 @@ export function KpiStrip({ kpis, compact }: { kpis: CalendarKpis; compact?: bool
       {cards.map((card) => (
         <div
           key={card.label}
-          className="bg-white rounded-xl border border-emerald-100 p-3 sm:p-4 shrink-0 w-[6.75rem] snap-start sm:w-auto sm:shrink"
+          className="bg-white rounded-xl border border-slate-200 p-3 sm:p-4 shrink-0 w-[6.75rem] snap-start sm:w-auto sm:shrink"
         >
           <div className="text-[11px] sm:text-sm text-gray-500 leading-tight">{card.label}</div>
           <div className="text-lg sm:text-2xl font-semibold text-gray-900 mt-0.5 sm:mt-1 tabular-nums">
@@ -162,7 +147,7 @@ export function CalendarSummaryStrip({
   return (
     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2 sm:gap-3">
       {cards.map((card) => (
-        <div key={card.label} className="bg-white rounded-xl border border-emerald-100 p-3 sm:p-4">
+        <div key={card.label} className="bg-white rounded-xl border border-slate-200 p-3 sm:p-4">
           <div className="text-[11px] sm:text-sm text-gray-500 leading-tight">{card.label}</div>
           <div className="text-xl sm:text-2xl font-semibold text-gray-900 mt-0.5 tabular-nums">
             {card.value}
@@ -175,24 +160,18 @@ export function CalendarSummaryStrip({
 
 function EmployeeMoneyFooter({ emp }: { emp: CalendarEmployee }) {
   return (
-    <div className="mt-2 grid grid-cols-2 gap-2">
-      <div className="rounded-xl bg-emerald-50 border border-emerald-100 px-3 py-2 flex items-center gap-2 min-w-0">
-        <Wallet className="h-4 w-4 text-emerald-700 shrink-0" />
-        <div className="min-w-0">
-          <div className="text-[10px] sm:text-xs text-emerald-800/80 leading-tight">Salary Generated</div>
-          <div className="text-sm font-semibold text-emerald-950 tabular-nums truncate">
-            {formatINR(emp.salary_generated || 0)}
-          </div>
-        </div>
+    <div className="mt-2 flex flex-wrap items-center gap-2">
+      <div className="inline-flex items-baseline gap-1.5 rounded-md bg-emerald-50 border border-emerald-100 px-2 py-1">
+        <span className="text-[11px] font-medium text-emerald-800">Salary Generated</span>
+        <span className="text-xs font-semibold tabular-nums text-emerald-950">
+          {formatINR(emp.salary_generated || 0)}
+        </span>
       </div>
-      <div className="rounded-xl bg-sky-50 border border-sky-100 px-3 py-2 flex items-center gap-2 min-w-0">
-        <Briefcase className="h-4 w-4 text-sky-700 shrink-0" />
-        <div className="min-w-0">
-          <div className="text-[10px] sm:text-xs text-sky-800/80 leading-tight">Taken</div>
-          <div className="text-sm font-semibold text-sky-950 tabular-nums truncate">
-            {formatINR(emp.taken || 0)}
-          </div>
-        </div>
+      <div className="inline-flex items-baseline gap-1.5 rounded-md bg-sky-50 border border-sky-100 px-2 py-1">
+        <span className="text-[11px] font-medium text-sky-800">Taken</span>
+        <span className="text-xs font-semibold tabular-nums text-sky-950">
+          {formatINR(emp.taken || 0)}
+        </span>
       </div>
     </div>
   );
@@ -225,8 +204,8 @@ function LegendItems({ className = '' }: { className?: string }) {
           </span>
         ))}
       <span className="inline-flex items-center gap-1.5">
-        <span className="h-3 w-3 sm:h-3.5 sm:w-3.5 rounded-sm bg-gray-200 ring-1 ring-dashed ring-emerald-300" />
-        Unmarked (tap)
+        <span className="h-3 w-3 sm:h-3.5 sm:w-3.5 rounded-sm bg-white ring-1 ring-dashed ring-slate-400" />
+        Unmarked
       </span>
       <span className="inline-flex items-center gap-1.5">
         <span className="text-xs font-semibold text-rose-600">Sun</span>
@@ -240,18 +219,10 @@ function LegendItems({ className = '' }: { className?: string }) {
 
 export function CalendarLegend() {
   return (
-    <>
-      <details className="sm:hidden group rounded-xl border border-emerald-100 bg-white">
-        <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between px-3 text-sm font-medium text-gray-700 marker:content-none [&::-webkit-details-marker]:hidden">
-          Legend
-          <span className="text-gray-400 group-open:rotate-180 transition-transform">▾</span>
-        </summary>
-        <div className="border-t border-emerald-50 px-3 py-3">
-          <LegendItems />
-        </div>
-      </details>
-      <LegendItems className="hidden sm:flex" />
-    </>
+    <div className="rounded-xl border border-slate-200 bg-white px-3 py-3">
+      <div className="text-xs font-semibold uppercase tracking-wide text-slate-400 mb-2">Legend</div>
+      <LegendItems />
+    </div>
   );
 }
 
@@ -306,12 +277,12 @@ function InOutSplitCell({
       <div className={`flex h-full w-full flex-col overflow-hidden min-h-[3.25rem] ${round} ${todayRing}`}>
         <div className={`flex flex-1 items-center justify-center px-0.5 py-0.5 ${inBg}`}>
           <span className="text-[10px] font-semibold leading-none tabular-nums">
-            {formatTime24(cell.check_in_time) || '—'}
+            {formatTime12(cell.check_in_time) || '—'}
           </span>
         </div>
         <div className={`flex flex-1 items-center justify-center px-0.5 py-0.5 ${outBg}`}>
           <span className="text-[10px] font-semibold leading-none tabular-nums">
-            {formatTime24(cell.check_out_time) || '—'}
+            {formatTime12(cell.check_out_time) || '—'}
           </span>
         </div>
       </div>
@@ -323,13 +294,13 @@ function InOutSplitCell({
       <div className={`flex flex-1 flex-col items-center justify-center px-1 py-1.5 ${inBg}`}>
         <span className="text-[10px] font-semibold uppercase leading-none tracking-wide opacity-90">IN</span>
         <span className="mt-1 text-sm font-semibold leading-none tabular-nums">
-          {formatTime24(cell.check_in_time) || '—'}
+          {formatTime12(cell.check_in_time) || '—'}
         </span>
       </div>
       <div className={`flex flex-1 flex-col items-center justify-center px-1 py-1.5 ${outBg}`}>
         <span className="text-[10px] font-semibold uppercase leading-none tracking-wide opacity-90">OUT</span>
         <span className="mt-1 text-sm font-semibold leading-none tabular-nums">
-          {formatTime24(cell.check_out_time) || '—'}
+          {formatTime12(cell.check_out_time) || '—'}
         </span>
       </div>
     </div>
@@ -412,32 +383,22 @@ function DayStatusCell({
   }
 
   if (!status || status === 'BEFORE_JOINING') {
-    // Past unmarked weekdays look absent (red) so missed punches are obvious; today stays a dash.
-    if (isPast && status !== 'BEFORE_JOINING') {
+    if (status === 'BEFORE_JOINING') {
       return wrap(
-        <div
-          className={`flex h-full w-full flex-col items-center justify-center bg-red-500 text-white ${minH} ${round} ${
-            interactive ? 'ring-1 ring-dashed ring-red-200 hover:opacity-90' : ''
-          }`}
-        >
-          <span className={`font-bold leading-none ${compact ? 'text-sm' : 'text-base'}`}>A</span>
-          {interactive && (
-            <span className="mt-1 text-[9px] font-medium leading-none opacity-90">
-              {compact ? 'Add' : 'Tap'}
-            </span>
-          )}
+        <div className={`flex h-full w-full items-center justify-center bg-slate-50 text-slate-300 ${minH} ${round}`}>
+          <span className="text-xs leading-none">—</span>
         </div>
       );
     }
 
     return wrap(
       <div
-        className={`flex h-full w-full items-center justify-center bg-gray-100 text-gray-400 ${minH} ${round} ${
+        className={`flex h-full w-full flex-col items-center justify-center bg-white text-slate-400 ${minH} ${round} ${
           todayRing ? 'ring-2 ring-emerald-500' : ''
-        } ${interactive ? 'ring-1 ring-dashed ring-emerald-300 hover:bg-emerald-50 hover:text-emerald-700' : ''}`}
+        } ${interactive ? 'ring-1 ring-dashed ring-slate-300 hover:bg-emerald-50 hover:text-emerald-700' : 'ring-1 ring-dashed ring-slate-200'}`}
       >
-        <span className={`leading-none ${interactive ? (compact ? 'text-[10px] font-medium' : 'text-xs font-medium') : 'text-base'}`}>
-          {interactive ? (compact ? 'Add' : '+ Add') : '-'}
+        <span className={`leading-none ${compact ? 'text-[10px] font-medium' : 'text-xs font-medium'}`}>
+          {interactive ? (isPast ? 'Mark' : 'Add') : '—'}
         </span>
       </div>
     );
@@ -500,7 +461,7 @@ function MobileDayChip({
 
   if (sunday && !marked) {
     bg = 'bg-rose-50 text-rose-600';
-    sub = 'Off';
+    sub = 'Sunday';
   } else if (hasPunchTimes(cell) && (status === 'PRESENT' || status === 'HALF_DAY' || !status)) {
     if (status === 'HALF_DAY' || cell?.is_late) {
       bg = 'bg-amber-400 text-amber-950';
@@ -513,17 +474,14 @@ function MobileDayChip({
       sub = '';
     }
   } else if (!status || status === 'BEFORE_JOINING') {
-    if (isPast && status !== 'BEFORE_JOINING') {
-      bg = 'bg-red-500 text-white';
-      sub = 'A';
-    } else if (status === 'BEFORE_JOINING') {
-      bg = 'bg-gray-50 text-gray-300';
+    if (status === 'BEFORE_JOINING') {
+      bg = 'bg-slate-50 text-slate-300';
       sub = '';
     } else {
       bg = isToday
         ? 'bg-white text-emerald-700 ring-1 ring-dashed ring-emerald-400'
-        : 'bg-gray-100 text-gray-400';
-      sub = '+';
+        : 'bg-white text-slate-400 ring-1 ring-dashed ring-slate-300';
+      sub = isPast ? '·' : '+';
     }
   } else {
     const style = STATUS_STYLE[status];
@@ -531,8 +489,8 @@ function MobileDayChip({
     sub = style?.short || '';
   }
 
-  const inTime = formatTime24(cell?.check_in_time);
-  const outTime = formatTime24(cell?.check_out_time);
+  const inTime = formatTime12(cell?.check_in_time);
+  const outTime = formatTime12(cell?.check_out_time);
   const showTimes = Boolean(inTime || outTime);
 
   return (
@@ -629,7 +587,7 @@ function SelectedDayPanel({
           <div className="rounded-lg bg-white border border-emerald-100 px-3 py-2">
             <div className="text-[10px] font-semibold uppercase tracking-wide text-gray-500">In</div>
             <div className="text-base font-semibold tabular-nums text-gray-900">
-              {cell.check_in_time ? formatTime24(cell.check_in_time) : '—'}
+              {cell.check_in_time ? formatTime12(cell.check_in_time) : '—'}
             </div>
             {cell.is_late && cell.minutes_late ? (
               <div className="text-[11px] text-amber-700 font-medium">Late {cell.minutes_late}m</div>
@@ -639,7 +597,7 @@ function SelectedDayPanel({
             <div className="rounded-lg bg-white border border-emerald-100 px-3 py-2">
               <div className="text-[10px] font-semibold uppercase tracking-wide text-gray-500">Out</div>
               <div className="text-base font-semibold tabular-nums text-gray-900">
-                {cell.check_out_time ? formatTime24(cell.check_out_time) : '—'}
+                {cell.check_out_time ? formatTime12(cell.check_out_time) : '—'}
               </div>
               {cell.is_early && cell.minutes_early ? (
                 <div className="text-[11px] text-orange-700 font-medium">Early {cell.minutes_early}m</div>
@@ -851,7 +809,7 @@ export function EmployeeMonthGrid({
   const selected = dayList.find((x) => x.iso === selectedIso);
 
   return (
-    <div className="bg-white rounded-xl border border-emerald-100 p-3 sm:p-4 lg:p-6 space-y-2">
+    <div className="bg-white rounded-xl border border-slate-200 p-3 sm:p-4 lg:p-6 space-y-2">
       {cycleDay > 1 && dayList.length > 0 ? (
         <p className="text-xs text-emerald-800 font-medium px-0.5">
           Cycle from joining day {cycleDay}:{' '}
@@ -1000,22 +958,22 @@ function AdminStripDay({
   const status = cell?.status;
   const marked = Boolean(status && status !== 'BEFORE_JOINING');
   const iso = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-  const inTime = formatTime24(cell?.check_in_time);
-  const outTime = formatTime24(cell?.check_out_time);
+  const inTime = formatTime12(cell?.check_in_time);
+  const outTime = formatTime12(cell?.check_out_time);
   const hasPunches = Boolean(inTime || outTime);
 
   const lateIn = Boolean(cell?.is_late);
   const earlyOut = Boolean(cell?.is_early && cell?.check_out_time);
   const inBg = lateIn ? 'bg-amber-400 text-amber-950' : 'bg-emerald-500 text-white';
   const outBg = !cell?.check_out_time
-    ? 'bg-slate-300 text-slate-700'
+    ? 'bg-slate-400 text-white'
     : earlyOut
       ? 'bg-orange-500 text-white'
       : 'bg-sky-600 text-white';
 
-  let dateTone = 'bg-slate-100 text-gray-700 border-b border-slate-200';
-  if (sunday) dateTone = 'bg-rose-100 text-rose-700 border-b border-rose-200';
-  else if (isToday) dateTone = 'bg-emerald-100 text-emerald-900 border-b border-emerald-200';
+  let dateTone = 'bg-slate-50 text-slate-600 border-b border-slate-200';
+  if (sunday) dateTone = 'bg-rose-50 text-rose-700 border-b border-rose-100';
+  else if (isToday) dateTone = 'bg-emerald-50 text-emerald-900 border-b border-emerald-100';
 
   let body: ReactNode;
   if (hasPunches && (status === 'PRESENT' || status === 'HALF_DAY' || !status)) {
@@ -1033,36 +991,28 @@ function AdminStripDay({
     );
   } else if (sunday && !marked) {
     body = (
-      <div className="flex flex-1 items-center justify-center bg-rose-50 px-0.5 py-2">
-        <span className="text-[10px] font-semibold text-rose-600">Sun</span>
+      <div className="flex flex-1 items-center justify-center bg-rose-50 px-0.5 py-1.5">
+        <span className="text-[10px] font-semibold text-rose-600">Sunday</span>
       </div>
     );
   } else if (status && status !== 'BEFORE_JOINING') {
-    const style = STATUS_STYLE[status];
+    const style = STATUS_STYLE[status] || STATUS_STYLE.UNMARKED;
     body = (
-      <div
-        className={`flex flex-1 flex-col items-center justify-center px-0.5 py-2 ${style?.bg || 'bg-gray-100'} ${style?.text || 'text-gray-500'}`}
-      >
-        <span className="text-xs font-bold leading-none">{style?.short || status}</span>
+      <div className={`flex flex-1 flex-col items-center justify-center px-0.5 py-1.5 ${style.bg} ${style.text}`}>
+        <span className="text-xs font-bold leading-none">{style.short}</span>
+        {lateIn ? <span className="mt-0.5 text-[8px] font-medium leading-none">L</span> : null}
       </div>
     );
   } else if (isFuture || status === 'BEFORE_JOINING') {
     body = (
-      <div className="flex flex-1 items-center justify-center bg-gray-50 px-0.5 py-2 text-gray-300">
+      <div className="flex flex-1 items-center justify-center bg-slate-50 px-0.5 py-1.5 text-slate-300">
         <span className="text-xs leading-none">—</span>
-      </div>
-    );
-  } else if (isPast) {
-    body = (
-      <div className="flex flex-1 flex-col items-center justify-center bg-red-500 px-0.5 py-2 text-white">
-        <span className="text-xs font-bold leading-none">A</span>
-        {onAdd ? <span className="mt-0.5 text-[8px] font-medium leading-none opacity-90">Add</span> : null}
       </div>
     );
   } else {
     body = (
-      <div className="flex flex-1 items-center justify-center bg-white px-0.5 py-2 text-emerald-700">
-        <span className="text-[10px] font-medium leading-none">{onAdd ? 'Add' : '—'}</span>
+      <div className="flex flex-1 items-center justify-center bg-white px-0.5 py-1.5 text-slate-400 ring-inset">
+        <span className="text-[10px] font-medium leading-none">{isPast ? '·' : '+'}</span>
       </div>
     );
   }
@@ -1070,10 +1020,10 @@ function AdminStripDay({
   const box = (
     <div
       className={`flex h-[4.25rem] w-full flex-col overflow-hidden rounded-md border ${
-        sunday ? 'border-rose-300' : isToday ? 'border-emerald-600' : 'border-slate-300'
+        sunday ? 'border-rose-200' : isToday ? 'border-emerald-600' : 'border-slate-200'
       } ${isToday ? 'ring-2 ring-emerald-700 ring-offset-1' : ''} ${isFuture ? 'opacity-45' : ''}`}
     >
-      <div className={`shrink-0 py-1 text-center text-[10px] font-bold tabular-nums leading-none ${dateTone}`}>
+      <div className={`shrink-0 py-0.5 text-center text-[10px] font-bold tabular-nums leading-none ${dateTone}`}>
         {day}/{month}
       </div>
       {body}
@@ -1147,7 +1097,7 @@ export function AdminMonthGrid({
   };
 
   const employeeHeader = (emp: CalendarEmployee, dayList: CycleDayItem[], cycleDay: number) => (
-    <div className="flex flex-wrap items-center gap-2 mb-2 min-h-8 lg:gap-3 lg:px-4 lg:py-3 lg:mb-0 lg:border-b lg:border-emerald-50">
+    <div className="flex flex-wrap items-center gap-2 mb-2 min-h-8 lg:gap-3 lg:px-4 lg:py-3 lg:mb-0 lg:border-b lg:border-slate-100">
       <Link
         to={`/salary-book/calendar?employee=${emp.id}&year=${year}&month=${month}`}
         className="min-w-0 flex-1"
@@ -1164,15 +1114,15 @@ export function AdminMonthGrid({
       </Link>
       <Link
         to={`/salary-book/employees/${emp.id}`}
-        className="shrink-0 inline-flex items-center min-h-9 px-2.5 rounded-full bg-emerald-600 text-white text-xs sm:text-sm font-semibold lg:min-h-10 lg:px-3"
+        className="shrink-0 inline-flex items-center min-h-9 px-2.5 rounded-lg bg-white border border-slate-200 text-slate-700 text-xs sm:text-sm font-medium lg:min-h-10 lg:px-3 hover:bg-slate-50"
       >
-        Salary invoice
+        Profile
       </Link>
       {onAddAmount && (
         <button
           type="button"
           onClick={() => onAddAmount(emp)}
-          className="shrink-0 inline-flex items-center gap-1 min-h-9 px-2.5 rounded-full border border-emerald-500 text-emerald-800 text-xs sm:text-sm font-semibold lg:min-h-10 lg:px-3"
+          className="shrink-0 inline-flex items-center gap-1 min-h-9 px-2.5 rounded-lg border border-emerald-200 text-emerald-800 text-xs sm:text-sm font-medium lg:min-h-10 lg:px-3 bg-white hover:bg-emerald-50"
         >
           <Plus className="h-3.5 w-3.5 lg:h-4 lg:w-4" />
           Add Amount
@@ -1186,17 +1136,17 @@ export function AdminMonthGrid({
 
   return (
     <>
-      {/* Mobile: compact day/month squares (was already fine) */}
+      {/* Mobile: compact status squares */}
       <div className="lg:hidden space-y-3">
-        <p className="text-[11px] text-gray-500 px-0.5">
-          Each box is day/month. Green = in · Blue = out. Months are separate rows.
+        <p className="text-[11px] text-slate-500 px-0.5">
+          Each box is day/month. Green = in · Blue = out. Tap a day to mark or correct.
         </p>
         {employees.map((emp) => {
           const dayList = employeeCycleDayList(emp, year, month, daysInMonth);
           const cycleDay = emp.salary_cycle_start_day || 1;
           const months = groupDaysByMonth(dayList);
           return (
-            <div key={emp.id} className="bg-white rounded-xl border border-emerald-100 px-3 py-3">
+            <div key={emp.id} className="bg-white rounded-xl border border-slate-200 px-3 py-3">
               {employeeHeader(emp, dayList, cycleDay)}
               <div className="space-y-2">
                 {months.map((group) => (
@@ -1230,17 +1180,17 @@ export function AdminMonthGrid({
         })}
       </div>
 
-      {/* Desktop: larger IN/OUT cells, still fixed monthly rows (no sideways scroll) */}
+      {/* Desktop: compact status cells, months wrap as rows */}
       <div className="hidden lg:block space-y-4">
-        <p className="text-xs text-gray-500 px-0.5">
-          Day/month is inside each box. Months wrap as rows — open an employee to change month.
+        <p className="text-xs text-slate-500 px-0.5">
+          Green = in · Blue = out. Months wrap as rows. Tap a cell to mark or correct.
         </p>
         {employees.map((emp) => {
           const dayList = employeeCycleDayList(emp, year, month, daysInMonth);
           const cycleDay = emp.salary_cycle_start_day || 1;
           const months = groupDaysByMonth(dayList);
           return (
-            <div key={emp.id} className="bg-white rounded-xl border border-emerald-100 overflow-hidden">
+            <div key={emp.id} className="bg-white rounded-xl border border-slate-200 overflow-hidden">
               {employeeHeader(emp, dayList, cycleDay)}
               <div className="px-4 py-3 space-y-3">
                 {months.map((group) => (
