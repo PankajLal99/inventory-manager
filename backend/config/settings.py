@@ -220,6 +220,7 @@ REST_FRAMEWORK = {
 
 MCP_SERVICE_USERNAME = os.environ.get('MCP_SERVICE_USERNAME', '').strip()
 MCP_SERVICE_KEY_SHA256 = os.environ.get('MCP_SERVICE_KEY_SHA256', '').strip().lower()
+MCP_SERVICE_ADMIN_ACCESS = os.environ.get('MCP_SERVICE_ADMIN_ACCESS', '').strip().lower() == 'true'
 
 # JWT Settings
 from datetime import timedelta

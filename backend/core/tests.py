@@ -57,6 +57,16 @@ class MCPServiceAuthenticationTests(APITestCase):
         self.assertEqual(self.client.get('/api/v1/credit/products/search/').status_code,
                          status.HTTP_401_UNAUTHORIZED)
 
+    @override_settings(MCP_SERVICE_ADMIN_ACCESS=True)
+    def test_explicit_admin_mode_grants_admin_routes_only_to_a_superuser(self):
+        response = self.client.get('/api/v1/users/')
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.user.is_staff = True
+        self.user.is_superuser = True
+        self.user.save()
+        response = self.client.get('/api/v1/users/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
     def test_sensitive_operations_and_wrong_methods_are_denied(self):
         for path, method in (
             ('/api/v1/pos/invoices/', 'post'),

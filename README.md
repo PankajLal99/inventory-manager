@@ -274,6 +274,15 @@ Direct API use can bypass MCP-level user confirmation; do not expose this key to
 WhatsApp users or the model. This mechanism is not DNS/IP authentication or
 OAuth.
 
+**Administrative mode:** `MCP_SERVICE_ADMIN_ACCESS=true` authenticates a
+dedicated active Django staff superuser with an unusable password. This bypasses
+the route and cart restrictions above and permits sensitive reads and destructive
+writes; individual view and middleware restrictions still apply. It is disabled
+by default; use only in trusted server-to-server deployments. The key must never
+be exposed to MCP clients, and IntraFlow's signed identity and MCP tool
+restrictions remain separate protections. Revoking the key or disabling the
+account revokes this access after API settings are reloaded.
+
 **Total Endpoints**: 153
 
 ### CATALOG Endpoints
