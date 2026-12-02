@@ -204,6 +204,29 @@ The system uses Django ORM with interconnected models:
 
 All endpoints are prefixed with `/api/v1/` and require JWT authentication unless noted.
 
+### Bounded list requests
+
+The following authenticated GET endpoints accept an optional integer `limit`.
+Invalid values outside the listed range return HTTP 400. Omitting `limit`
+preserves the endpoint's previous behavior.
+
+| Endpoint | `limit` | Pagination behavior |
+| --- | --- | --- |
+| `/api/v1/pos/invoices/` | 1–100 | With `limit`, `page` (default 1) selects a database-sliced page. Response includes `results`, `count`, `page`, `page_size`, `next`, `previous`, `total_pages` and `page_date` (null). Without it, filtered results are unbounded and unfiltered results are paginated by day. |
+| `/api/v1/credit/invoices/` | 1–100 | `limit` overrides `page_size`; omitted: existing `page_size` behavior, default 25. |
+| `/api/v1/credit/ledger/` | 1–200 | `limit` overrides `page_size`; omitted: existing `page_size` behavior, default 50. |
+| `/api/v1/credit/products/` | 1–100 | Returns a JSON array, default maximum 50 when omitted; no page parameter. |
+| Salary Book list/history endpoints using `_paginate`, including `/api/v1/salary-book/employees/<id>/attendance/` and `/advances/` | 1–100 | `limit` overrides `page_size`; omitted: existing `page_size` behavior, default 25. |
+
+Credit and Salary Book paginated responses contain `count`, `page`, `page_size`
+and `results` (some endpoints include additional fields). An invalid `page` falls
+back to 1 on those endpoints without discarding a valid `limit`; the POS endpoint
+returns HTTP 400 for an invalid page when `limit` is present. Pagination bounds
+returned rows, not necessarily the cost of counts, filters, sorting, or related
+data. The credit ledger statement endpoint is not bounded by these limits and
+still loads the full ledger to calculate balances. Other endpoints have their own
+pagination behavior; this is not a global rate limit.
+
 **Total Endpoints**: 153
 
 ### CATALOG Endpoints
