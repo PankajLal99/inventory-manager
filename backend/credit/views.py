@@ -23,6 +23,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from backend.catalog.models import Product
+from backend.core.utils import parse_optional_limit
 from backend.locations.models import Store
 from backend.parties.models import Customer, CustomerGroup
 
@@ -304,11 +305,12 @@ def credit_customer_ensure(request):
 @permission_classes([IsAuthenticated])
 def credit_product_list_create(request):
     if request.method == 'GET':
+        limit = parse_optional_limit(request.query_params) or 50
         qs = CreditProduct.objects.filter(is_active=True)
         search = request.query_params.get('search', '').strip()
         if search:
             qs = qs.filter(Q(name__icontains=search) | Q(sku__icontains=search))
-        qs = qs.order_by('name')[:50]
+        qs = qs.order_by('name')[:limit]
         return Response(CreditProductSerializer(qs, many=True).data)
 
     serializer = CreditProductSerializer(data=request.data)
@@ -865,12 +867,13 @@ def credit_invoices_summary(request):
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def credit_invoice_list(request):
+    limit = parse_optional_limit(request.query_params)
     qs = _credit_invoices_filtered_queryset(request)
     try:
         page = max(int(request.query_params.get('page', 1)), 1)
-        page_size = min(max(int(request.query_params.get('page_size', 25)), 1), 100)
+        page_size = limit if limit is not None else min(max(int(request.query_params.get('page_size', 25)), 1), 100)
     except (TypeError, ValueError):
-        page, page_size = 1, 25
+        page, page_size = 1, limit if limit is not None else 25
 
     total_count = qs.count()
     start = (page - 1) * page_size
@@ -1590,6 +1593,7 @@ def credit_ledger_entry_detail(request, pk):
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def credit_ledger_list(request):
+    limit = parse_optional_limit(request.query_params, maximum=200)
     qs = CreditLedgerEntry.objects.select_related(
         'customer', 'invoice', 'credit_return', 'payment', 'created_by'
     ).all()
@@ -1625,13 +1629,13 @@ def credit_ledger_list(request):
     if date_to:
         qs = qs.filter(created_at__date__lte=date_to)
 
-    qs = qs.order_by('-created_at')
+    qs = qs.order_by('-created_at', '-id') if limit is not None else qs.order_by('-created_at')
 
     try:
         page = max(int(request.query_params.get('page', 1)), 1)
-        page_size = min(max(int(request.query_params.get('page_size', 50)), 1), 200)
+        page_size = limit if limit is not None else min(max(int(request.query_params.get('page_size', 50)), 1), 200)
     except (TypeError, ValueError):
-        page, page_size = 1, 50
+        page, page_size = 1, limit if limit is not None else 50
 
     total_count = qs.count()
     start = (page - 1) * page_size

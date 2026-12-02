@@ -13,9 +13,45 @@ from backend.credit.models import (
     CreditInvoice,
     CreditLedgerEntry,
     CreditPayment,
+    CreditProduct,
     CreditReturn,
 )
 from backend.parties.models import Customer, CustomerGroup, LedgerEntry
+
+
+class CreditGetLimitTests(TestCase):
+    def setUp(self):
+        self.user = TestDataFactory.create_user()
+        self.client = AuthenticatedAPIClient()
+        self.client.authenticate_user(self.user)
+        self.store = TestDataFactory.create_store()
+        self.customer = CreditCustomer.objects.create(name='Limit Customer')
+        for index in range(3):
+            CreditInvoice.objects.create(invoice_number=f'LIMIT-CREDIT-{index}',
+                                         store=self.store, customer=self.customer)
+            CreditLedgerEntry.objects.create(customer=self.customer, entry_type='debit', amount=Decimal('1.00'))
+            CreditProduct.objects.create(name=f'Limit Product {index}')
+
+    def test_limit_paginates_credit_invoices_and_ledger(self):
+        for path in ('/api/v1/credit/invoices/', '/api/v1/credit/ledger/'):
+            first = self.client.get(path, {'customer': self.customer.pk, 'limit': 1})
+            second = self.client.get(path, {'customer': self.customer.pk, 'limit': 1, 'page': 2})
+            self.assertEqual(first.status_code, status.HTTP_200_OK)
+            self.assertEqual(first.data['count'], 3)
+            self.assertEqual(first.data['page_size'], 1)
+            self.assertEqual(len(first.data['results']), 1)
+            self.assertNotEqual(first.data['results'][0]['id'], second.data['results'][0]['id'])
+            self.assertEqual(self.client.get(path, {'limit': 0}).status_code, status.HTTP_400_BAD_REQUEST)
+            invalid_page = self.client.get(path, {'limit': 1, 'page': 'invalid'})
+            self.assertEqual(invalid_page.data['page_size'], 1)
+            self.assertEqual(len(invalid_page.data['results']), 1)
+            self.assertEqual(self.client.get(path, {'limit': 1, 'page_size': 3}).data['page_size'], 1)
+
+    def test_credit_products_limit_and_legacy_default(self):
+        path = '/api/v1/credit/products/'
+        self.assertEqual(len(self.client.get(path, {'limit': 2}).data), 2)
+        self.assertEqual(len(self.client.get(path).data), 3)
+        self.assertEqual(self.client.get(path, {'limit': 101}).status_code, status.HTTP_400_BAD_REQUEST)
 
 
 class PartyCreditCustomerSyncTest(TestCase):

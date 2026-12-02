@@ -27,7 +27,7 @@ from backend.catalog.barcode_cache import invalidate_barcode_cache
 from backend.inventory.models import Stock
 from backend.locations.models import Store
 from backend.parties.models import LedgerEntry
-from backend.core.utils import create_audit_log
+from backend.core.utils import create_audit_log, parse_optional_limit
 from backend.parties.internal_ledger_utils import (
     create_internal_ledger_entry_if_mtshop,
     reverse_internal_ledger_entries_for_ledger_entries,
@@ -3532,8 +3532,6 @@ def invoice_list_create(request):
         # Exclude repair invoices (they appear on the Repairs page only)
         queryset = queryset.filter(repair__isnull=True)
 
-        queryset = _with_invoice_amount_annotations(queryset)
-
         # In filtered mode, return all matching invoices without date-based pagination.
         # Default (unfiltered) mode keeps one-day-per-page behavior.
         has_active_filters = any([
@@ -3547,6 +3545,36 @@ def invoice_list_create(request):
             status_filter,
         ])
 
+        limit = parse_optional_limit(request.query_params)
+        if limit is not None:
+            from rest_framework.exceptions import ValidationError
+
+            try:
+                page = int(request.query_params.get('page', 1))
+            except (TypeError, ValueError):
+                raise ValidationError({'page': 'Enter a positive integer.'})
+            if page < 1:
+                raise ValidationError({'page': 'Enter a positive integer.'})
+            count = queryset.count()
+            total_pages = max(1, (count + limit - 1) // limit)
+            ascending = has_active_filters or request.query_params.get('ordering') == 'created_at'
+            order = ('created_at', 'id') if ascending else ('-created_at', '-id')
+            start = (page - 1) * limit
+            page_qs = _with_invoice_amount_annotations(queryset).order_by(*order)[start:start + limit]
+            invoice_ids = list(page_qs.values_list('id', flat=True))
+            context = _build_invoice_list_context(invoice_ids)
+            return Response({
+                'results': InvoiceListSerializer(page_qs, many=True, context=context).data,
+                'count': count,
+                'next': page + 1 if page < total_pages else None,
+                'previous': page - 1 if page > 1 else None,
+                'page': page,
+                'page_size': limit,
+                'total_pages': total_pages,
+                'page_date': None,
+            })
+
+        queryset = _with_invoice_amount_annotations(queryset)
         if has_active_filters:
             queryset = queryset.order_by('created_at')
             invoice_ids = list(queryset.values_list('id', flat=True))

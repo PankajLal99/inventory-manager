@@ -1,8 +1,22 @@
 """Utility functions for audit logging"""
 from .models import AuditLog
 from django.contrib.auth import get_user_model
+from rest_framework.exceptions import ValidationError
 
 User = get_user_model()
+
+
+def parse_optional_limit(query_params, maximum=100):
+    raw = query_params.get('limit')
+    if raw is None:
+        return None
+    try:
+        limit = int(raw)
+    except (TypeError, ValueError):
+        raise ValidationError({'limit': f'Enter an integer between 1 and {maximum}.'})
+    if limit < 1 or limit > maximum:
+        raise ValidationError({'limit': f'Enter an integer between 1 and {maximum}.'})
+    return limit
 
 
 def get_client_ip(request):

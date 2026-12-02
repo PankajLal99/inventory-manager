@@ -18,6 +18,7 @@ from rest_framework.response import Response
 from rest_framework_simplejwt.exceptions import AuthenticationFailed, InvalidToken, TokenError
 
 from backend.core.views import CustomTokenObtainPairSerializer
+from backend.core.utils import parse_optional_limit
 from backend.salary_book.authentication import (
     issue_salary_book_tokens,
     password_fingerprint,
@@ -74,11 +75,12 @@ from .services.schedule_utils import combine_local, minutes_early_at, minutes_la
 
 
 def _paginate(queryset, request, serializer_class):
+    limit = parse_optional_limit(request.query_params)
     try:
         page = int(request.query_params.get('page', 1))
-        page_size = int(request.query_params.get('page_size', 25))
+        page_size = limit if limit is not None else int(request.query_params.get('page_size', 25))
     except (TypeError, ValueError):
-        page, page_size = 1, 25
+        page, page_size = 1, limit if limit is not None else 25
     page = max(page, 1)
     page_size = min(max(page_size, 1), 100)
     total = queryset.count()

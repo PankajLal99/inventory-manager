@@ -2,7 +2,7 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
 from django.utils import timezone
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 import uuid
 from backend.catalog.models import Product, Barcode, Category
@@ -12,10 +12,75 @@ from backend.purchasing.models import Purchase, PurchaseItem
 from backend.pos.models import Cart, CartItem, Invoice, InvoiceItem, Expenses, Payment
 from backend.core.models import AuditLog
 from backend.inventory.models import Stock
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 
 User = get_user_model()
+
+
+class InvoiceLimitTests(APITestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username='invoice-limit-user', password='test')
+        self.client.force_authenticate(user=self.user)
+        self.store = Store.objects.create(name='Invoice Limit Store')
+        self.customer = Customer.objects.create(name='Invoice Limit Customer')
+        timestamp = timezone.now()
+        self.invoices = [
+            Invoice.objects.create(
+                invoice_number=f'LIMIT-{i}', store=self.store, customer=self.customer,
+                created_by=self.user, created_at=timestamp,
+            )
+            for i in range(3)
+        ]
+
+    def test_limit_paginates_filtered_results_in_database(self):
+        url = reverse('invoice-list-create')
+        params = {'customer': self.customer.pk, 'limit': 1}
+        with CaptureQueriesContext(connection) as queries:
+            first = self.client.get(url, params)
+        self.assertEqual(first.status_code, status.HTTP_200_OK)
+        self.assertEqual(first.data['count'], 3)
+        self.assertEqual(first.data['page_size'], 1)
+        self.assertEqual(first.data['next'], 2)
+        self.assertEqual([row['id'] for row in first.data['results']], [self.invoices[0].pk])
+        self.assertTrue(any(
+            'FROM "INVOICES"' in query['sql'].upper() and 'LIMIT 1' in query['sql'].upper()
+            for query in queries
+        ))
+
+        second = self.client.get(url, {**params, 'page': 2})
+        self.assertEqual([row['id'] for row in second.data['results']], [self.invoices[1].pk])
+        empty = self.client.get(url, {**params, 'page': 4})
+        self.assertEqual(empty.data['results'], [])
+        self.assertEqual(empty.data['count'], 3)
+
+    def test_limit_is_optional_and_validated(self):
+        url = reverse('invoice-list-create')
+        legacy = self.client.get(url, {'customer': self.customer.pk})
+        self.assertEqual(len(legacy.data['results']), 3)
+        self.assertIsNone(legacy.data['page_size'])
+        legacy_day = self.client.get(url)
+        self.assertIsNotNone(legacy_day.data['page_date'])
+        self.assertEqual(len(legacy_day.data['results']), 3)
+        boundary = self.client.get(url, {'limit': 100})
+        self.assertEqual(boundary.data['page_size'], 100)
+        for value in ('0', '101', 'bad', ''):
+            response = self.client.get(url, {'limit': value})
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(self.client.get(url, {'limit': 1, 'page': 0}).status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_limit_respects_emergency_date_mask(self):
+        tomorrow = timezone.localdate() + timedelta(days=1)
+        with patch('backend.core.emergency_mask.clamp_emergency_date_from', return_value=tomorrow):
+            response = self.client.get(reverse('invoice-list-create'), {
+                'customer': self.customer.pk, 'limit': 1,
+            })
+        self.assertEqual(response.data['count'], 0)
+        self.assertEqual(response.data['results'], [])
+
 
 class CheckoutTests(APITestCase):
     def setUp(self):

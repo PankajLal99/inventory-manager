@@ -67,6 +67,41 @@ class SalaryBookMixin:
     }
 
 
+class EmployeeHistoryLimitTests(SalaryBookMixin, APITestCase):
+    def setUp(self):
+        self.client.force_authenticate(user=self.make_user('history-limit-user'))
+        self.employee = self.make_employee()
+        for day in (1, 2, 3):
+            Attendance.objects.create(employee=self.employee, date=date(2026, 8, day),
+                                      status=Attendance.STATUS_PRESENT)
+
+    def test_employee_attendance_limit_is_paginated_and_optional(self):
+        url = reverse('salary-book-employee-attendance', args=[self.employee.pk])
+        first = self.client.get(url, {'limit': 1})
+        second = self.client.get(url, {'limit': 1, 'page': 2})
+        self.assertEqual(first.status_code, status.HTTP_200_OK)
+        self.assertEqual(first.data['count'], 3)
+        self.assertEqual(first.data['page_size'], 1)
+        self.assertNotEqual(first.data['results'][0]['id'], second.data['results'][0]['id'])
+        self.assertEqual(self.client.get(url).data['page_size'], 25)
+        self.assertEqual(self.client.get(url, {'limit': 101}).status_code, status.HTTP_400_BAD_REQUEST)
+        invalid_page = self.client.get(url, {'limit': 1, 'page': 'invalid'})
+        self.assertEqual(invalid_page.data['page_size'], 1)
+        self.assertEqual(len(invalid_page.data['results']), 1)
+        self.assertEqual(self.client.get(url, {'limit': 1, 'page_size': 3}).data['page_size'], 1)
+
+    def test_employee_advance_limit_keeps_full_totals(self):
+        for day in (1, 2, 3):
+            SalaryAdvance.objects.create(employee=self.employee, date=date(2026, 8, day),
+                                         amount=Decimal('10.00'), status=SalaryAdvance.STATUS_ACTIVE)
+        url = reverse('salary-book-employee-advances', args=[self.employee.pk])
+        response = self.client.get(url, {'limit': 1})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['count'], 3)
+        self.assertEqual(len(response.data['results']), 1)
+        self.assertEqual(Decimal(response.data['total_active']), Decimal('30.00'))
+
+
 class AuthTests(SalaryBookMixin, APITestCase):
     def setUp(self):
         self.allowed = self.make_user('owner')
