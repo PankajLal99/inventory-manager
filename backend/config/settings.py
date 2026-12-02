@@ -205,6 +205,7 @@ AUTH_USER_MODEL = 'core.User'
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
         'backend.salary_book.authentication.SalaryBookJWTAuthentication',
+        'backend.core.mcp_authentication.MCPServiceAuthentication',
     ),
     'DEFAULT_PERMISSION_CLASSES': (
         'rest_framework.permissions.IsAuthenticated',
@@ -216,6 +217,9 @@ REST_FRAMEWORK = {
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
     'PAGE_SIZE': 50,
 }
+
+MCP_SERVICE_USERNAME = os.environ.get('MCP_SERVICE_USERNAME', '').strip()
+MCP_SERVICE_KEY_SHA256 = os.environ.get('MCP_SERVICE_KEY_SHA256', '').strip().lower()
 
 # JWT Settings
 from datetime import timedelta

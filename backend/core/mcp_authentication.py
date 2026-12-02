@@ -1,0 +1,85 @@
+import hashlib
+import hmac
+import re
+
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from rest_framework.authentication import BaseAuthentication, get_authorization_header
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
+
+
+_ALLOWED = {
+    'product-detail': {'GET'},
+    'stock-list': {'GET'},
+    'invoice-list-create': {'GET'},
+    'invoice-detail': {'GET'},
+    'credit-product-list-create': {'GET'},
+    'credit-product-search': {'GET'},
+    'credit-invoice-list': {'GET'},
+    'credit-invoice-detail': {'GET'},
+    'credit-ledger-list': {'GET'},
+    'credit-ledger-statement': {'GET'},
+    'salary-book-employee-attendance': {'GET'},
+    'salary-book-employee-advances': {'GET'},
+    'credit-cart-list-create': {'POST'},
+    'credit-cart-detail': {'GET'},
+    'credit-cart-items': {'POST'},
+    'credit-cart-item-detail': {'PATCH', 'DELETE'},
+}
+
+
+def _positive_integer(value):
+    return type(value) is int and value > 0
+
+
+def _validate_write(request, name):
+    if request.method not in {'POST', 'PATCH'}:
+        return
+    data = request.data
+    if not isinstance(data, dict):
+        raise PermissionDenied('Invalid service operation.')
+    if name == 'credit-cart-list-create':
+        valid = (set(data) == {'store', 'credit_customer_id'}
+                 and _positive_integer(data['store']) and _positive_integer(data['credit_customer_id']))
+    elif name == 'credit-cart-items':
+        product_keys = {'catalog_product_id', 'credit_product_id'} & data.keys()
+        valid = (len(product_keys) == 1 and set(data) == product_keys | {'quantity', 'unit_price'}
+                 and _positive_integer(data[next(iter(product_keys))])
+                 and _positive_integer(data['quantity']) and data['unit_price'] == '0.00')
+    elif name == 'credit-cart-item-detail':
+        valid = set(data) == {'quantity'} and _positive_integer(data['quantity'])
+    else:
+        valid = False
+    if not valid:
+        raise PermissionDenied('Service credential permits quantity-only draft cart operations.')
+
+
+class MCPServiceAuthentication(BaseAuthentication):
+    def authenticate(self, request):
+        parts = get_authorization_header(request).split()
+        if not parts or parts[0].lower() != b'mcp':
+            return None
+        if len(parts) != 2 or not re.fullmatch(rb'[A-Za-z0-9_-]{43,128}', parts[1]):
+            raise AuthenticationFailed('Invalid service credential.')
+
+        expected = settings.MCP_SERVICE_KEY_SHA256
+        username = settings.MCP_SERVICE_USERNAME
+        actual = hashlib.sha256(parts[1]).hexdigest()
+        if not username or not re.fullmatch(r'[0-9a-f]{64}', expected) or not hmac.compare_digest(actual, expected):
+            raise AuthenticationFailed('Invalid service credential.')
+
+        user = get_user_model().objects.filter(username=username, is_active=True, is_staff=False,
+                                               is_superuser=False).first()
+        if user is None or user.has_usable_password():
+            raise AuthenticationFailed('Service account is unavailable.')
+
+        match = request.resolver_match
+        name = match.url_name if match else None
+        if request.method not in _ALLOWED.get(name, set()):
+            raise PermissionDenied('Service credential is not authorized for this operation.')
+        _validate_write(request, name)
+        if name in {'credit-cart-detail', 'credit-cart-items', 'credit-cart-item-detail'}:
+            from backend.credit.models import CreditCart
+            if not CreditCart.objects.filter(pk=match.kwargs['pk'], created_by=user).exists():
+                raise PermissionDenied('Service credential is not authorized for this cart.')
+        return user, 'mcp-service'

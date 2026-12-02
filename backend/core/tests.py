@@ -1,6 +1,9 @@
 from decimal import Decimal
+import hashlib
+
+from django.contrib.auth.models import Group
 from django.utils import timezone
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -12,8 +15,108 @@ from backend.pos.models import Invoice, InvoiceItem
 from backend.parties.models import Supplier
 from backend.purchasing.models import Purchase, PurchaseItem
 from backend.core.models import Setting
+from backend.credit.models import CreditCart, CreditCustomer, CreditProduct
+from rest_framework_simplejwt.tokens import AccessToken
 
 User = get_user_model()
+
+
+@override_settings(MCP_SERVICE_USERNAME='mcp-service',
+                   MCP_SERVICE_KEY_SHA256=hashlib.sha256(b'x' * 43).hexdigest())
+class MCPServiceAuthenticationTests(APITestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username='mcp-service')
+        self.user.set_unusable_password()
+        self.user.save()
+        self.client.credentials(HTTP_AUTHORIZATION='MCP ' + 'x' * 43)
+
+    def test_scoped_reads_and_existing_jwt(self):
+        response = self.client.get('/api/v1/credit/products/search/', {'search': 'charger', 'limit': 1})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.client.credentials(HTTP_AUTHORIZATION='Bearer ' + str(AccessToken.for_user(self.user)))
+        self.assertEqual(self.client.get('/api/v1/credit/products/search/').status_code, status.HTTP_200_OK)
+
+    def test_invalid_key_and_disabled_or_privileged_user_are_rejected(self):
+        self.client.credentials(HTTP_AUTHORIZATION='MCP ' + 'y' * 43)
+        self.assertEqual(self.client.get('/api/v1/credit/products/search/').status_code, status.HTTP_401_UNAUTHORIZED)
+        self.client.credentials(HTTP_AUTHORIZATION='MCP ' + 'x' * 43)
+        for field in ('is_active', 'is_staff', 'is_superuser'):
+            setattr(self.user, field, field != 'is_active')
+            self.user.save()
+            self.assertEqual(self.client.get('/api/v1/credit/products/search/').status_code,
+                             status.HTTP_401_UNAUTHORIZED)
+            setattr(self.user, field, field == 'is_active')
+            self.user.save()
+        self.user.set_password('interactive-login-disabled-for-this-account')
+        self.user.save()
+        self.assertEqual(self.client.get('/api/v1/credit/products/search/').status_code,
+                         status.HTTP_401_UNAUTHORIZED)
+
+    @override_settings(MCP_SERVICE_KEY_SHA256='')
+    def test_service_authentication_is_disabled_without_configuration(self):
+        self.assertEqual(self.client.get('/api/v1/credit/products/search/').status_code,
+                         status.HTTP_401_UNAUTHORIZED)
+
+    def test_sensitive_operations_and_wrong_methods_are_denied(self):
+        for path, method in (
+            ('/api/v1/pos/invoices/', 'post'),
+            ('/api/v1/credit/products/', 'post'),
+            ('/api/v1/credit/payments/', 'post'),
+            ('/api/v1/credit/carts/1/checkout/', 'post'),
+            ('/api/v1/credit/ledger/export/', 'get'),
+            ('/api/v1/credit/carts/', 'get'),
+        ):
+            self.assertEqual(getattr(self.client, method)(path).status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_cart_access_is_limited_to_service_owned_carts(self):
+        store = Store.objects.create(name='MCP Test Store')
+        other = User.objects.create_user(username='other')
+        cart = CreditCart.objects.create(cart_number='MCP-OWN', store=store, created_by=self.user)
+        foreign = CreditCart.objects.create(cart_number='MCP-OTHER', store=store, created_by=other)
+        self.assertEqual(self.client.get(f'/api/v1/credit/carts/{cart.pk}/').status_code, status.HTTP_200_OK)
+        self.assertEqual(self.client.get(f'/api/v1/credit/carts/{foreign.pk}/').status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(self.client.post(f'/api/v1/credit/carts/{foreign.pk}/items/', {}).status_code,
+                         status.HTTP_403_FORBIDDEN)
+        self.assertEqual(self.client.patch(f'/api/v1/credit/carts/{cart.pk}/', {}).status_code,
+                         status.HTTP_403_FORBIDDEN)
+
+    def test_cart_writes_only_accept_quantity_drafts(self):
+        store = Store.objects.create(name='MCP Draft Store')
+        cart = CreditCart.objects.create(cart_number='MCP-DRAFT', store=store, created_by=self.user)
+        url = f'/api/v1/credit/carts/{cart.pk}/items/'
+        for body in (
+            {'catalog_product_id': 1, 'quantity': 1, 'unit_price': '1.00'},
+            {'catalog_product_id': 1, 'quantity': 1, 'unit_price': '0.00', 'product_name': 'override'},
+            {'catalog_product_id': 1, 'quantity': 0, 'unit_price': '0.00'},
+        ):
+            self.assertEqual(self.client.post(url, body, format='json').status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(self.client.post('/api/v1/credit/carts/', {
+            'store': store.pk, 'parties_customer_id': 1,
+        }, format='json').status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_confirmed_shape_can_create_and_edit_a_draft(self):
+        store = Store.objects.create(name='MCP Cart Store')
+        customer = CreditCustomer.objects.create(name='MCP Cart Customer')
+        product = CreditProduct.objects.create(name='MCP Cart Product')
+        response = self.client.post('/api/v1/credit/carts/', {
+            'store': store.pk, 'credit_customer_id': customer.pk,
+        }, format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        cart_id = response.data['id']
+        response = self.client.post(f'/api/v1/credit/carts/{cart_id}/items/', {
+            'credit_product_id': product.pk, 'quantity': 2, 'unit_price': '0.00',
+        }, format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        item_id = response.data['id']
+        path = f'/api/v1/credit/carts/{cart_id}/items/{item_id}/'
+        self.assertEqual(self.client.patch(path, {'quantity': 3}, format='json').status_code, status.HTTP_200_OK)
+        self.assertEqual(self.client.delete(path).status_code, status.HTTP_204_NO_CONTENT)
+
+    def test_salary_book_group_is_still_required(self):
+        url = '/api/v1/salary-book/employees/999/attendance/'
+        self.assertEqual(self.client.get(url).status_code, status.HTTP_403_FORBIDDEN)
+        self.user.groups.add(Group.objects.get_or_create(name='SalaryBook')[0])
+        self.assertEqual(self.client.get(url).status_code, status.HTTP_404_NOT_FOUND)
 
 
 class GlobalSearchBarcodeTests(APITestCase):

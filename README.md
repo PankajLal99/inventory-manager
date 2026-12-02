@@ -227,6 +227,53 @@ data. The credit ledger statement endpoint is not bounded by these limits and
 still loads the full ledger to calculate balances. Other endpoints have their own
 pagination behavior; this is not a global rate limit.
 
+### MCP service authentication
+
+The API optionally accepts `Authorization: MCP <service-key>` for the MCP
+integration, without an interactive login or JWT. It is disabled unless both
+`MCP_SERVICE_USERNAME` and `MCP_SERVICE_KEY_SHA256` are configured on the API
+server. Use a dedicated active, non-staff, non-superuser Django user with an
+**unusable password**; grant the `SalaryBook` group only if employee history is
+needed. Existing JWT authentication is unchanged.
+
+For example, an administrator can create the dedicated user with
+`python manage.py shell`:
+
+```python
+from django.contrib.auth import get_user_model
+service_user = get_user_model().objects.create_user(username="mcp-service", password=None)
+# Only if attendance and advances are required:
+from django.contrib.auth.models import Group
+service_user.groups.add(Group.objects.get(name="SalaryBook"))
+```
+
+Generate a random key securely (for example with
+`python -c 'import secrets; print(secrets.token_urlsafe(32))'`). Store the key
+in the MCP secret manager as `INVENTORY_MCP_SERVICE_KEY`; configure its SHA-256
+hex digest, not the key itself, as `MCP_SERVICE_KEY_SHA256` on the API. To
+calculate the digest without putting the key in shell history:
+
+```sh
+python -c 'import getpass, hashlib; print(hashlib.sha256(getpass.getpass("Service key: ").encode()).hexdigest())'
+```
+
+Set `MCP_SERVICE_USERNAME` to the dedicated username. Deploy/restart the API
+before configuring the MCP. To rotate or revoke the key, update or remove the
+API settings and restart the API workers. Do not commit keys or share them in
+chat, logs, or client applications.
+
+The credential is limited to the read routes and draft-cart methods used by the
+MCP; it cannot checkout carts or create invoices, payments, products or
+customers. Cart mutations are restricted to carts created by this service
+account, and require the MCP's quantity-only, zero-price request shape. The key
+does **not** identify individual customers or employees: a holder can read
+permitted records across accounts and, with `SalaryBook` access, employee
+history. Keep the key and API private to the MCP, use HTTPS and network
+restrictions, and require IntraFlow's verified signed identity for MCP clients.
+Direct API use can bypass MCP-level user confirmation; do not expose this key to
+WhatsApp users or the model. This mechanism is not DNS/IP authentication or
+OAuth.
+
 **Total Endpoints**: 153
 
 ### CATALOG Endpoints
