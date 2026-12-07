@@ -1,3 +1,4 @@
+import re
 from rest_framework import serializers
 from decimal import Decimal
 from backend.pos.models import Payment
@@ -21,6 +22,17 @@ class CustomerSerializer(serializers.ModelSerializer):
             'credit_limit', 'credit_balance', 'is_active', 'has_credit_customer',
             'created_at', 'updated_at'
         ]
+
+    def validate_phone(self, value):
+        raw = str(value or '').strip()
+        if not raw:
+            return value
+        cleaned = re.sub(r'[\s()-]', '', raw)
+        if self.instance and cleaned == re.sub(r'[\s()-]', '', str(self.instance.phone or '').strip()):
+            return value
+        if not re.match(r'^(\+91)?[6-9]\d{9}$', cleaned):
+            raise serializers.ValidationError('Enter a valid 10-digit mobile number.')
+        return cleaned
 
     def get_has_credit_customer(self, obj):
         return obj.credit_customers.filter(is_active=True).exists()
