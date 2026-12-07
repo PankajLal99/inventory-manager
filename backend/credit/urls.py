@@ -8,6 +8,7 @@ urlpatterns = [
     path('credit/customers/groups/', views.credit_customer_groups_list, name='credit-customer-groups-list'),
     path('credit/customers/search/', views.credit_customer_search, name='credit-customer-search'),
     path('credit/customers/ensure/', views.credit_customer_ensure, name='credit-customer-ensure'),
+    path('credit/customers/<int:pk>/', views.credit_customer_detail, name='credit-customer-detail'),
 
     # Products
     path('credit/products/', views.credit_product_list_create, name='credit-product-list-create'),

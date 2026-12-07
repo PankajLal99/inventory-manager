@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { posApi, productsApi, catalogApi, customersApi } from '../../lib/api';
 import { parseBarcodesFromInput, looksLikeBarcode, sanitizeScannedBarcode } from '../../lib/scanningQueue';
 import { formatNumber, formatAmountINR, formatAppDate, getStockInfo, toLocalDateString, dateStringWithCurrentTimeISO } from '../../lib/utils';
+import { getMobileNumberError, normalizeMobileNumber } from '../../lib/validation';
 import ProductName from '../../components/ProductName';
 import { creditAmountInWords } from '../credit/CreditInvoiceDocument';
 import CartLineScannedTime, { getCartLineScanSummary } from '../../components/pos/CartLineScannedTime';
@@ -5830,14 +5831,21 @@ export default function POS() {
             </label>
             <Input
               type="tel"
+              inputMode="tel"
               placeholder="Enter phone number (optional)"
               value={newCustomerPhone}
               onChange={(e) => setNewCustomerPhone(e.target.value)}
+              error={newCustomerPhone.trim() ? (getMobileNumberError(newCustomerPhone) || undefined) : undefined}
               onKeyPress={(e) => {
                 if (e.key === 'Enter' && newCustomerName.trim()) {
+                  const phoneError = getMobileNumberError(newCustomerPhone);
+                  if (phoneError) {
+                    showToast(phoneError, 'error');
+                    return;
+                  }
                   createCustomerMutation.mutate({
                     name: newCustomerName.trim(),
-                    phone: newCustomerPhone.trim() || undefined,
+                    phone: newCustomerPhone.trim() ? normalizeMobileNumber(newCustomerPhone) : undefined,
                   });
                 }
               }}
@@ -5850,9 +5858,14 @@ export default function POS() {
                   showToast('Customer name is required', 'error');
                   return;
                 }
+                const phoneError = getMobileNumberError(newCustomerPhone);
+                if (phoneError) {
+                  showToast(phoneError, 'error');
+                  return;
+                }
                 createCustomerMutation.mutate({
                   name: newCustomerName.trim(),
-                  phone: newCustomerPhone.trim() || undefined,
+                  phone: newCustomerPhone.trim() ? normalizeMobileNumber(newCustomerPhone) : undefined,
                 });
               }}
               disabled={createCustomerMutation.isPending || !newCustomerName.trim()}

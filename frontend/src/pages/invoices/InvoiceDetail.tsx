@@ -4089,8 +4089,11 @@ export default function InvoiceDetail() {
               </div>
             ) : (
               <>
-            {/* Show/hide purchase price toggle - same as POS */}
-            <div className="flex items-center justify-end">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+              {/* Left Column: Add Product & Cart Items (POS layout) */}
+              <div className="lg:col-span-2 space-y-4">
+                {/* Show/hide purchase price toggle - same as POS */}
+                <div className="flex items-center justify-end">
               <button
                 type="button"
                 onClick={() => setShowPurchasePrice((p) => !p)}
@@ -5205,64 +5208,10 @@ export default function InvoiceDetail() {
                 </div>
               )}
             </div>
+              </div>
 
-            {/* Summary */}
-            {(() => {
-              // Filter out items with quantity 0 for total calculation
-              const activeItems = inv.items?.filter((item: any) => {
-                const qty = checkoutQuantities[item.id] ?? item.quantity.toString();
-                return parseFloat(qty) > 0;
-              }) || [];
-
-              if (activeItems.length > 0) {
-                const subtotal = calculateCheckoutTotal();
-                let totalPurchase = 0;
-                activeItems.forEach((item: any) => {
-                  const qty = parseFloat(checkoutQuantities[item.id] ?? item.quantity.toString()) || 0;
-                  const isCustom = item.product_name?.startsWith('Other -');
-                  let pp: number;
-                  if (isCustom) {
-                    const val = checkoutPurchasePrices[item.id] != null && checkoutPurchasePrices[item.id] !== ''
-                      ? parseFloat(checkoutPurchasePrices[item.id])
-                      : (item.product_purchase_price != null ? parseFloat(item.product_purchase_price) : item.purchase_price != null ? parseFloat(item.purchase_price) : NaN);
-                    pp = !Number.isNaN(val) ? val : 0;
-                  } else {
-                    const rawPurchase = item.product_purchase_price != null ? parseFloat(String(item.product_purchase_price)) : item.purchase_price != null ? parseFloat(String(item.purchase_price)) : NaN;
-                    pp = !Number.isNaN(rawPurchase) ? rawPurchase : 0;
-                  }
-                  totalPurchase += qty * pp;
-                });
-                const margin = subtotal - totalPurchase;
-                return (
-                  <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
-                    <h4 className="text-sm font-semibold text-gray-900 mb-3">Summary</h4>
-                    <div className="space-y-2">
-                      <div className="flex justify-between text-sm">
-                        <span className="text-gray-600">Purchase Total:</span>
-                        <span className="font-semibold text-gray-900">
-                          {!showPurchasePrice && totalPurchase > 0 ? '•••' : `₹${formatNumber(totalPurchase)}`}
-                        </span>
-                      </div>
-                      <div className="flex justify-between text-sm">
-                        <span className="text-gray-600">Sale Total:</span>
-                        <span className="font-semibold text-gray-900">₹{formatNumber(subtotal)}</span>
-                      </div>
-                      <div className="flex justify-between text-sm">
-                        <span className="text-gray-600">Margin:</span>
-                        <span className={`font-semibold ${margin >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                          {!showPurchasePrice && totalPurchase > 0 ? '•••' : `₹${formatNumber(margin)}`}
-                        </span>
-                      </div>
-                      <div className="pt-2 border-t border-gray-200 flex justify-between">
-                        <span className="text-base font-bold text-gray-900">Total:</span>
-                        <span className="text-xl font-bold text-blue-600">₹{formatNumber(subtotal)}</span>
-                      </div>
-                    </div>
-                  </div>
-                );
-              }
-              return null;
-            })()}
+              {/* Right Column: Invoice Type, Repair Status, Order Summary & Actions (POS layout) */}
+              <div className="lg:col-span-1 space-y-4 lg:sticky lg:top-0">
 
             {/* Invoice Type Selection */}
             <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
@@ -5561,20 +5510,84 @@ export default function InvoiceDetail() {
               </div>
             )}
 
-            {/* Actions */}
-            <div className="flex flex-col sm:flex-row justify-end gap-3 pt-4 border-t border-gray-200">
+            {/* Order Summary & Actions (POS layout) */}
+            <div className="bg-white border border-gray-200 rounded-xl p-4 space-y-4 shadow-sm">
+              <div className="flex items-center gap-2 pb-3 border-b border-gray-200">
+                <FileText className="h-5 w-5 text-blue-600" />
+                <h4 className="text-base font-bold text-gray-900">Order Summary</h4>
+              </div>
+              {(() => {
+                const activeItems = inv.items?.filter((item: any) => {
+                  const qty = checkoutQuantities[item.id] ?? item.quantity.toString();
+                  return parseFloat(qty) > 0;
+                }) || [];
+
+                if (activeItems.length > 0) {
+                  const subtotal = calculateCheckoutTotal();
+                  let totalPurchase = 0;
+                  activeItems.forEach((item: any) => {
+                    const qty = parseFloat(checkoutQuantities[item.id] ?? item.quantity.toString()) || 0;
+                    const isCustom = item.product_name?.startsWith('Other -');
+                    let pp: number;
+                    if (isCustom) {
+                      const val = checkoutPurchasePrices[item.id] != null && checkoutPurchasePrices[item.id] !== ''
+                        ? parseFloat(checkoutPurchasePrices[item.id])
+                        : (item.product_purchase_price != null ? parseFloat(item.product_purchase_price) : item.purchase_price != null ? parseFloat(item.purchase_price) : NaN);
+                      pp = !Number.isNaN(val) ? val : 0;
+                    } else {
+                      const rawPurchase = item.product_purchase_price != null ? parseFloat(String(item.product_purchase_price)) : item.purchase_price != null ? parseFloat(String(item.purchase_price)) : NaN;
+                      pp = !Number.isNaN(rawPurchase) ? rawPurchase : 0;
+                    }
+                    totalPurchase += qty * pp;
+                  });
+                  const margin = subtotal - totalPurchase;
+                  return (
+                    <div className="space-y-2">
+                      <div className="flex justify-between text-sm">
+                        <span className="text-gray-600">Purchase Total:</span>
+                        <span className="font-semibold text-gray-900">
+                          {!showPurchasePrice && totalPurchase > 0 ? '•••' : `₹${formatNumber(totalPurchase)}`}
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-sm">
+                        <span className="text-gray-600">Sale Total:</span>
+                        <span className="font-semibold text-gray-900">₹{formatNumber(subtotal)}</span>
+                      </div>
+                      <div className="flex justify-between text-sm">
+                        <span className="text-gray-600">Margin:</span>
+                        <span className={`font-semibold ${margin >= 0 ? 'text-green-600' : 'text-red-600'}`}>
+                          {!showPurchasePrice && totalPurchase > 0 ? '•••' : `₹${formatNumber(margin)}`}
+                        </span>
+                      </div>
+                      <div className="pt-2 border-t border-gray-200 flex justify-between items-center">
+                        <span className="text-base font-bold text-gray-900">Total:</span>
+                        <span className="text-xl font-bold text-blue-600">₹{formatNumber(subtotal)}</span>
+                      </div>
+                    </div>
+                  );
+                }
+                return (
+                  <p className="text-sm text-gray-500">No items in invoice</p>
+                );
+              })()}
+
+              {/* Actions */}
+              <div className="flex flex-col gap-2.5 pt-3 border-t border-gray-200">
               <Button
-                variant="outline"
-                onClick={() => {
-                  setShowCheckoutModal(false);
-                  setCheckoutQuantities({});
-                  setCheckoutPrices({});
-                  setCheckoutPurchasePrices({});
-                }}
-                disabled={checkoutMutation.isPending || markCreditMutation.isPending}
-                className="w-full sm:w-auto"
+                onClick={handleCheckoutSubmit}
+                loading={isCheckoutSubmitting}
+                disabled={
+                  isCheckoutSubmitting ||
+                  markCreditMutation.isPending ||
+                  checkoutInvoiceType === 'credit' ||
+                  (
+                    (!inv?.items || inv.items.length === 0) &&
+                    !(inv?.repair && checkoutInvoiceType === 'pending' && (checkoutRepairStatus || inv.repair?.status || '').trim() === 'not_repaired')
+                  )
+                }
+                className="w-full"
               >
-                Cancel
+                {isCheckoutSubmitting ? 'Processing...' : 'Complete Checkout'}
               </Button>
               <Button
                 onClick={async () => {
@@ -5689,26 +5702,26 @@ export default function InvoiceDetail() {
                   markCreditMutation.mutate(payload);
                 }}
                 disabled={checkoutInvoiceType !== 'credit' || markCreditMutation.isPending || checkoutMutation.isPending || !areAllPricesEntered() || !inv?.items || inv.items.length === 0 || Object.keys(checkoutPriceErrors).length > 0}
-                className="w-full sm:w-auto bg-green-600 hover:bg-green-700 disabled:bg-gray-400 disabled:hover:bg-gray-400"
+                className="w-full bg-green-600 hover:bg-green-700 disabled:bg-gray-400 disabled:hover:bg-gray-400"
               >
                 {markCreditMutation.isPending ? 'Moving to Ledger...' : 'Move to Ledger'}
               </Button>
               <Button
-                onClick={handleCheckoutSubmit}
-                loading={isCheckoutSubmitting}
-                disabled={
-                  isCheckoutSubmitting ||
-                  markCreditMutation.isPending ||
-                  checkoutInvoiceType === 'credit' ||
-                  (
-                    (!inv?.items || inv.items.length === 0) &&
-                    !(inv?.repair && checkoutInvoiceType === 'pending' && (checkoutRepairStatus || inv.repair?.status || '').trim() === 'not_repaired')
-                  )
-                }
-                className="w-full sm:w-auto"
+                variant="outline"
+                onClick={() => {
+                  setShowCheckoutModal(false);
+                  setCheckoutQuantities({});
+                  setCheckoutPrices({});
+                  setCheckoutPurchasePrices({});
+                }}
+                disabled={checkoutMutation.isPending || markCreditMutation.isPending}
+                className="w-full"
               >
-                {isCheckoutSubmitting ? 'Processing...' : 'Complete Checkout'}
+                Cancel
               </Button>
+              </div>
+            </div>
+              </div>
             </div>
             </>
             )}

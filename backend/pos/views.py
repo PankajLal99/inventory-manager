@@ -14,6 +14,7 @@ from django.core.exceptions import ObjectDoesNotExist
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from collections import Counter
 from datetime import datetime
+import re
 import uuid
 from .models import POSSession, Cart, CartItem, Invoice, InvoiceItem, Payment, Return, ReturnItem, CreditNote, Repair, Expenses, InvoiceTag
 from backend.catalog.barcode_resolution import (
@@ -57,6 +58,179 @@ def _get_barcode_supplier_id(barcode_obj):
     if getattr(barcode_obj, 'purchase_id', None):
         return barcode_obj.purchase.supplier_id if barcode_obj.purchase else None
     return None
+
+
+def _compute_overall_pending_summary():
+    """
+    Compute all-time count and amount of pending POS invoices (excluding repair,
+    replacement-return, and void invoices) without any date filter.
+    Cached in Redis for 60s to keep invoice_list fast.
+    """
+    from django.core.cache import cache
+
+    cache_key = 'pos:overall_pending_summary:v1'
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return cached
+
+    money_field = DecimalField(max_digits=18, decimal_places=2)
+    pending_qs = (
+        Invoice.objects
+        .filter(
+            invoice_type='pending',
+            repair__isnull=True,
+            is_replacement_return=False,
+        )
+        .exclude(status='void')
+    )
+    count = pending_qs.count()
+
+    effective_pending_purchase_price = Case(
+        When(purchase_price__gt=0, then=F('purchase_price')),
+        When(barcode__purchase_item__unit_price__isnull=False, then=F('barcode__purchase_item__unit_price')),
+        default=Value(Decimal('0.00')),
+        output_field=DecimalField(max_digits=12, decimal_places=2),
+    )
+    pending_item_amount_expr = ExpressionWrapper(
+        F('quantity') * effective_pending_purchase_price,
+        output_field=money_field,
+    )
+    total_amount = (
+        InvoiceItem.objects
+        .filter(
+            invoice__in=pending_qs,
+            quantity__gt=0,
+        )
+        .filter(
+            Q(manual_unit_price__isnull=True) | Q(manual_unit_price__lte=0),
+            Q(unit_price__isnull=True) | Q(unit_price__lte=0),
+        )
+        .aggregate(total=Sum(pending_item_amount_expr, output_field=money_field))
+        .get('total') or Decimal('0.00')
+    )
+
+    result = {
+        'count': count,
+        'total_amount': str(total_amount),
+    }
+    cache.set(cache_key, result, 60)
+    return result
+
+
+def _compute_replacement_profit_summary(
+    *,
+    store=None,
+    customer=None,
+    search=None,
+    date=None,
+    date_from=None,
+    date_to=None,
+    page_date=None,
+    visible_invoice_ids=None,
+):
+    """
+    Compute replacement profit (Original Sold - Refunded) for settled replacement-return
+    invoices in the current Invoices page scope (including historical data).
+    """
+    money_field = DecimalField(max_digits=18, decimal_places=2)
+    items_qs = (
+        InvoiceItem.objects
+        .filter(
+            invoice__is_replacement_return=True,
+            invoice__repair__isnull=True,
+        )
+        .exclude(invoice__status__in=['void', 'draft'])
+        .exclude(invoice__invoice_type='pending')
+        .annotate(
+            _effective_date=Coalesce(
+                F('invoice__replacement_date'),
+                TruncDate('invoice__created_at'),
+            )
+        )
+    )
+    if store:
+        items_qs = items_qs.filter(invoice__store_id=store)
+    if customer:
+        items_qs = items_qs.filter(invoice__customer_id=customer)
+    if search:
+        items_qs = items_qs.filter(
+            Q(invoice__invoice_number__icontains=search)
+            | Q(invoice__customer__name__icontains=search)
+        )
+    if page_date is not None:
+        items_qs = items_qs.filter(_effective_date=page_date)
+    elif date:
+        items_qs = items_qs.filter(_effective_date=date)
+    else:
+        if date_from:
+            items_qs = items_qs.filter(_effective_date__gte=date_from)
+        if date_to:
+            items_qs = items_qs.filter(_effective_date__lte=date_to)
+
+    unit_sold_expr = Coalesce(
+        F('original_sold_unit_price'),
+        F('unit_price'),
+        Value(Decimal('0.00')),
+        output_field=money_field,
+    )
+    original_sold_expr = Coalesce(
+        F('original_sold_line_total'),
+        F('original_invoice_item__line_total'),
+        ExpressionWrapper(F('quantity') * unit_sold_expr, output_field=money_field),
+        Value(Decimal('0.00')),
+        output_field=money_field,
+    )
+    refunded_expr = Coalesce(
+        F('line_total'),
+        Value(Decimal('0.00')),
+        output_field=money_field,
+    )
+    purchase_rate_expr = Coalesce(
+        F('purchase_price'),
+        F('original_invoice_item__purchase_price'),
+        F('original_invoice_item__barcode__purchase_item__unit_price'),
+        Value(Decimal('0.00')),
+        output_field=money_field,
+    )
+    cost_recovered_expr = ExpressionWrapper(
+        F('quantity') * purchase_rate_expr,
+        output_field=money_field,
+    )
+
+    agg = items_qs.aggregate(
+        original_sold_total=Sum(original_sold_expr, output_field=money_field),
+        refunded_total=Sum(refunded_expr, output_field=money_field),
+        cost_recovered_total=Sum(cost_recovered_expr, output_field=money_field),
+        items_count=Count('id'),
+    )
+    original_sold_total = agg.get('original_sold_total') or Decimal('0.00')
+    refunded_total = agg.get('refunded_total') or Decimal('0.00')
+    cost_recovered_total = agg.get('cost_recovered_total') or Decimal('0.00')
+    items_count = agg.get('items_count') or 0
+    replacement_profit = original_sold_total - refunded_total
+
+    # Profit for replacements whose original invoice is NOT already on the current page
+    # (prevents double-counting when both original sale and replacement fall in the same range).
+    if items_count == 0:
+        non_overlapping_profit = Decimal('0.00')
+    elif visible_invoice_ids:
+        non_overlapping_qs = items_qs.exclude(original_invoice_id__in=visible_invoice_ids)
+        non_ov_agg = non_overlapping_qs.aggregate(
+            orig=Sum(original_sold_expr, output_field=money_field),
+            ref=Sum(refunded_expr, output_field=money_field),
+        )
+        non_overlapping_profit = (non_ov_agg.get('orig') or Decimal('0.00')) - (non_ov_agg.get('ref') or Decimal('0.00'))
+    else:
+        non_overlapping_profit = replacement_profit
+
+    return {
+        'original_sold_total': str(original_sold_total),
+        'refunded_total': str(refunded_total),
+        'cost_recovered_total': str(cost_recovered_total),
+        'replacement_profit': str(replacement_profit),
+        'non_overlapping_profit': str(non_overlapping_profit),
+        'items_count': items_count,
+    }
 
 
 def _with_invoice_amount_annotations(queryset):
@@ -168,18 +342,20 @@ def _with_invoice_list_prefetches(queryset):
     )
 
 
-def _build_invoice_list_context(invoice_ids):
+def _build_invoice_list_context(invoice_ids, pending_invoice_ids=None, include_item_aggs=False):
     """
     Pre-compute replacement summaries, pending totals, and sold quantities in bulk
     for the invoice list.
-    Returns a context dict to pass to InvoiceListSerializer, replacing per-invoice DB queries.
-
-    Replaces two N+1 patterns in the original InvoiceSerializer:
-    - get_replacement_summary: was 2 queries per invoice (exists + aggregate)
-    - get_display_total (pending): was 1 aggregate query per pending invoice
+    Returns a context dict to pass to InvoiceListSerializer (or fast serializer), replacing per-invoice DB queries.
     """
     if not invoice_ids:
-        return {'replacement_summaries_map': {}, 'pending_totals_map': {}, 'sold_quantity_map': {}}
+        return {
+            'replacement_summaries_map': {},
+            'pending_totals_map': {},
+            'sold_quantity_map': {},
+            'item_aggs_map': {},
+            'amount_profile': 'invoice_list',
+        }
 
     money_field = DecimalField(max_digits=18, decimal_places=2)
 
@@ -208,48 +384,89 @@ def _build_invoice_list_context(invoice_ids):
         row['original_invoice_id']: row for row in replacement_rows
     }
 
-    effective_pending_purchase_price = Case(
-        When(purchase_price__gt=0, then=F('purchase_price')),
-        When(barcode__purchase_item__unit_price__isnull=False, then=F('barcode__purchase_item__unit_price')),
-        default=Value(Decimal('0.00')),
-        output_field=DecimalField(max_digits=12, decimal_places=2),
-    )
-    pending_item_amount_expr = ExpressionWrapper(
-        F('quantity') * effective_pending_purchase_price,
-        output_field=money_field,
-    )
-    pending_rows = (
-        InvoiceItem.objects
-        .filter(
-            invoice_id__in=invoice_ids,
-            quantity__gt=0,
+    target_pending_ids = invoice_ids if pending_invoice_ids is None else pending_invoice_ids
+    if target_pending_ids:
+        effective_pending_purchase_price = Case(
+            When(purchase_price__gt=0, then=F('purchase_price')),
+            When(barcode__purchase_item__unit_price__isnull=False, then=F('barcode__purchase_item__unit_price')),
+            default=Value(Decimal('0.00')),
+            output_field=DecimalField(max_digits=12, decimal_places=2),
         )
-        .filter(
-            Q(manual_unit_price__isnull=True) | Q(manual_unit_price__lte=0),
-            Q(unit_price__isnull=True) | Q(unit_price__lte=0),
+        pending_item_amount_expr = ExpressionWrapper(
+            F('quantity') * effective_pending_purchase_price,
+            output_field=money_field,
         )
-        .values('invoice_id')
-        .annotate(
-            total=Sum(pending_item_amount_expr, output_field=money_field),
+        pending_rows = (
+            InvoiceItem.objects
+            .filter(
+                invoice_id__in=target_pending_ids,
+                quantity__gt=0,
+            )
+            .filter(
+                Q(manual_unit_price__isnull=True) | Q(manual_unit_price__lte=0),
+                Q(unit_price__isnull=True) | Q(unit_price__lte=0),
+            )
+            .values('invoice_id')
+            .annotate(
+                total=Sum(pending_item_amount_expr, output_field=money_field),
+            )
         )
-    )
-    pending_totals_map = {row['invoice_id']: row['total'] for row in pending_rows}
+        pending_totals_map = {row['invoice_id']: row['total'] for row in pending_rows}
+    else:
+        pending_totals_map = {}
 
-    quantity_rows = (
-        InvoiceItem.objects
-        .filter(invoice_id__in=invoice_ids)
-        .values('invoice_id')
-        .annotate(total_quantity=Sum('quantity'))
-    )
-    sold_quantity_map = {
-        row['invoice_id']: row['total_quantity'] or Decimal('0.000')
-        for row in quantity_rows
-    }
+    item_aggs_map = {}
+    if include_item_aggs:
+        purchase_rate = Case(
+            When(purchase_price__gt=0, then=F('purchase_price')),
+            When(barcode__purchase_item__unit_price__isnull=False, then=F('barcode__purchase_item__unit_price')),
+            default=Value(Decimal('0.00')),
+            output_field=money_field,
+        )
+        item_total_expr = ExpressionWrapper(F('quantity') * purchase_rate, output_field=money_field)
+        item_paid_rate = Case(
+            When(manual_unit_price__gt=0, then=F('manual_unit_price')),
+            default=F('unit_price'),
+            output_field=money_field,
+        )
+        item_paid_expr = Case(
+            When(line_total__gt=0, then=F('line_total')),
+            default=ExpressionWrapper(F('quantity') * item_paid_rate, output_field=money_field),
+            output_field=money_field,
+        )
+        agg_rows = (
+            InvoiceItem.objects
+            .filter(invoice_id__in=invoice_ids)
+            .values('invoice_id')
+            .annotate(
+                items_count=Count('id'),
+                items_total_agg=Coalesce(Sum(item_total_expr, output_field=money_field), Value(Decimal('0.00')), output_field=money_field),
+                items_paid_agg=Coalesce(Sum(item_paid_expr, output_field=money_field), Value(Decimal('0.00')), output_field=money_field),
+                total_quantity=Sum('quantity'),
+            )
+        )
+        sold_quantity_map = {}
+        for row in agg_rows:
+            inv_id = row['invoice_id']
+            item_aggs_map[inv_id] = row
+            sold_quantity_map[inv_id] = row['total_quantity'] or Decimal('0.000')
+    else:
+        quantity_rows = (
+            InvoiceItem.objects
+            .filter(invoice_id__in=invoice_ids)
+            .values('invoice_id')
+            .annotate(total_quantity=Sum('quantity'))
+        )
+        sold_quantity_map = {
+            row['invoice_id']: row['total_quantity'] or Decimal('0.000')
+            for row in quantity_rows
+        }
 
     return {
         'replacement_summaries_map': replacement_summaries_map,
         'pending_totals_map': pending_totals_map,
         'sold_quantity_map': sold_quantity_map,
+        'item_aggs_map': item_aggs_map,
         'amount_profile': 'invoice_list',
     }
 
@@ -3176,7 +3393,15 @@ def cart_checkout(request, pk):
         # For repair stores, model is mandatory.
         # Without this guard, checkout could succeed without creating a Repair record.
         if is_repair_shop:
-            repair_contact_no = str(request.data.get('repair_contact_no', '')).strip()
+            repair_contact_no = re.sub(r'[\s()-]', '', str(request.data.get('repair_contact_no', '')).strip())
+            if repair_contact_no and not re.match(r'^(\+91)?[6-9]\d{9}$', repair_contact_no):
+                return Response(
+                    {
+                        'error': 'Enter a valid 10-digit mobile number',
+                        'invalid_fields': ['repair_contact_no'],
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
             repair_model_name = str(request.data.get('repair_model_name', '')).strip()
             if not repair_model_name:
                 return Response(
@@ -3475,6 +3700,162 @@ def cart_checkout(request, pk):
 
 
 # Invoice views
+def _serialize_invoice_list_fast(queryset):
+    """
+    Fast bulk serializer for invoice_list_create that avoids:
+    - Model instantiation + DRF ModelSerializer per-row overhead on 10k-20k rows
+    - Heavy GROUP BY across invoices/items/barcodes/purchase_items in the main query
+    Produces output 100% compatible with InvoiceListSerializer.
+    Returns (results, invoice_ids).
+    """
+    from django.utils import timezone
+
+    rows = list(queryset.values(
+        'id',
+        'invoice_number',
+        'store_id',
+        'store__name',
+        'customer_id',
+        'customer__name',
+        'customer__phone',
+        'customer__customer_group__name',
+        'status',
+        'invoice_type',
+        'subtotal',
+        'discount_amount',
+        'tax_amount',
+        'total',
+        'paid_amount',
+        'due_amount',
+        'is_replacement_return',
+        'created_by_id',
+        'created_at',
+        'updated_at',
+        'is_edited',
+        'edited_on',
+    ))
+    if not rows:
+        return [], []
+
+    invoice_ids = [r['id'] for r in rows]
+    pending_invoice_ids = [r['id'] for r in rows if r['invoice_type'] == 'pending']
+
+    context = _build_invoice_list_context(
+        invoice_ids,
+        pending_invoice_ids=pending_invoice_ids,
+        include_item_aggs=True,
+    )
+    replacement_summaries_map = context['replacement_summaries_map']
+    pending_totals_map = context['pending_totals_map']
+    sold_quantity_map = context['sold_quantity_map']
+    item_aggs_map = context['item_aggs_map']
+
+    tags_map = {}
+    tag_rows = (
+        Invoice.tags.through.objects
+        .filter(invoice_id__in=invoice_ids)
+        .values(
+            'invoice_id',
+            'invoicetag_id',
+            'invoicetag__name',
+            'invoicetag__color',
+            'invoicetag__is_active',
+            'invoicetag__created_at',
+        )
+    )
+    localtime = timezone.localtime
+    for t in tag_rows:
+        t_created = t['invoicetag__created_at']
+        tags_map.setdefault(t['invoice_id'], []).append({
+            'id': t['invoicetag_id'],
+            'name': t['invoicetag__name'],
+            'color': t['invoicetag__color'],
+            'is_active': t['invoicetag__is_active'],
+            'created_at': localtime(t_created).isoformat() if t_created else None,
+        })
+
+    zero = Decimal('0.00')
+    zero_qty = Decimal('0.000')
+    results = []
+    for r in rows:
+        inv_id = r['id']
+        inv_total = r['total'] if r['total'] is not None else zero
+        inv_type = r['invoice_type']
+        agg = item_aggs_map.get(inv_id)
+        items_count = agg['items_count'] if agg else 0
+        items_total_agg = agg['items_total_agg'] if agg else zero
+        items_paid_agg = agg['items_paid_agg'] if agg else zero
+
+        if inv_type == 'pending':
+            display_total = float(pending_totals_map.get(inv_id) or zero)
+        else:
+            display_total = float(inv_total)
+
+        computed_total = float(items_total_agg) if items_count > 0 else 0.0
+        computed_paid = float(items_paid_agg) if items_count > 0 else float(inv_total)
+        sold_quantity = float(sold_quantity_map.get(inv_id) or zero_qty)
+
+        if r['is_replacement_return']:
+            replacement_summary = None
+        else:
+            rep_data = replacement_summaries_map.get(inv_id)
+            if rep_data is None:
+                replacement_summary = None
+            else:
+                total_credit = rep_data.get('total_credit') or zero
+                total_cost_credit = rep_data.get('total_cost_credit') or zero
+                lines_count = rep_data.get('lines_count', 0)
+                historical_cost_total = items_total_agg or rep_data.get('historical_cost_total') or zero
+                adjusted_total = max(inv_total - total_credit, zero)
+                adjusted_cost_total = max(historical_cost_total - total_cost_credit, zero)
+                replacement_summary = {
+                    'total_credit': str(total_credit),
+                    'historical_total': str(inv_total),
+                    'adjusted_total': str(adjusted_total),
+                    'total_cost_credit': str(total_cost_credit),
+                    'historical_cost_total': str(historical_cost_total),
+                    'adjusted_cost_total': str(adjusted_cost_total),
+                    'lines_count': lines_count,
+                }
+
+        created_at = r['created_at']
+        updated_at = r['updated_at']
+        edited_on = r['edited_on']
+
+        results.append({
+            'id': inv_id,
+            'invoice_number': r['invoice_number'],
+            'store': r['store_id'],
+            'store_name': r['store__name'],
+            'customer': r['customer_id'],
+            'customer_name': r['customer__name'],
+            'customer_phone': r['customer__phone'],
+            'customer_group_name': r['customer__customer_group__name'],
+            'status': r['status'],
+            'invoice_type': inv_type,
+            'subtotal': f"{(r['subtotal'] if r['subtotal'] is not None else zero):.2f}",
+            'discount_amount': f"{(r['discount_amount'] if r['discount_amount'] is not None else zero):.2f}",
+            'tax_amount': f"{(r['tax_amount'] if r['tax_amount'] is not None else zero):.2f}",
+            'total': f"{inv_total:.2f}",
+            'display_total': display_total,
+            'computed_total': computed_total,
+            'computed_paid': computed_paid,
+            'sold_quantity': sold_quantity,
+            'paid_amount': f"{(r['paid_amount'] if r['paid_amount'] is not None else zero):.2f}",
+            'due_amount': f"{(r['due_amount'] if r['due_amount'] is not None else zero):.2f}",
+            'is_replacement_return': r['is_replacement_return'],
+            'replacement_summary': replacement_summary,
+            'tags': tags_map.get(inv_id, []),
+            'created_by': r['created_by_id'],
+            'created_at': localtime(created_at).isoformat() if created_at else None,
+            'updated_at': localtime(updated_at).isoformat() if updated_at else None,
+            'is_edited': r['is_edited'],
+            'edited_on': localtime(edited_on).isoformat() if edited_on else None,
+        })
+
+    return results, invoice_ids
+
+
 @api_view(['GET', 'POST'])
 @permission_classes([IsAuthenticated])
 def invoice_list_create(request):
@@ -3482,9 +3863,7 @@ def invoice_list_create(request):
     if request.method == 'GET':
         from backend.core.emergency_mask import clamp_emergency_date_from
 
-        queryset = Invoice.objects.select_related(
-            'customer__customer_group', 'store', 'created_by'
-        ).prefetch_related('tags').all()
+        queryset = Invoice.objects.all()
         date = request.query_params.get('date', None)
         store = request.query_params.get('store', None)
         customer = request.query_params.get('customer', None)
@@ -3518,6 +3897,13 @@ def invoice_list_create(request):
             queryset = queryset.filter(status=status_filter)
         if invoice_type_filter:
             queryset = queryset.filter(invoice_type=invoice_type_filter)
+        emoji_filter = (request.query_params.get('emoji') or '').strip()
+        if emoji_filter:
+            from backend.core.emoji_filters import build_emoji_name_q
+            queryset = queryset.filter(
+                build_emoji_name_q('customer__name', emoji_filter)
+                | build_emoji_name_q('items__product__name', emoji_filter)
+            ).distinct()
 
         # Replacement POS invoices (`is_replacement_return`) are hidden by default on the main Invoices page.
         # Opt-in: include_replacement=true/1/yes
@@ -3536,6 +3922,7 @@ def invoice_list_create(request):
         # Default (unfiltered) mode keeps one-day-per-page behavior.
         has_active_filters = any([
             invoice_type_filter,
+            emoji_filter,
             date,
             search,
             date_from,
@@ -3560,11 +3947,19 @@ def invoice_list_create(request):
             ascending = has_active_filters or request.query_params.get('ordering') == 'created_at'
             order = ('created_at', 'id') if ascending else ('-created_at', '-id')
             start = (page - 1) * limit
-            page_qs = _with_invoice_amount_annotations(queryset).order_by(*order)[start:start + limit]
-            invoice_ids = list(page_qs.values_list('id', flat=True))
-            context = _build_invoice_list_context(invoice_ids)
+            page_qs = queryset.order_by(*order)[start:start + limit]
+            results, invoice_ids = _serialize_invoice_list_fast(page_qs)
+            replacement_profit_summary = _compute_replacement_profit_summary(
+                store=store,
+                customer=customer,
+                search=search,
+                date=date,
+                date_from=date_from,
+                date_to=date_to,
+                visible_invoice_ids=invoice_ids,
+            )
             return Response({
-                'results': InvoiceListSerializer(page_qs, many=True, context=context).data,
+                'results': results,
                 'count': count,
                 'next': page + 1 if page < total_pages else None,
                 'previous': page - 1 if page > 1 else None,
@@ -3572,23 +3967,33 @@ def invoice_list_create(request):
                 'page_size': limit,
                 'total_pages': total_pages,
                 'page_date': None,
+                'replacement_profit_summary': replacement_profit_summary,
+                'overall_pending_summary': _compute_overall_pending_summary(),
             })
 
-        queryset = _with_invoice_amount_annotations(queryset)
         if has_active_filters:
             queryset = queryset.order_by('created_at')
-            invoice_ids = list(queryset.values_list('id', flat=True))
-            context = _build_invoice_list_context(invoice_ids)
-            serializer = InvoiceListSerializer(queryset, many=True, context=context)
+            results, invoice_ids = _serialize_invoice_list_fast(queryset)
+            replacement_profit_summary = _compute_replacement_profit_summary(
+                store=store,
+                customer=customer,
+                search=search,
+                date=date,
+                date_from=date_from,
+                date_to=date_to,
+                visible_invoice_ids=invoice_ids,
+            )
             return Response({
-                'results': serializer.data,
-                'count': len(serializer.data),
+                'results': results,
+                'count': len(results),
                 'next': None,
                 'previous': None,
                 'page': 1,
                 'page_size': None,
                 'total_pages': 1,
                 'page_date': None,
+                'replacement_profit_summary': replacement_profit_summary,
+                'overall_pending_summary': _compute_overall_pending_summary(),
             })
 
         ordering_param = request.query_params.get('ordering', '-created_at')
@@ -3601,9 +4006,18 @@ def invoice_list_create(request):
         queryset = queryset.order_by(order_by)
 
         # Date-based pagination: each page = one day. Page 1 = oldest day when ordering asc, else most recent day.
+        from django.core.cache import cache
         page = max(1, int(request.query_params.get('page', 1)))
-        dates_qs = queryset.annotate(day=TruncDate('created_at')).values_list('day', flat=True).distinct().order_by(dates_order)
-        dates_list = list(dates_qs)
+        dates_cache_key = (
+            f"invoice_list:dates:{dates_order}:"
+            f"{include_replacement in ('1', 'true', 'yes', 'y')}:"
+            f"{invoice_type_filter != 'defective'}"
+        )
+        dates_list = cache.get(dates_cache_key)
+        if dates_list is None:
+            dates_qs = queryset.annotate(day=TruncDate('created_at')).values_list('day', flat=True).distinct().order_by(dates_order)
+            dates_list = list(dates_qs)
+            cache.set(dates_cache_key, dates_list, timeout=30)
         total_pages = len(dates_list) or 1
         page = min(page, total_pages)
         page_date = None
@@ -3611,18 +4025,25 @@ def invoice_list_create(request):
             page_date = dates_list[page - 1]
             queryset = queryset.filter(created_at__date=page_date)
 
-        invoice_ids = list(queryset.values_list('id', flat=True))
-        context = _build_invoice_list_context(invoice_ids)
-        serializer = InvoiceListSerializer(queryset, many=True, context=context)
+        results, invoice_ids = _serialize_invoice_list_fast(queryset)
+        replacement_profit_summary = _compute_replacement_profit_summary(
+            store=store,
+            customer=customer,
+            search=search,
+            page_date=page_date,
+            visible_invoice_ids=invoice_ids,
+        )
         return Response({
-            'results': serializer.data,
-            'count': len(serializer.data),
+            'results': results,
+            'count': len(results),
             'next': page + 1 if page < total_pages else None,
             'previous': page - 1 if page > 1 else None,
             'page': page,
             'page_size': None,
             'total_pages': total_pages,
             'page_date': page_date.isoformat() if page_date else None,
+            'replacement_profit_summary': replacement_profit_summary,
+            'overall_pending_summary': _compute_overall_pending_summary(),
         })
     else:  # POST
         serializer = InvoiceSerializer(data=request.data)

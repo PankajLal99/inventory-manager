@@ -12,13 +12,18 @@ class CustomerGroupSerializer(serializers.ModelSerializer):
 
 class CustomerSerializer(serializers.ModelSerializer):
     customer_group_name = serializers.CharField(source='customer_group.name', read_only=True)
+    has_credit_customer = serializers.SerializerMethodField()
 
     class Meta:
         model = Customer
         fields = [
             'id', 'name', 'phone', 'email', 'address', 'customer_group', 'customer_group_name',
-            'credit_limit', 'credit_balance', 'is_active', 'created_at', 'updated_at'
+            'credit_limit', 'credit_balance', 'is_active', 'has_credit_customer',
+            'created_at', 'updated_at'
         ]
+
+    def get_has_credit_customer(self, obj):
+        return obj.credit_customers.filter(is_active=True).exists()
 
 
 class SupplierSerializer(serializers.ModelSerializer):

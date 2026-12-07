@@ -390,7 +390,7 @@ class AuthTests(SalaryBookMixin, APITestCase):
 
 class EmployeeTests(SalaryBookMixin, APITestCase):
     def setUp(self):
-        self.user = self.make_user('owner')
+        self.user = self.make_user('owner', admin=True)
         self.client.force_authenticate(user=self.user)
 
     def test_create_and_unique_id(self):
@@ -474,7 +474,7 @@ class EmployeeTests(SalaryBookMixin, APITestCase):
 
 class AttendanceGpsTests(SalaryBookMixin, APITestCase):
     def setUp(self):
-        self.user = self.make_user('owner')
+        self.user = self.make_user('owner', admin=True)
         self.client.force_authenticate(user=self.user)
         self.emp = self.make_employee()
         settings_obj = SalaryBookSettings.get_solo()
@@ -776,7 +776,7 @@ class AttendanceGpsTests(SalaryBookMixin, APITestCase):
 
 class SalaryRuleTests(SalaryBookMixin, APITestCase):
     def setUp(self):
-        self.user = self.make_user('owner')
+        self.user = self.make_user('owner', admin=True)
         self.client.force_authenticate(user=self.user)
         self.emp = self.make_employee()
 
@@ -1058,7 +1058,7 @@ class SalaryRuleTests(SalaryBookMixin, APITestCase):
 
 class LeaveAdvanceTests(SalaryBookMixin, APITestCase):
     def setUp(self):
-        self.user = self.make_user('owner')
+        self.user = self.make_user('owner', admin=True)
         self.client.force_authenticate(user=self.user)
         self.emp = self.make_employee()
 
@@ -1089,7 +1089,7 @@ def _local_dt(day, hour, minute):
 
 class ScheduleAndHourlyPayTests(SalaryBookMixin, APITestCase):
     def setUp(self):
-        self.user = self.make_user('owner')
+        self.user = self.make_user('owner', admin=True)
         self.client.force_authenticate(user=self.user)
         self.emp = self.make_employee(
             monthly_salary=Decimal('24000.00'),
@@ -1172,7 +1172,7 @@ class ScheduleAndHourlyPayTests(SalaryBookMixin, APITestCase):
 
 class ConsecutiveLateRuleTests(SalaryBookMixin, APITestCase):
     def setUp(self):
-        self.user = self.make_user('owner')
+        self.user = self.make_user('owner', admin=True)
         self.client.force_authenticate(user=self.user)
         self.emp = self.make_employee(
             expected_check_in=time(9, 0),
@@ -1817,7 +1817,7 @@ class SalarySlipTests(SalaryBookMixin, APITestCase):
     """Late-in, early-out, optional 5/6-day cut, and product names on the salary slip."""
 
     def setUp(self):
-        self.user = self.make_user('owner')
+        self.user = self.make_user('owner', admin=True)
         self.client.force_authenticate(user=self.user)
         self.emp = self.make_employee(
             name='Ajay',
@@ -2039,3 +2039,81 @@ class InvoiceBrandingTests(SalaryBookMixin, APITestCase):
         self.assertEqual(cleared.status_code, status.HTTP_200_OK)
         self.assertIsNone(cleared.data['shop_logo_url'])
         self.assertEqual(self.client.get(logo_url).status_code, status.HTTP_404_NOT_FOUND)
+
+
+class ShopHolidayTests(SalaryBookMixin, APITestCase):
+    def setUp(self):
+        super().setUp()
+        self.user = self.make_user('owner', admin=True)
+        self.client.force_authenticate(user=self.user)
+        self.emp = self.make_employee(
+            employee_id='EMP-HOL-1',
+            mobile='9876543299',
+            monthly_salary=Decimal('30000.00'),
+            expected_check_in=time(10, 0),
+            expected_check_out=time(19, 0),
+            date_of_joining=date(2026, 10, 1),
+        )
+        EmployeeAttendanceRule.objects.create(
+            employee=self.emp,
+            rule_type=EmployeeAttendanceRule.TYPE_CONSECUTIVE_LATE,
+            late_threshold_minutes=15,
+            consecutive_late_days=3,
+            is_active=True,
+        )
+        self.client.force_authenticate(user=self.user)
+
+    def test_shop_holiday_crud_paid_salary_and_late_exemption(self):
+        from backend.salary_book.models import ShopHoliday
+        from backend.salary_book.services.attendance_evaluator import evaluate_check_in
+        from backend.salary_book.services.salary_calculator import calculate_employee_month
+
+        # 1. Admin can create, list, and delete a ShopHoliday
+        url = reverse('salary-book-holiday-list-create')
+        res = self.client.post(url, {'date': '2026-10-10', 'name': 'Festival'}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.data)
+        holiday_id = res.data['id']
+
+        listed = self.client.get(url, {'year': 2026})
+        self.assertEqual(listed.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(listed.data['results']), 1)
+
+        # 2. Holiday date counts as paid holiday (no salary deduction) even without Attendance row
+        calc = calculate_employee_month(self.emp, 2026, 10, today=date(2026, 10, 10))
+        self.assertEqual(calc['holiday_days'], Decimal('1'))
+        hol_day_entry = next(d for d in calc['breakdown']['daily_breakdown'] if d['date'] == '2026-10-10')
+        self.assertEqual(hol_day_entry['status'], Attendance.STATUS_HOLIDAY)
+        self.assertGreater(Decimal(hol_day_entry['day_credit']), Decimal('0'))
+
+        # 3. 3 consecutive late days: day 1 & 2 late, day 3 is ShopHoliday -> exempted,
+        #    and day 4 late does NOT trigger 3-consecutive-late penalty because holiday broke the streak.
+        for d_num in (12, 13):
+            dt = timezone.make_aware(datetime(2026, 10, d_num, 10, 30))
+            ev = evaluate_check_in(self.emp, date(2026, 10, d_num), Attendance.STATUS_PRESENT, dt)
+            Attendance.objects.create(
+                employee=self.emp,
+                date=date(2026, 10, d_num),
+                status=ev.status,
+                check_in_time=dt,
+                minutes_late=ev.minutes_late,
+                is_late=ev.is_late,
+                rule_penalty_applied=ev.rule_penalty_applied,
+                created_by=self.user,
+            )
+
+        ShopHoliday.objects.create(date=date(2026, 10, 14), name='Mid-week Holiday')
+        # Even if someone checks in late on the holiday itself, it is exempted
+        dt_hol = timezone.make_aware(datetime(2026, 10, 14, 11, 0))
+        ev_hol = evaluate_check_in(self.emp, date(2026, 10, 14), Attendance.STATUS_PRESENT, dt_hol)
+        self.assertFalse(ev_hol.is_late)
+        self.assertFalse(ev_hol.rule_penalty_applied)
+
+        # Next working day (Oct 15) should NOT trigger 3-consecutive-late penalty
+        dt_next = timezone.make_aware(datetime(2026, 10, 15, 10, 30))
+        ev_next = evaluate_check_in(self.emp, date(2026, 10, 15), Attendance.STATUS_PRESENT, dt_next)
+        self.assertFalse(ev_next.rule_penalty_applied)
+        self.assertEqual(ev_next.status, Attendance.STATUS_PRESENT)
+
+        # 4. Delete works
+        del_res = self.client.delete(reverse('salary-book-holiday-detail', args=[holiday_id]))
+        self.assertEqual(del_res.status_code, status.HTTP_204_NO_CONTENT)

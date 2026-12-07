@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { useNavigate, useSearchParams, useNavigationType } from 'react-router-dom';
-import { searchApi, productsApi } from '../../lib/api';
+import { searchApi, productsApi, catalogApi } from '../../lib/api';
 import {
   Search as SearchIcon,
   Package,
@@ -28,6 +28,7 @@ import Badge from '../../components/ui/Badge';
 import Button from '../../components/ui/Button';
 import BarcodeScanner from '../../components/BarcodeScanner';
 import Modal from '../../components/ui/Modal';
+import SearchableSelect from '../../components/ui/SearchableSelect';
 
 interface SearchResults {
   products: any[];
@@ -69,9 +70,17 @@ const getBarcodeStatusBadgeClass = (item: any) => {
 type SearchUiState = {
   q: string;
   type: string;
+  category: string;
+  brand: string;
   productLimit: number;
   showZeroRows: boolean;
   scrollY: number;
+};
+
+const normalizeSearchType = (rawType: string | null | undefined): string => {
+  const t = String(rawType || '').trim();
+  if (!t || t === 'brand' || t === 'category') return 'product';
+  return t;
 };
 
 const readPersistedSearchUiState = (): SearchUiState | null => {
@@ -82,7 +91,9 @@ const readPersistedSearchUiState = (): SearchUiState | null => {
     const parsed = JSON.parse(raw) as Partial<SearchUiState>;
     return {
       q: typeof parsed.q === 'string' ? parsed.q : '',
-      type: typeof parsed.type === 'string' ? parsed.type : 'product',
+      type: normalizeSearchType(parsed.type),
+      category: typeof parsed.category === 'string' ? parsed.category : '',
+      brand: typeof parsed.brand === 'string' ? parsed.brand : '',
       productLimit:
         typeof parsed.productLimit === 'number' && Number.isFinite(parsed.productLimit)
           ? parsed.productLimit
@@ -96,11 +107,13 @@ const readPersistedSearchUiState = (): SearchUiState | null => {
   }
 };
 
-const buildSearchParams = (q: string, type: string) => {
+const buildSearchParams = (q: string, type: string, category = '', brand = '') => {
   const params = new URLSearchParams();
   const trimmed = q.trim();
   if (trimmed) params.set('q', trimmed);
   if (type !== 'product') params.set('type', type);
+  if (category) params.set('category', category);
+  if (brand) params.set('brand', brand);
   return params;
 };
 
@@ -112,12 +125,19 @@ export default function Search() {
   const restoreFromSession = navigationType === 'POP';
   const initialQuery =
     searchParams.get('q') || (restoreFromSession ? persistedRef.current?.q || '' : '');
-  const initialType =
+  const initialType = normalizeSearchType(
     searchParams.get('type') ||
-    (restoreFromSession ? persistedRef.current?.type || 'product' : 'product');
+    (restoreFromSession ? persistedRef.current?.type || 'product' : 'product')
+  );
+  const initialCategory =
+    searchParams.get('category') || (restoreFromSession ? persistedRef.current?.category || '' : '');
+  const initialBrand =
+    searchParams.get('brand') || (restoreFromSession ? persistedRef.current?.brand || '' : '');
   const [inputValue, setInputValue] = useState(initialQuery);
   const [debouncedQuery, setDebouncedQuery] = useState(initialQuery);
   const [searchType, setSearchType] = useState(initialType);
+  const [selectedCategory, setSelectedCategory] = useState(initialCategory);
+  const [selectedBrand, setSelectedBrand] = useState(initialBrand);
   const [showZeroRows, setShowZeroRows] = useState(() => {
     const persisted = persistedRef.current;
     if (
@@ -165,11 +185,11 @@ export default function Search() {
 
   // Keep URL in sync so back-navigation restores the active search
   useEffect(() => {
-    const next = buildSearchParams(debouncedQuery, searchType);
+    const next = buildSearchParams(debouncedQuery, searchType, selectedCategory, selectedBrand);
     if (next.toString() !== searchParams.toString()) {
       setSearchParams(next, { replace: true });
     }
-  }, [debouncedQuery, searchType, searchParams, setSearchParams]);
+  }, [debouncedQuery, searchType, selectedCategory, selectedBrand, searchParams, setSearchParams]);
 
   // Persist UI state (limit / filters / scroll) for return from result pages
   useEffect(() => {
@@ -177,17 +197,57 @@ export default function Search() {
     const snapshot: SearchUiState = {
       q: debouncedQuery.trim(),
       type: searchType,
+      category: selectedCategory,
+      brand: selectedBrand,
       productLimit,
       showZeroRows,
       scrollY: window.scrollY,
     };
     window.sessionStorage.setItem(SEARCH_UI_STATE_KEY, JSON.stringify(snapshot));
-  }, [debouncedQuery, searchType, productLimit, showZeroRows]);
+  }, [debouncedQuery, searchType, selectedCategory, selectedBrand, productLimit, showZeroRows]);
+
+  const { data: categoriesResponse, isLoading: categoriesLoading } = useQuery({
+    queryKey: ['categories'],
+    queryFn: async () => {
+      const res = await catalogApi.categories.list();
+      return res.data?.results || res.data || [];
+    },
+    staleTime: 5 * 60_000,
+    gcTime: 10 * 60_000,
+  });
+
+  const { data: brandsResponse, isLoading: brandsLoading } = useQuery({
+    queryKey: ['brands'],
+    queryFn: async () => {
+      const res = await catalogApi.brands.list();
+      return res.data?.results || res.data || [];
+    },
+    staleTime: 5 * 60_000,
+    gcTime: 10 * 60_000,
+  });
+
+  const categoryOptions = Array.isArray(categoriesResponse)
+    ? categoriesResponse.map((c: any) => ({ id: c.id, name: c.name }))
+    : [];
+  const brandOptions = Array.isArray(brandsResponse)
+    ? brandsResponse.map((b: any) => ({ id: b.id, name: b.name }))
+    : [];
+
+  const hasActiveSearch =
+    debouncedQuery.trim().length > 0 || Boolean(selectedCategory) || Boolean(selectedBrand);
 
   const { data, isLoading, error, isFetching } = useQuery<SearchResults>({
-    queryKey: ['global-search', debouncedQuery.trim(), searchType, productLimit, showZeroRows],
+    queryKey: [
+      'global-search',
+      debouncedQuery.trim(),
+      searchType,
+      selectedCategory,
+      selectedBrand,
+      productLimit,
+      showZeroRows,
+    ],
     queryFn: async () => {
-      if (!debouncedQuery.trim()) {
+      if (!hasActiveSearch) {
         return {
           products: [],
           variants: [],
@@ -206,10 +266,12 @@ export default function Search() {
       const response = await searchApi.search(debouncedQuery, searchType, {
         product_limit: productLimit,
         include_zero_shop_rows: showZeroRows ? 'true' : 'false',
+        category: selectedCategory || undefined,
+        brand: selectedBrand || undefined,
       } as any);
       return response.data;
     },
-    enabled: debouncedQuery.trim().length > 0,
+    enabled: hasActiveSearch,
     retry: false,
     placeholderData: keepPreviousData,
     // Global client uses gcTime: 0; keep this query cached so back navigation is instant
@@ -220,12 +282,20 @@ export default function Search() {
   // Sync from URL on browser back/forward (when URL diverges from local state)
   useEffect(() => {
     const urlQuery = searchParams.get('q') || '';
-    const urlType = searchParams.get('type') || 'product';
+    const urlType = normalizeSearchType(searchParams.get('type') || 'product');
+    const urlCategory = searchParams.get('category') || '';
+    const urlBrand = searchParams.get('brand') || '';
     if (urlQuery !== debouncedQuery.trim()) {
       setInputValue(urlQuery);
       setDebouncedQuery(urlQuery);
       const persisted = readPersistedSearchUiState();
-      if (persisted && persisted.q === urlQuery && persisted.type === urlType) {
+      if (
+        persisted &&
+        persisted.q === urlQuery &&
+        persisted.type === urlType &&
+        persisted.category === urlCategory &&
+        persisted.brand === urlBrand
+      ) {
         setProductLimit(persisted.productLimit);
         setShowZeroRows(persisted.showZeroRows);
         restoreScrollRef.current = persisted.scrollY;
@@ -236,6 +306,12 @@ export default function Search() {
     }
     if (urlType !== searchType) {
       setSearchType(urlType);
+    }
+    if (urlCategory !== selectedCategory) {
+      setSelectedCategory(urlCategory);
+    }
+    if (urlBrand !== selectedBrand) {
+      setSelectedBrand(urlBrand);
     }
   }, [searchParams]);
 
@@ -269,23 +345,41 @@ export default function Search() {
     e.preventDefault();
     const q = inputValue.trim();
     setDebouncedQuery(q);
-    setSearchParams(buildSearchParams(q, searchType), { replace: true });
+    setSearchParams(buildSearchParams(q, searchType, selectedCategory, selectedBrand), { replace: true });
   };
 
   const handleTypeChange = (type: string) => {
     setSearchType(type);
     setProductLimit(40);
-    if (debouncedQuery.trim()) {
-      setSearchParams(buildSearchParams(debouncedQuery, type), { replace: true });
+    if (debouncedQuery.trim() || selectedCategory || selectedBrand) {
+      setSearchParams(buildSearchParams(debouncedQuery, type, selectedCategory, selectedBrand), { replace: true });
     }
+  };
+
+  const handleCategoryChange = (categoryId: string) => {
+    setSelectedCategory(categoryId);
+    setProductLimit(40);
+    const nextType = categoryId && searchType !== 'all' && searchType !== 'product' ? 'product' : searchType;
+    if (nextType !== searchType) setSearchType(nextType);
+    setSearchParams(buildSearchParams(debouncedQuery, nextType, categoryId, selectedBrand), { replace: true });
+  };
+
+  const handleBrandChange = (brandId: string) => {
+    setSelectedBrand(brandId);
+    setProductLimit(40);
+    const nextType = brandId && searchType !== 'all' && searchType !== 'product' ? 'product' : searchType;
+    if (nextType !== searchType) setSearchType(nextType);
+    setSearchParams(buildSearchParams(debouncedQuery, nextType, selectedCategory, brandId), { replace: true });
   };
 
   const handleClearSearch = () => {
     setInputValue('');
     setDebouncedQuery('');
+    setSelectedCategory('');
+    setSelectedBrand('');
     setProductLimit(40);
     setShowZeroRows(false);
-    setSearchParams(buildSearchParams('', searchType), { replace: true });
+    setSearchParams(buildSearchParams('', searchType, '', ''), { replace: true });
     if (typeof window !== 'undefined') {
       window.sessionStorage.removeItem(SEARCH_UI_STATE_KEY);
     }
@@ -294,11 +388,13 @@ export default function Search() {
   const navigateToResult = (path: string) => {
     const q = debouncedQuery.trim();
     // Ensure the search URL is current before leaving so Back lands on the same query
-    setSearchParams(buildSearchParams(q, searchType), { replace: true });
+    setSearchParams(buildSearchParams(q, searchType, selectedCategory, selectedBrand), { replace: true });
     if (typeof window !== 'undefined') {
       const snapshot: SearchUiState = {
         q,
         type: searchType,
+        category: selectedCategory,
+        brand: selectedBrand,
         productLimit,
         showZeroRows,
         scrollY: window.scrollY,
@@ -458,33 +554,54 @@ export default function Search() {
           </Button>
         </div>
 
-        <div className="flex flex-wrap gap-4 items-center bg-gray-50 p-4 rounded-lg border border-gray-100">
-          <span className="text-sm font-medium text-gray-700">Search for:</span>
-          <div className="flex flex-wrap gap-x-6 gap-y-2">
-            {[
-              { id: 'all', label: 'All' },
-              { id: 'product', label: 'Product search' },
-              { id: 'barcode', label: 'Barcode Search' },
-              { id: 'barcode_status', label: 'Barcode Status Search' },
-              { id: 'sku', label: 'SKU Search' },
-              { id: 'brand', label: 'Brand Search' },
-              { id: 'customer', label: 'Customer Search' },
-              { id: 'category', label: 'Product Category Search' },
-            ].map((type) => (
-              <label key={type.id} className="flex items-center gap-2 cursor-pointer group">
-                <input
-                  type="radio"
-                  name="searchType"
-                  value={type.id}
-                  checked={searchType === type.id}
-                  onChange={() => handleTypeChange(type.id)}
-                  className="w-4 h-4 text-blue-600 border-gray-300 focus:ring-blue-500 cursor-pointer"
-                />
-                <span className={`text-sm ${searchType === type.id ? 'text-blue-600 font-semibold' : 'text-gray-600'} group-hover:text-blue-500 transition-colors`}>
-                  {type.label}
-                </span>
-              </label>
-            ))}
+        <div className="space-y-3 bg-gray-50 p-4 rounded-lg border border-gray-100">
+          <div className="flex flex-wrap gap-4 items-center">
+            <span className="text-sm font-medium text-gray-700">Search for:</span>
+            <div className="flex flex-wrap gap-x-6 gap-y-2">
+              {[
+                { id: 'all', label: 'All' },
+                { id: 'product', label: 'Product search' },
+                { id: 'barcode', label: 'Barcode Search' },
+                { id: 'barcode_status', label: 'Barcode Status Search' },
+                { id: 'sku', label: 'SKU Search' },
+                { id: 'customer', label: 'Customer Search' },
+              ].map((type) => (
+                <label key={type.id} className="flex items-center gap-2 cursor-pointer group">
+                  <input
+                    type="radio"
+                    name="searchType"
+                    value={type.id}
+                    checked={searchType === type.id}
+                    onChange={() => handleTypeChange(type.id)}
+                    className="w-4 h-4 text-blue-600 border-gray-300 focus:ring-blue-500 cursor-pointer"
+                  />
+                  <span className={`text-sm ${searchType === type.id ? 'text-blue-600 font-semibold' : 'text-gray-600'} group-hover:text-blue-500 transition-colors`}>
+                    {type.label}
+                  </span>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-gray-200/70">
+            <SearchableSelect
+              label="Product Category"
+              options={categoryOptions}
+              value={selectedCategory}
+              onChange={handleCategoryChange}
+              placeholder="All Categories"
+              searchPlaceholder="Search category..."
+              loading={categoriesLoading}
+            />
+            <SearchableSelect
+              label="Brand"
+              options={brandOptions}
+              value={selectedBrand}
+              onChange={handleBrandChange}
+              placeholder="All Brands"
+              searchPlaceholder="Search brand..."
+              loading={brandsLoading}
+            />
           </div>
         </div>
       </form>
@@ -523,17 +640,22 @@ export default function Search() {
         </div>
       )}
 
-      {!isLoading && !error && debouncedQuery.trim() && (
+      {!isLoading && !error && hasActiveSearch && (
         <>
           {totalResults === 0 ? (
             <div className="text-center py-12">
               <SearchIcon className="h-12 w-12 text-gray-300 mx-auto mb-4" />
-              <p className="text-gray-600">No results found for "{debouncedQuery}"</p>
+              <p className="text-gray-600">
+                {debouncedQuery.trim()
+                  ? `No results found for "${debouncedQuery}"`
+                  : 'No matching products found for the selected filter'}
+              </p>
             </div>
           ) : (
             <div className="mb-4">
               <p className="text-sm text-gray-600">
-                Found <span className="font-semibold">{totalResults}</span> result{totalResults !== 1 ? 's' : ''} for "{debouncedQuery}"
+                Found <span className="font-semibold">{totalResults}</span> result{totalResults !== 1 ? 's' : ''}
+                {debouncedQuery.trim() ? ` for "${debouncedQuery}"` : ''}
               </p>
             </div>
           )}
@@ -1084,7 +1206,7 @@ export default function Search() {
         </>
       )}
 
-      {!isLoading && !error && !debouncedQuery.trim() && (
+      {!isLoading && !error && !hasActiveSearch && (
         <div className="text-center py-12">
           <SearchIcon className="h-12 w-12 text-gray-300 mx-auto mb-4" />
           <p className="text-gray-600">Enter a search query to find products, customers, invoices, and more</p>

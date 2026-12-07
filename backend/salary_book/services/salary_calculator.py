@@ -13,6 +13,7 @@ from backend.salary_book.models import (
     SalaryBookSettings,
     SalaryPayment,
     SalaryRecord,
+    ShopHoliday,
 )
 from backend.salary_book.services.schedule_utils import (
     FOUR,
@@ -374,12 +375,19 @@ def build_salary_slip(
         period_open = True
         scan_end = min(today, paid_end)
 
+    holiday_dates = set(
+        ShopHoliday.objects.filter(date__gte=paid_start, date__lte=scan_end).values_list('date', flat=True)
+    )
     per_minute = (daily / Decimal(sched_mins)) if sched_mins > 0 else ZERO
     punch_lines = []
     late_days = 0
     accrued = ZERO
     cursor = paid_start
     while cursor <= scan_end:
+        if cursor in holiday_dates:
+            accrued += daily
+            cursor += timedelta(days=1)
+            continue
         row = rows.get(cursor)
         if row is not None:
             if row.status == Attendance.STATUS_PRESENT:
@@ -514,9 +522,23 @@ def calculate_employee_month(employee: Employee, year: int, month: int, today=No
         row.date: row
         for row in Attendance.objects.filter(employee=employee, date__gte=start, date__lte=end)
     }
+    holiday_dates = set(
+        ShopHoliday.objects.filter(date__gte=start, date__lte=end).values_list('date', flat=True)
+    )
     expected = list(iter_expected_dates(employee, year, month, today))
     pre_join = list(iter_pre_join_dates(employee, year, month, today))
-    statuses = [rows.get(d).status if rows.get(d) else None for d in expected]
+
+    def _effective_status(d: date):
+        row = rows.get(d)
+        if d in holiday_dates and (
+            row is None
+            or row.status in (Attendance.STATUS_ABSENT, Attendance.STATUS_UNPAID_LEAVE)
+            or row.rule_penalty_applied
+        ):
+            return Attendance.STATUS_HOLIDAY
+        return row.status if row else None
+
+    statuses = [_effective_status(d) for d in expected]
     counts = _status_counts(statuses)
 
     daily_breakdown = []
@@ -535,6 +557,24 @@ def calculate_employee_month(employee: Employee, year: int, month: int, today=No
         })
     for day in expected:
         row = rows.get(day)
+        is_holiday_override = day in holiday_dates and (
+            row is None
+            or row.status in (Attendance.STATUS_ABSENT, Attendance.STATUS_UNPAID_LEAVE)
+            or row.rule_penalty_applied
+        )
+        if is_holiday_override:
+            credit = daily
+            credits_sum += credit
+            daily_breakdown.append({
+                'date': day.isoformat(),
+                'status': Attendance.STATUS_HOLIDAY,
+                'worked_hours': '0.00',
+                'payable_hours': '0.00',
+                'day_credit': str(_q(credit)),
+                'minutes_late': 0,
+                'rule_penalty_applied': False,
+            })
+            continue
         credit = _day_credit(row, employee, daily, sched_mins)
         credits_sum += credit
         shortfall += max(ZERO, daily - credit)

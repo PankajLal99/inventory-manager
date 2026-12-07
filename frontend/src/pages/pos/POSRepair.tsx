@@ -29,6 +29,7 @@ import RepairModal from './RepairModal';
 import usePosKeyboardShortcuts from './hooks/usePosKeyboardShortcuts';
 import ShortcutsHelpModal from '../../components/ShortcutsHelpModal';
 import { formatNumber, formatAppDate, getStockInfo } from '../../lib/utils';
+import { getMobileNumberError, normalizeMobileNumber } from '../../lib/validation';
 import ProductName from '../../components/ProductName';
 import {
   buildThermalPrintCss,
@@ -4217,15 +4218,22 @@ export default function POS() {
             </label>
             <Input
               type="tel"
+              inputMode="tel"
               placeholder="Enter phone number"
               value={newCustomerPhone}
               onChange={(e) => setNewCustomerPhone(e.target.value)}
+              error={newCustomerPhone.trim() ? (getMobileNumberError(newCustomerPhone) || undefined) : undefined}
               required
               onKeyPress={(e) => {
                 if (e.key === 'Enter' && newCustomerName.trim()) {
+                  const phoneError = getMobileNumberError(newCustomerPhone, { required: true });
+                  if (phoneError) {
+                    showToast(phoneError, 'error');
+                    return;
+                  }
                   createCustomerMutation.mutate({
                     name: newCustomerName.trim(),
-                    phone: newCustomerPhone.trim() || undefined,
+                    phone: normalizeMobileNumber(newCustomerPhone),
                   });
                 }
               }}
@@ -4238,13 +4246,14 @@ export default function POS() {
                   showToast('Customer name is required', 'error');
                   return;
                 }
-                if (!newCustomerPhone.trim()) {
-                  showToast('Phone number is required', 'error');
+                const phoneError = getMobileNumberError(newCustomerPhone, { required: true });
+                if (phoneError) {
+                  showToast(phoneError, 'error');
                   return;
                 }
                 createCustomerMutation.mutate({
                   name: newCustomerName.trim(),
-                  phone: newCustomerPhone.trim(),
+                  phone: normalizeMobileNumber(newCustomerPhone),
                 });
               }}
               disabled={createCustomerMutation.isPending || !newCustomerName.trim() || !newCustomerPhone.trim()}

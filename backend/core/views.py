@@ -570,6 +570,17 @@ def global_search(request):
     """Global search across all entities. Optional product_limit (default 40); 0 or 'all' = cap at 500."""
     query = request.query_params.get('q', '').strip()
     search_type = request.query_params.get('type', 'all').lower()
+    raw_category = request.query_params.get('category', '').strip()
+    raw_brand = request.query_params.get('brand', '').strip()
+    try:
+        category_id = int(raw_category) if raw_category else None
+    except (TypeError, ValueError):
+        category_id = None
+    try:
+        brand_id = int(raw_brand) if raw_brand else None
+    except (TypeError, ValueError):
+        brand_id = None
+
     raw_limit = request.query_params.get('product_limit') or request.query_params.get('limit')
     if raw_limit in (None, ''):
         product_limit = 40
@@ -581,7 +592,7 @@ def global_search(request):
         except (TypeError, ValueError):
             product_limit = 40
 
-    if not query:
+    if not query and not category_id and not brand_id:
         return Response({
             'products': [],
             'variants': [],
@@ -643,33 +654,44 @@ def global_search(request):
         products_base = Product.objects.filter(is_active=True).exclude(
             name__istartswith='Other -'
         )
-        products_filter = ProductFilter(
-            {'search': query, 'search_mode': 'name_only'},
-            queryset=products_base,
-        )
+        if category_id is not None:
+            products_base = products_base.filter(category_id=category_id)
+        if brand_id is not None:
+            products_base = products_base.filter(brand_id=brand_id)
 
-        # Pull a larger candidate window, rank in Python for better relevance than SQL `order_by('name')`,
-        # then materialize the final page with prefetches intact.
-        candidate_cap = min(500, max(product_limit * 10, 200))
-        candidate_pairs = list(products_filter.qs.values('id', 'name')[:candidate_cap])
-        ordered_ids = order_product_ids_by_name_relevance(candidate_pairs, query, product_limit)
-
-        preserved_order = Case(
-            *[When(pk=pk, then=Value(idx)) for idx, pk in enumerate(ordered_ids)],
-            output_field=IntegerField(),
-        )
-        products = (
-            products_base.filter(pk__in=ordered_ids)
-            .prefetch_related(
-                'barcodes',
-                'barcodes__purchase__supplier',
-                'stock_entries',
-                'stock_entries__store',
-                'stock_entries__warehouse',
+        if query:
+            products_filter = ProductFilter(
+                {'search': query, 'search_mode': 'name_only'},
+                queryset=products_base,
             )
-            .annotate(_search_order=preserved_order)
-            .order_by('_search_order')
-        )
+
+            # Pull a larger candidate window, rank in Python for better relevance than SQL `order_by('name')`,
+            # then materialize the final page with prefetches intact.
+            candidate_cap = min(500, max(product_limit * 10, 200))
+            candidate_pairs = list(products_filter.qs.values('id', 'name')[:candidate_cap])
+            ordered_ids = order_product_ids_by_name_relevance(candidate_pairs, query, product_limit)
+        else:
+            ordered_ids = list(products_base.order_by('name').values_list('id', flat=True)[:product_limit])
+
+        if ordered_ids:
+            preserved_order = Case(
+                *[When(pk=pk, then=Value(idx)) for idx, pk in enumerate(ordered_ids)],
+                output_field=IntegerField(),
+            )
+            products = (
+                products_base.filter(pk__in=ordered_ids)
+                .prefetch_related(
+                    'barcodes',
+                    'barcodes__purchase__supplier',
+                    'stock_entries',
+                    'stock_entries__store',
+                    'stock_entries__warehouse',
+                )
+                .annotate(_search_order=preserved_order)
+                .order_by('_search_order')
+            )
+        else:
+            products = products_base.none()
 
         product_context = {
             'request': request,

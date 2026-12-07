@@ -734,3 +734,26 @@ class SalaryPayment(models.Model):
 
     def __str__(self):
         return f'{self.employee} {self.amount} {self.payment_date}'
+
+
+class ShopHoliday(models.Model):
+    """Shop-wide paid holidays configured by the admin."""
+    date = models.DateField(unique=True, db_index=True)
+    name = models.CharField(max_length=120, blank=True, default='Shop Holiday')
+    notes = models.TextField(blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='salary_book_holidays_created',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'salary_book_holidays'
+        ordering = ['-date', '-id']
+
+    def __str__(self):
+        return f'{self.date} - {self.name or "Shop Holiday"}'

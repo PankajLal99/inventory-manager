@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { purchasingApi } from '../../lib/api';
 import { toast } from '../../lib/toast';
+import { getMobileNumberError, normalizeMobileNumber } from '../../lib/validation';
 import Table, { TableRow, TableCell } from '../../components/ui/Table';
 import Button from '../../components/ui/Button';
 import Modal from '../../components/ui/Modal';
@@ -539,14 +540,23 @@ export default function Vendors() {
                 toast('Vendor Name is required', 'error');
                 return;
               }
+              const phoneError = getMobileNumberError(supplierFormData.phone);
+              if (phoneError) {
+                toast(phoneError, 'error');
+                return;
+              }
+              const payload = {
+                ...supplierFormData,
+                phone: supplierFormData.phone.trim() ? normalizeMobileNumber(supplierFormData.phone) : '',
+              };
               if (isEditing) {
-                updateSupplierMutation.mutate(supplierFormData);
+                updateSupplierMutation.mutate(payload);
               } else {
                 if (!supplierFormData.code.trim()) {
                   toast('Vendor Code is required', 'error');
                   return;
                 }
-                createSupplierMutation.mutate(supplierFormData);
+                createSupplierMutation.mutate(payload);
               }
             }}
             className="space-y-4"
@@ -567,9 +577,11 @@ export default function Vendors() {
             <Input
               label="Mobile / Phone"
               type="tel"
+              inputMode="tel"
               value={supplierFormData.phone}
               onChange={(e) => setSupplierFormData({ ...supplierFormData, phone: e.target.value })}
               placeholder="Optional"
+              error={supplierFormData.phone.trim() ? (getMobileNumberError(supplierFormData.phone) || undefined) : undefined}
             />
             <Input
               label="Email"

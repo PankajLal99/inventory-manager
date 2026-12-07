@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tansta
 import { useSearchParams } from 'react-router-dom';
 import { customersApi } from '../../lib/api';
 import { formatNumber } from '../../lib/utils';
+import { getMobileNumberError, normalizeMobileNumber } from '../../lib/validation';
 import Table, { TableRow, TableCell } from '../../components/ui/Table';
 import Button from '../../components/ui/Button';
 import Input from '../../components/ui/Input';
@@ -12,6 +13,7 @@ import Badge from '../../components/ui/Badge';
 import Modal from '../../components/ui/Modal';
 import PageHeader from '../../components/ui/PageHeader';
 import Card from '../../components/ui/Card';
+import EmojiFilterBar from '../../components/ui/EmojiFilterBar';
 import LoadingState from '../../components/ui/LoadingState';
 import EmptyState from '../../components/ui/EmptyState';
 import ErrorState from '../../components/ui/ErrorState';
@@ -25,8 +27,11 @@ export default function Customers() {
   const [search, setSearch] = useState(searchParams.get('search') || '');
   const [statusFilter, setStatusFilter] = useState(searchParams.get('is_active') || '');
   const [customerGroupFilter, setCustomerGroupFilter] = useState(searchParams.get('customer_group') || '');
+  const [emojiFilter, setEmojiFilter] = useState(searchParams.get('emoji') || '');
   const [showForm, setShowForm] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<number | null>(null);
+  const [editingHasCreditCustomer, setEditingHasCreditCustomer] = useState(false);
+  const [syncToCreditLedger, setSyncToCreditLedger] = useState(true);
   const [showCreateGroup, setShowCreateGroup] = useState(false);
   const [newGroupData, setNewGroupData] = useState({
     name: '',
@@ -58,10 +63,12 @@ export default function Customers() {
     const urlSearch = searchParams.get('search') || '';
     const urlStatus = searchParams.get('is_active') || '';
     const urlGroup = searchParams.get('customer_group') || '';
+    const urlEmoji = searchParams.get('emoji') || '';
 
     if (urlSearch !== search) setSearch(urlSearch);
     if (urlStatus !== statusFilter) setStatusFilter(urlStatus);
     if (urlGroup !== customerGroupFilter) setCustomerGroupFilter(urlGroup);
+    if (urlEmoji !== emojiFilter) setEmojiFilter(urlEmoji);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -71,9 +78,10 @@ export default function Customers() {
     if (search) params.set('search', search);
     if (statusFilter) params.set('is_active', statusFilter);
     if (customerGroupFilter) params.set('customer_group', customerGroupFilter);
+    if (emojiFilter) params.set('emoji', emojiFilter);
     setSearchParams(params, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search, statusFilter, customerGroupFilter]);
+  }, [search, statusFilter, customerGroupFilter, emojiFilter]);
 
   // Fetch customer groups for dropdown (and to get REPAIR group id for exclusion)
   const { data: customerGroupsData } = useQuery({
@@ -98,9 +106,10 @@ export default function Customers() {
   }, [customerGroupsData]);
 
   const { data, isLoading, error } = useQuery({
-    queryKey: ['customers', search, repairGroupId],
+    queryKey: ['customers', search, emojiFilter, repairGroupId],
     queryFn: async () => {
       const params: Record<string, string | number> = { search };
+      if (emojiFilter) params.emoji = emojiFilter;
       if (repairGroupId != null) params.exclude_group = repairGroupId;
       const response = await customersApi.list(params);
       return response.data;
@@ -235,6 +244,8 @@ export default function Customers() {
 
   const handleEdit = (customer: any) => {
     setEditingCustomer(customer.id);
+    setEditingHasCreditCustomer(Boolean(customer.has_credit_customer));
+    setSyncToCreditLedger(true);
     setFormData({
       name: customer.name || '',
       phone: customer.phone || '',
@@ -259,18 +270,24 @@ export default function Customers() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const phoneError = getMobileNumberError(formData.phone);
+    if (phoneError) {
+      toast(phoneError, 'error');
+      return;
+    }
     const submitData: any = {
       name: formData.name.trim(),
       is_active: formData.is_active,
     };
 
-    if (formData.phone?.trim()) submitData.phone = formData.phone.trim();
+    if (formData.phone?.trim()) submitData.phone = normalizeMobileNumber(formData.phone);
     if (formData.email?.trim()) submitData.email = formData.email.trim();
     if (formData.address?.trim()) submitData.address = formData.address.trim();
     if (formData.customer_group) submitData.customer_group = parseInt(formData.customer_group);
     if (formData.credit_limit) submitData.credit_limit = parseFloat(formData.credit_limit);
 
     if (editingCustomer) {
+      submitData.sync_to_credit_ledger = syncToCreditLedger;
       updateMutation.mutate({ id: editingCustomer, data: submitData });
     } else {
       createMutation.mutate(submitData);
@@ -434,6 +451,9 @@ export default function Customers() {
               <option key={group.id} value={group.id.toString()}>{group.name}</option>
             ))}
           </Select>
+        </div>
+        <div className="mt-3 pt-3 border-t border-gray-100">
+          <EmojiFilterBar value={emojiFilter} onChange={setEmojiFilter} />
         </div>
       </Card>
 
@@ -620,9 +640,11 @@ export default function Customers() {
               <Input
                 label="Phone"
                 type="tel"
+                inputMode="tel"
                 value={formData.phone}
                 onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
                 placeholder="Enter phone number"
+                error={formData.phone.trim() ? (getMobileNumberError(formData.phone) || undefined) : undefined}
               />
               <Input
                 label="Email"
@@ -632,6 +654,22 @@ export default function Customers() {
                 placeholder="Enter email address"
               />
             </div>
+            {editingCustomer && editingHasCreditCustomer && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 space-y-1.5 text-xs text-amber-950">
+                <p className="font-medium">
+                  This customer also exists in your Credit Ledger.
+                </p>
+                <label className="flex items-center gap-2 cursor-pointer font-medium text-gray-800">
+                  <input
+                    type="checkbox"
+                    checked={syncToCreditLedger}
+                    onChange={(e) => setSyncToCreditLedger(e.target.checked)}
+                    className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                  />
+                  <span>Also sync name &amp; profile changes to Credit Ledger</span>
+                </label>
+              </div>
+            )}
             <Textarea
               label="Address"
               rows={3}
