@@ -21,41 +21,41 @@ describe('chunkLedgerRowsByDays', () => {
     expect(chunkLedgerRowsByDays(rows, 15)).toHaveLength(1)
   })
 
-  it('starts a new page after 15 calendar days', () => {
-    const rows = [row(1, '2026-08-11'), row(2, '2026-07-27')]
+  it('starts a new page after 15 calendar days in serial order', () => {
+    const rows = [row(1, '2026-07-27'), row(2, '2026-08-11')]
     const pages = chunkLedgerRowsByDays(rows, 15)
     expect(pages).toHaveLength(2)
-    expect(pages[0].map((r) => r.id)).toEqual([2])
-    expect(pages[1].map((r) => r.id)).toEqual([1])
+    expect(pages[0].map((r) => r.id)).toEqual([1])
+    expect(pages[1].map((r) => r.id)).toEqual([2])
   })
 
-  it('puts the oldest 15-day window first (latest at the end)', () => {
+  it('keeps serial order across 15-day windows (latest created at the end)', () => {
     const rows = [
-      row(1, '2026-08-11'),
-      row(2, '2026-08-01'),
-      row(3, '2026-07-20'),
-      row(4, '2026-07-05'),
+      row(1, '2026-07-05'),
+      row(2, '2026-07-20'),
+      row(3, '2026-08-01'),
+      row(4, '2026-08-11'),
     ]
     const pages = chunkLedgerRowsByDays(rows, 15)
-    expect(pages[0].map((r) => r.id)).toEqual([4])
-    expect(pages[1].map((r) => r.id)).toEqual([3, 2])
-    expect(pages[2].map((r) => r.id)).toEqual([1])
+    expect(pages[0].map((r) => r.id)).toEqual([1])
+    expect(pages[1].map((r) => r.id)).toEqual([2, 3])
+    expect(pages[2].map((r) => r.id)).toEqual([4])
   })
 })
 
 describe('chunkLedgerRowsForExport', () => {
-  it('splits by a custom row count', () => {
-    const rows = [row(1, '2026-08-11'), row(2, '2026-08-10'), row(3, '2026-08-09'), row(4, '2026-08-08')]
+  it('splits by a custom row count in serial order', () => {
+    const rows = [row(4, '2026-08-08'), row(3, '2026-08-09'), row(2, '2026-08-10'), row(1, '2026-08-11')]
     const split = { useRows: true, useDays: false, rowsPerPage: 2, daysPerPage: 15 }
     const pages = chunkLedgerRowsForExport(rows, split)
     expect(pages).toHaveLength(2)
-    expect(pages[0].map((r) => r.id)).toEqual([4, 3])
-    expect(pages[1].map((r) => r.id)).toEqual([2, 1])
+    expect(pages[0].map((r) => r.id)).toEqual([1, 2])
+    expect(pages[1].map((r) => r.id)).toEqual([3, 4])
     expect(ledgerSnapshotPageCount(rows, split)).toBe(2)
   })
 
   it('splits by a custom day window from each page start', () => {
-    const rows = [row(1, '2026-08-11'), row(2, '2026-08-10'), row(3, '2026-08-05')]
+    const rows = [row(1, '2026-08-05'), row(2, '2026-08-10'), row(3, '2026-08-11')]
     const pages = chunkLedgerRowsForExport(rows, {
       useRows: false,
       useDays: true,
@@ -63,7 +63,7 @@ describe('chunkLedgerRowsForExport', () => {
       daysPerPage: 2,
     })
     // Aug 5 is its own 2-day page; Aug 10–11 fit on the next page.
-    expect(pages.map((part) => part.map((r) => r.id))).toEqual([[3], [2, 1]])
+    expect(pages.map((part) => part.map((r) => r.id))).toEqual([[1], [2, 3]])
   })
 
   it('keeps 3 far-apart rows on 1 image when rows take priority over days', () => {
@@ -172,5 +172,56 @@ describe('buildCreditLedgerSnapshotPageHtmlList', () => {
     expect(pages[0]).not.toContain('Balance Carried Forward')
     expect(pages[1]).toContain('Balance Carried Forward')
     expect(pages[1]).toContain('300.00 Dr')
+  })
+
+  it('keeps a latest-created backdated entry on the last screenshot page', () => {
+    const statement = {
+      customer: { name: 'Test Customer' },
+      opening_balance: '0',
+      opening_side: 'Dr',
+      closing_balance: '250',
+      closing_side: 'Dr',
+      total_debit: '300',
+      total_credit: '50',
+      rows: [
+        {
+          id: 1,
+          created_at: '2026-08-10T10:00:00',
+          particulars: 'Dr Sales',
+          debit: '100',
+          credit: '0',
+          running_balance: '100',
+          balance_side: 'Dr',
+        },
+        {
+          id: 2,
+          created_at: '2026-08-11T10:00:00',
+          particulars: 'Dr Sales 2',
+          debit: '200',
+          credit: '0',
+          running_balance: '300',
+          balance_side: 'Dr',
+        },
+        {
+          id: 3,
+          created_at: '2026-08-05T10:00:00',
+          particulars: 'Cr Backdated Payment',
+          debit: '0',
+          credit: '50',
+          running_balance: '250',
+          balance_side: 'Dr',
+        },
+      ],
+    }
+    const pages = buildCreditLedgerSnapshotPageHtmlList(statement, {
+      useRows: true,
+      useDays: false,
+      rowsPerPage: 2,
+      daysPerPage: 15,
+    })
+    expect(pages).toHaveLength(2)
+    expect(pages[1]).toContain('Balance Carried Forward')
+    expect(pages[1]).toContain('Cr Backdated Payment')
+    expect(pages[1]).toContain('Lines 3–4')
   })
 })

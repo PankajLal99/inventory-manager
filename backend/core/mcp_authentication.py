@@ -68,9 +68,14 @@ class MCPServiceAuthentication(BaseAuthentication):
         if not username or not re.fullmatch(r'[0-9a-f]{64}', expected) or not hmac.compare_digest(actual, expected):
             raise AuthenticationFailed('Invalid service credential.')
 
-        user = get_user_model().objects.filter(username=username, is_active=True, is_staff=False,
-                                               is_superuser=False).first()
+        user = get_user_model().objects.filter(username=username, is_active=True).first()
         if user is None or user.has_usable_password():
+            raise AuthenticationFailed('Service account is unavailable.')
+        if settings.MCP_SERVICE_ADMIN_ACCESS:
+            if not user.is_staff or not user.is_superuser:
+                raise AuthenticationFailed('Service account is not an administrator.')
+            return user, 'mcp-service'
+        if user.is_staff or user.is_superuser:
             raise AuthenticationFailed('Service account is unavailable.')
 
         match = request.resolver_match

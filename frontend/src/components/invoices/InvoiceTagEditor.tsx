@@ -374,6 +374,7 @@ interface InvoiceCustomerWithTagsProps {
   compact?: boolean;
   extraBelow?: React.ReactNode;
   badge?: React.ReactNode;
+  showTags?: boolean;
 }
 
 export function InvoiceCustomerWithTags({
@@ -385,6 +386,7 @@ export function InvoiceCustomerWithTags({
   compact = false,
   extraBelow,
   badge,
+  showTags = true,
 }: InvoiceCustomerWithTagsProps) {
   const tagIdsKey = tags.map((tag) => tag.id).join(',');
   const [localTags, setLocalTags] = useState<InvoiceTag[]>(tags);
@@ -405,15 +407,19 @@ export function InvoiceCustomerWithTags({
               {customerName || fallbackName}
             </span>
             {badge}
-            {localTags.map((tag) => (
-              <InvoiceTagChip key={tag.id} tag={tag} size={compact ? 'xs' : 'sm'} />
-            ))}
-            <InvoiceTagEditor
-              invoiceId={invoiceId}
-              tags={localTags}
-              onUpdated={setLocalTags}
-              compact={compact}
-            />
+            {showTags && (
+              <>
+                {localTags.map((tag) => (
+                  <InvoiceTagChip key={tag.id} tag={tag} size={compact ? 'xs' : 'sm'} />
+                ))}
+                <InvoiceTagEditor
+                  invoiceId={invoiceId}
+                  tags={localTags}
+                  onUpdated={setLocalTags}
+                  compact={compact}
+                />
+              </>
+            )}
           </div>
           {extraBelow}
         </div>

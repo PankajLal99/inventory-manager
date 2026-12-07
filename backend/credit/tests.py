@@ -2,6 +2,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 
 from django.test import TestCase
+from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
 
@@ -384,3 +385,66 @@ class CreditLedgerExportTests(TestCase):
             self.assertIn('debit', row)
             self.assertIn('credit', row)
             self.assertNotIn('running_balance', row)
+
+
+class CreditCustomerNameEditSyncTests(TestCase):
+    def setUp(self):
+        self.user = TestDataFactory.create_user(username='credit_sync_u', is_staff=True)
+        self.client = AuthenticatedAPIClient()
+        self.client.authenticate_user(self.user)
+
+    def test_edit_credit_customer_name_with_and_without_pos_sync(self):
+        party = Customer.objects.create(name='RAHUL ❤️', phone='9876543211')
+        credit_cust = CreditCustomer.objects.create(
+            name='RAHUL ❤️',
+            phone='9876543211',
+            linked_customer=party,
+        )
+        url = reverse('credit-customer-detail', args=[credit_cust.id])
+
+        # 1. Edit without sync_to_pos -> only CreditCustomer updates
+        r1 = self.client.patch(url, {'name': 'RAHUL SHARMA ❤️', 'sync_to_pos': False}, format='json')
+        self.assertEqual(r1.status_code, status.HTTP_200_OK, r1.data)
+        self.assertFalse(r1.data['pos_synced'])
+        credit_cust.refresh_from_db()
+        party.refresh_from_db()
+        self.assertEqual(credit_cust.name, 'RAHUL SHARMA ❤️')
+        self.assertEqual(party.name, 'RAHUL ❤️')
+
+        # 2. Edit with sync_to_pos=True -> updates both CreditCustomer and linked POS Customer
+        r2 = self.client.patch(url, {'name': 'RAHUL VERMA ❤️', 'sync_to_pos': True}, format='json')
+        self.assertEqual(r2.status_code, status.HTTP_200_OK, r2.data)
+        self.assertTrue(r2.data['pos_synced'])
+        credit_cust.refresh_from_db()
+        party.refresh_from_db()
+        self.assertEqual(credit_cust.name, 'RAHUL VERMA ❤️')
+        self.assertEqual(party.name, 'RAHUL VERMA ❤️')
+
+    def test_edit_credit_customer_not_in_pos_updates_credit_only(self):
+        credit_only = CreditCustomer.objects.create(name='SOLO ❤️', phone='9876500001')
+        url = reverse('credit-customer-detail', args=[credit_only.id])
+        r = self.client.patch(url, {'name': 'SOLO NEW ❤️', 'sync_to_pos': True}, format='json')
+        self.assertEqual(r.status_code, status.HTTP_200_OK, r.data)
+        self.assertFalse(r.data['pos_synced'])
+        self.assertFalse(r.data['pos_customer_found'])
+        credit_only.refresh_from_db()
+        self.assertEqual(credit_only.name, 'SOLO NEW ❤️')
+
+    def test_edit_pos_customer_can_opt_out_of_credit_sync(self):
+        party = Customer.objects.create(name='VICE ❤️', phone='9876500002')
+        credit_cust = CreditCustomer.objects.create(
+            name='VICE ❤️',
+            phone='9876500002',
+            linked_customer=party,
+        )
+        party_url = reverse('customer-detail', args=[party.id])
+        r = self.client.patch(
+            party_url,
+            {'name': 'VICE POS ONLY ❤️', 'sync_to_credit_ledger': False},
+            format='json',
+        )
+        self.assertEqual(r.status_code, status.HTTP_200_OK, r.data)
+        party.refresh_from_db()
+        credit_cust.refresh_from_db()
+        self.assertEqual(party.name, 'VICE POS ONLY ❤️')
+        self.assertEqual(credit_cust.name, 'VICE ❤️')

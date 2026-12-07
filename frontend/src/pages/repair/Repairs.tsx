@@ -1,11 +1,12 @@
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { useState, useEffect, useRef } from 'react';
-import { posApi, catalogApi } from '../../lib/api';
+import { posApi, catalogApi, customersApi } from '../../lib/api';
 import { auth } from '../../lib/auth';
 import ToastContainer from '../../components/ui/Toast';
 import type { Toast } from '../../components/ui/Toast';
 import BarcodeScanner from '../../components/BarcodeScanner';
 import { printLabelsFromResponse } from '../../utils/printBarcodes';
+import { getMobileNumberError, normalizeMobileNumber } from '../../lib/validation';
 import {
   Wrench,
   Search,
@@ -59,6 +60,7 @@ interface RepairInvoice {
   store_name?: string;
   customer: number | null;
   customer_name: string | null;
+  customer_phone?: string | null;
   customer_group_name?: string;
   invoice_type: string;
   created_at: string;
@@ -200,6 +202,9 @@ export default function Repairs() {
   // Edit registration modal
   const [editingInvoice, setEditingInvoice] = useState<RepairInvoice | null>(null);
   const [editForm, setEditForm] = useState({ contact_no: '', model_name: '', description: '', booking_amount: '', delivery_date: '' });
+  const [editingCustomerInvoice, setEditingCustomerInvoice] = useState<RepairInvoice | null>(null);
+  const [customerEditForm, setCustomerEditForm] = useState({ name: '', phone: '' });
+  const [syncRepairContactNo, setSyncRepairContactNo] = useState(true);
   // Regenerate barcode: which invoice is currently regenerating (for min 5s loading)
   const [regeneratingInvoiceId, setRegeneratingInvoiceId] = useState<number | null>(null);
   const [regenerateStartedAt, setRegenerateStartedAt] = useState<number>(0);
@@ -526,6 +531,77 @@ export default function Repairs() {
       showToast(errorMsg, 'error');
     },
   });
+
+  const updateCustomerMutation = useMutation({
+    mutationFn: async ({
+      invoice,
+      name,
+      phone,
+      syncContact,
+    }: {
+      invoice: RepairInvoice;
+      name: string;
+      phone: string;
+      syncContact: boolean;
+    }) => {
+      if (!invoice.customer) {
+        throw new Error('No registered customer linked to this repair');
+      }
+      const customerPayload: Record<string, any> = { name };
+      if (phone) {
+        customerPayload.phone = phone;
+      } else {
+        customerPayload.phone = null;
+      }
+      await customersApi.update(invoice.customer, customerPayload);
+      if (syncContact && invoice.repair) {
+        await posApi.repair.update(invoice.id, {
+          contact_no: phone,
+          model_name: invoice.repair.model_name,
+        });
+      }
+      if (invoice.repair) {
+        await posApi.repair.generateLabel(invoice.id, true);
+      }
+    },
+    onSuccess: (_data, variables) => {
+      showToast('Customer details updated and barcode regenerated', 'success');
+      setEditingCustomerInvoice(null);
+      queryClient.invalidateQueries({
+        predicate: (query) => String(query.queryKey[0] || '').startsWith('repair-invoices-section'),
+      });
+      queryClient.invalidateQueries({ queryKey: ['repair-invoices-kpi-total'] });
+      queryClient.invalidateQueries({ queryKey: ['customers'] });
+      queryClient.invalidateQueries({ queryKey: ['credit-ledger-customers'] });
+      queryClient.invalidateQueries({ queryKey: ['credit-ledger-statement'] });
+      queryClient.invalidateQueries({ queryKey: ['credit-invoices'] });
+      queryClient.invalidateQueries({ queryKey: ['ledger'] });
+      queryClient.invalidateQueries({ queryKey: ['invoices'] });
+      queryClient.invalidateQueries({ queryKey: ['invoice', variables.invoice.id] });
+    },
+    onError: (error: any) => {
+      const phoneErr = error?.response?.data?.phone?.[0];
+      const nameErr = error?.response?.data?.name?.[0];
+      const errorMsg =
+        phoneErr ||
+        nameErr ||
+        error?.response?.data?.error ||
+        error?.response?.data?.message ||
+        error?.message ||
+        'Failed to update customer details';
+      showToast(errorMsg, 'error');
+    },
+  });
+
+  const openEditCustomerModal = (invoice: RepairInvoice, e: React.MouseEvent) => {
+    e.stopPropagation();
+    setEditingCustomerInvoice(invoice);
+    setCustomerEditForm({
+      name: invoice.customer_name || '',
+      phone: invoice.customer_phone || invoice.repair?.contact_no || '',
+    });
+    setSyncRepairContactNo(true);
+  };
 
   const getRepairResults = (payload: any): RepairInvoice[] =>
     Array.isArray(payload?.results) ? payload.results : [];
@@ -1076,13 +1152,29 @@ export default function Repairs() {
                             invoiceId={invoice.id}
                             customerName={invoice.customer_name}
                             tags={invoice.tags}
+                            showTags={false}
                             fallbackName="Walk-in"
                             compact
-                            badge={isMtShop ? (
-                              <span className={MT_SHOP_BADGE_CLASS}>
-                                MT SHOP
-                              </span>
-                            ) : undefined}
+                            badge={
+                              <>
+                                {isMtShop && (
+                                  <span className={MT_SHOP_BADGE_CLASS}>
+                                    MT SHOP
+                                  </span>
+                                )}
+                                {invoice.customer && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => openEditCustomerModal(invoice, e)}
+                                    className="p-0.5 rounded text-gray-400 hover:text-blue-600 hover:bg-blue-50 transition-colors shrink-0"
+                                    title="Edit customer name & mobile"
+                                    aria-label="Edit customer details"
+                                  >
+                                    <Pencil className="h-3 w-3" />
+                                  </button>
+                                )}
+                              </>
+                            }
                             extraBelow={
                               <div className="mt-0.5 flex items-center gap-1.5 min-w-0">
                                 {invoice.repair?.contact_no && (
@@ -1310,13 +1402,29 @@ export default function Repairs() {
                               invoiceId={invoice.id}
                               customerName={invoice.customer_name}
                               tags={invoice.tags}
+                              showTags={false}
                               fallbackName="Walk-in Customer"
                               compact
-                              badge={isMtShop ? (
-                                <span className={MT_SHOP_BADGE_CLASS}>
-                                  MT SHOP
-                                </span>
-                              ) : undefined}
+                              badge={
+                                <>
+                                  {isMtShop && (
+                                    <span className={MT_SHOP_BADGE_CLASS}>
+                                      MT SHOP
+                                    </span>
+                                  )}
+                                  {invoice.customer && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => openEditCustomerModal(invoice, e)}
+                                      className="p-0.5 rounded text-gray-400 hover:text-blue-600 hover:bg-blue-50 transition-colors shrink-0"
+                                      title="Edit customer name & mobile"
+                                      aria-label="Edit customer details"
+                                    >
+                                      <Pencil className="h-3 w-3" />
+                                    </button>
+                                  )}
+                                </>
+                              }
                               extraBelow={
                                 invoice.repair?.contact_no ? (
                                   <div className="mt-1 flex items-center gap-2 text-sm text-gray-600">
@@ -1475,9 +1583,12 @@ export default function Repairs() {
             <div className="space-y-2">
               <label className="block text-sm font-medium text-gray-700">Contact Number</label>
               <Input
+                type="tel"
+                inputMode="tel"
                 value={editForm.contact_no}
                 onChange={(e) => setEditForm((f) => ({ ...f, contact_no: e.target.value }))}
                 placeholder="Contact number"
+                error={editForm.contact_no.trim() ? (getMobileNumberError(editForm.contact_no) || undefined) : undefined}
                 className="h-11"
               />
             </div>
@@ -1529,6 +1640,11 @@ export default function Repairs() {
                 variant="primary"
                 onClick={() => {
                   if (!editingInvoice?.repair) return;
+                  const contactError = getMobileNumberError(editForm.contact_no);
+                  if (contactError) {
+                    showToast(contactError, 'error');
+                    return;
+                  }
                   if (!editForm.model_name.trim()) {
                     showToast('Device model is required', 'error');
                     return;
@@ -1539,7 +1655,7 @@ export default function Repairs() {
                   updateRepairMutation.mutate({
                     invoiceId: editingInvoice.id,
                     data: {
-                      contact_no: editForm.contact_no.trim(),
+                      contact_no: editForm.contact_no.trim() ? normalizeMobileNumber(editForm.contact_no) : '',
                       model_name: editForm.model_name.trim(),
                       description: editForm.description.trim() || undefined,
                       booking_amount: editForm.booking_amount.trim() ? editForm.booking_amount.trim() : null,
@@ -1567,6 +1683,105 @@ export default function Repairs() {
               </Button>
             </div>
           </div>
+        )}
+      </Modal>
+
+      {/* Edit Customer Registration Modal */}
+      <Modal
+        isOpen={!!editingCustomerInvoice}
+        onClose={() => setEditingCustomerInvoice(null)}
+        title="Edit Customer Details"
+        size="md"
+      >
+        {editingCustomerInvoice && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!customerEditForm.name.trim()) {
+                showToast('Customer name is required', 'error');
+                return;
+              }
+              const phoneError = getMobileNumberError(customerEditForm.phone);
+              if (phoneError) {
+                showToast(phoneError, 'error');
+                return;
+              }
+              updateCustomerMutation.mutate({
+                invoice: editingCustomerInvoice,
+                name: customerEditForm.name.trim(),
+                phone: customerEditForm.phone.trim()
+                  ? normalizeMobileNumber(customerEditForm.phone)
+                  : '',
+                syncContact: syncRepairContactNo,
+              });
+            }}
+            className="space-y-4"
+          >
+            <p className="text-sm text-gray-600">
+              Invoice <span className="font-mono font-semibold">{editingCustomerInvoice.invoice_number}</span>
+            </p>
+            <Input
+              label="Customer Name *"
+              value={customerEditForm.name}
+              onChange={(e) => setCustomerEditForm((f) => ({ ...f, name: e.target.value }))}
+              placeholder="Enter customer name"
+              required
+              autoFocus
+            />
+            <Input
+              label="Mobile Number"
+              type="tel"
+              inputMode="tel"
+              value={customerEditForm.phone}
+              onChange={(e) => setCustomerEditForm((f) => ({ ...f, phone: e.target.value }))}
+              placeholder="Enter 10-digit mobile number"
+              error={
+                customerEditForm.phone.trim()
+                  ? (getMobileNumberError(customerEditForm.phone) || undefined)
+                  : undefined
+              }
+            />
+            {editingCustomerInvoice.repair && (
+              <label className="flex items-center gap-2 text-xs font-medium text-gray-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={syncRepairContactNo}
+                  onChange={(e) => setSyncRepairContactNo(e.target.checked)}
+                  className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                />
+                <span>Also update contact number on this repair ticket</span>
+              </label>
+            )}
+            <div className="flex gap-2 pt-2">
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={
+                  updateCustomerMutation.isPending ||
+                  !customerEditForm.name.trim() ||
+                  Boolean(getMobileNumberError(customerEditForm.phone))
+                }
+                className="flex-1"
+              >
+                {updateCustomerMutation.isPending ? (
+                  <>
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                    Saving...
+                  </>
+                ) : (
+                  'Save Customer'
+                )}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setEditingCustomerInvoice(null)}
+                disabled={updateCustomerMutation.isPending}
+              >
+                Cancel
+              </Button>
+            </div>
+          </form>
         )}
       </Modal>
 

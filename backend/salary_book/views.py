@@ -37,6 +37,7 @@ from .models import (
     SalaryBookSettings,
     SalaryPayment,
     SalaryRecord,
+    ShopHoliday,
 )
 from .permissions import IsSalaryBookUser, user_can_access_salary_book, user_is_salary_book_admin
 from .serializers import (
@@ -1662,6 +1663,12 @@ def attendance_calendar(request):
                 range_end = em
 
     settings_obj = SalaryBookSettings.get_solo()
+    shop_holidays = dict(
+        ShopHoliday.objects.filter(
+            date__gte=range_start,
+            date__lte=range_end,
+        ).values_list('date', 'name')
+    )
     rows = Attendance.objects.filter(
         employee_id__in=[emp.id for emp in employees],
         date__gte=range_start,
@@ -1708,10 +1715,18 @@ def attendance_calendar(request):
             if emp.date_of_joining and cell_date < emp.date_of_joining:
                 days[str(day)] = {'status': 'BEFORE_JOINING', 'in_cycle': in_cycle}
                 continue
+            marked = by_emp_date.get(emp.id, {}).get(cell_date)
+            if cell_date in shop_holidays and (not marked or marked['status'] in (Attendance.STATUS_ABSENT, Attendance.STATUS_UNPAID_LEAVE)):
+                days[str(day)] = {
+                    'status': Attendance.STATUS_HOLIDAY,
+                    'holiday_name': shop_holidays[cell_date] or 'Shop Holiday',
+                    'is_shop_holiday': True,
+                    'in_cycle': in_cycle,
+                }
+                continue
             if cell_date > today:
                 days[str(day)] = {'status': None, 'in_cycle': in_cycle}
                 continue
-            marked = by_emp_date.get(emp.id, {}).get(cell_date)
             if marked:
                 cell = _calendar_day_cell(marked, emp, settings_obj)
                 cell['in_cycle'] = in_cycle
@@ -1731,6 +1746,20 @@ def attendance_calendar(request):
                     'in_cycle': in_salary_window,
                     'is_cycle_end_marker': cursor == emp_end_marker,
                 }
+            elif cursor in shop_holidays and (
+                not by_emp_date.get(emp.id, {}).get(cursor)
+                or by_emp_date[emp.id][cursor]['status'] in (Attendance.STATUS_ABSENT, Attendance.STATUS_UNPAID_LEAVE)
+            ):
+                cycle_days[iso] = {
+                    'status': Attendance.STATUS_HOLIDAY,
+                    'holiday_name': shop_holidays[cursor] or 'Shop Holiday',
+                    'is_shop_holiday': True,
+                    'in_cycle': in_salary_window,
+                    'is_cycle_end_marker': cursor == emp_end_marker,
+                }
+                if (in_salary_window or view == 'admin') and cursor <= today:
+                    counts[Attendance.STATUS_HOLIDAY] += 1
+                    team[Attendance.STATUS_HOLIDAY] += 1
             elif cursor > today:
                 cycle_days[iso] = {
                     'status': None,
@@ -2043,3 +2072,44 @@ def report_salaries(request):
     if employee:
         qs = qs.filter(employee_id=employee)
     return _paginate(qs, request, SalaryRecordSerializer)
+
+
+@api_view(['GET', 'POST'])
+@permission_classes([IsAuthenticated, IsSalaryBookUser])
+def holiday_list_create(request):
+    from .serializers import ShopHolidaySerializer
+
+    if request.method == 'GET':
+        qs = ShopHoliday.objects.all()
+        year = request.query_params.get('year')
+        month = request.query_params.get('month')
+        if year:
+            try:
+                qs = qs.filter(date__year=int(year))
+            except (TypeError, ValueError):
+                pass
+        if month:
+            try:
+                qs = qs.filter(date__month=int(month))
+            except (TypeError, ValueError):
+                pass
+        return Response({'results': ShopHolidaySerializer(qs, many=True).data})
+
+    if not user_is_salary_book_admin(request.user):
+        return _err('Admin access required.', status.HTTP_403_FORBIDDEN)
+
+    serializer = ShopHolidaySerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    holiday = serializer.save(created_by=request.user)
+    return Response(ShopHolidaySerializer(holiday).data, status=status.HTTP_201_CREATED)
+
+
+@api_view(['DELETE'])
+@permission_classes([IsAuthenticated, IsSalaryBookUser])
+def holiday_detail(request, pk):
+    if not user_is_salary_book_admin(request.user):
+        return _err('Admin access required.', status.HTTP_403_FORBIDDEN)
+    holiday = get_object_or_404(ShopHoliday, pk=pk)
+    holiday.delete()
+    return Response(status=status.HTTP_204_NO_CONTENT)

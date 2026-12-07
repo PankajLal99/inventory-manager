@@ -41,21 +41,21 @@ describe('ledgerEventTimeMs', () => {
 })
 
 describe('compareLedgerStatementRows', () => {
-  it('sorts Date + Particulars by event datetime, including Opening Balance', () => {
+  it('sorts serial-wise by entry id ascending so latest created entry is at the bottom', () => {
     const rows = [
-      { id: 3, particulars: 'Opening Balance', created_at: '28/07/2026 11:28 PM' },
-      { id: 1, particulars: 'Dr Sales', created_at: '10/06/2026 2:36 PM' },
-      { id: 4, particulars: 'Dr Sales', created_at: '29/07/2026 5:23 PM' },
-      { id: 2, particulars: 'Dr Sales', created_at: '19/06/2026 7:16 PM' },
-      { id: 5, particulars: 'Cr UPI', created_at: '29/07/2026 10:00 PM' },
+      { id: 3, particulars: 'Backdated Payment', created_at: '24/07/2026 11:28 PM' },
+      { id: 1, particulars: 'Dr Sales 1', created_at: '10/06/2026 2:36 PM' },
+      { id: 4, particulars: 'Dr Sales 3', created_at: '29/07/2026 5:23 PM' },
+      { id: 2, particulars: 'Dr Sales 2', created_at: '26/07/2026 7:16 PM' },
+      { id: 5, particulars: 'Cr UPI (Backdated)', created_at: '24/07/2026 10:00 PM' },
     ]
     const sorted = [...rows].sort(compareLedgerStatementRows).map((r) => r.particulars)
     expect(sorted).toEqual([
-      'Dr Sales',
-      'Dr Sales',
-      'Opening Balance',
-      'Dr Sales',
-      'Cr UPI',
+      'Dr Sales 1',
+      'Dr Sales 2',
+      'Backdated Payment',
+      'Dr Sales 3',
+      'Cr UPI (Backdated)',
     ])
   })
 })

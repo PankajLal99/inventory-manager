@@ -15,6 +15,7 @@ from django.db.models import (
     When,
 )
 from django.db.models.functions import Coalesce
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
 from rest_framework import status
@@ -197,6 +198,58 @@ def credit_customer_list_create(request):
         customer.customer_group = _get_credit_default_group()
         customer.save(update_fields=['customer_group', 'updated_at'])
     return Response(CreditCustomerSerializer(customer).data, status=status.HTTP_201_CREATED)
+
+
+@api_view(['GET', 'PATCH'])
+@permission_classes([IsAuthenticated])
+def credit_customer_detail(request, pk):
+    """Retrieve or update a CreditCustomer, optionally syncing name/phone to linked POS Customer."""
+    customer = get_object_or_404(CreditCustomer.objects.select_related('customer_group', 'linked_customer'), pk=pk)
+    if request.method == 'GET':
+        return Response(CreditCustomerSerializer(customer).data)
+
+    raw_name = request.data.get('name')
+    if raw_name is None or not str(raw_name).strip():
+        return Response({'name': ['Customer name is required.']}, status=status.HTTP_400_BAD_REQUEST)
+
+    old_name = customer.name
+    new_name = str(raw_name).strip()
+    sync_to_pos_raw = request.data.get('sync_to_pos', False)
+    sync_to_pos = str(sync_to_pos_raw).lower() in ('1', 'true', 'yes') if isinstance(sync_to_pos_raw, str) else bool(sync_to_pos_raw)
+
+    update_fields = ['name', 'updated_at']
+    customer.name = new_name
+    if 'phone' in request.data:
+        raw_phone = request.data.get('phone')
+        customer.phone = str(raw_phone).strip() or None if raw_phone is not None else None
+        update_fields.append('phone')
+    customer.save(update_fields=update_fields)
+
+    pos_customer_found = bool(customer.linked_customer_id)
+    pos_synced = False
+    if sync_to_pos:
+        party = customer.linked_customer
+        if party is None and customer.phone:
+            party = Customer.objects.filter(phone=customer.phone).first()
+        if party is None and old_name:
+            party = Customer.objects.filter(name__iexact=old_name).first()
+        if party is not None:
+            pos_customer_found = True
+            if customer.linked_customer_id != party.id:
+                customer.linked_customer = party
+                customer.save(update_fields=['linked_customer', 'updated_at'])
+            party_fields = ['name', 'updated_at']
+            party.name = new_name
+            if 'phone' in request.data and customer.phone:
+                party.phone = customer.phone
+                party_fields.append('phone')
+            party.save(update_fields=party_fields)
+            pos_synced = True
+
+    data = dict(CreditCustomerSerializer(customer).data)
+    data['pos_synced'] = pos_synced
+    data['pos_customer_found'] = pos_customer_found
+    return Response(data)
 
 
 @api_view(['GET'])
@@ -1698,7 +1751,8 @@ def credit_ledger_statement(request):
             continue
         period_entries.append(entry)
 
-    period_entries.sort(key=_event_sort_key)
+    # Serial-wise order (id ascending) so the latest created entry always appears at the bottom.
+    period_entries.sort(key=lambda entry: entry.id or 0)
     serializer = CreditLedgerEntrySerializer(period_entries, many=True)
 
     running = opening

@@ -12,6 +12,7 @@ from .models import (
     SalaryBookSettings,
     SalaryPayment,
     SalaryRecord,
+    ShopHoliday,
 )
 from .services.salary_calculator import divisor_for, effective_method
 from .services.schedule_utils import FOUR, ZERO, _q, effective_schedule, hours_from_minutes, scheduled_hours
@@ -722,3 +723,21 @@ class SalaryRecordSerializer(serializers.ModelSerializer):
         if remaining < 0:
             remaining = Decimal('0')
         return str(remaining)
+
+
+class ShopHolidaySerializer(serializers.ModelSerializer):
+    created_by_name = serializers.CharField(source='created_by.username', read_only=True, default='')
+
+    class Meta:
+        model = ShopHoliday
+        fields = [
+            'id',
+            'date',
+            'name',
+            'notes',
+            'created_by',
+            'created_by_name',
+            'created_at',
+            'updated_at',
+        ]
+        read_only_fields = ['id', 'created_by', 'created_by_name', 'created_at', 'updated_at']

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { getMobileNumberError } from '../../lib/validation';
 import {
   AlertTriangle,
   BookOpen,
@@ -1441,9 +1442,12 @@ export default function CreditLedger() {
               <div className="mt-2">
                 <Input
                   label="Phone (optional)"
+                  type="tel"
+                  inputMode="tel"
                   value={newCustomerPhone}
                   onChange={(e) => setNewCustomerPhone(e.target.value)}
                   placeholder="Phone number"
+                  error={newCustomerPhone.trim() ? (getMobileNumberError(newCustomerPhone) || undefined) : undefined}
                 />
               </div>
             ) : null}
@@ -1486,6 +1490,7 @@ export default function CreditLedger() {
               disabled={
                 createEntryMutation.isPending ||
                 !selectedCustomer ||
+                (creatingNewCustomer && Boolean(getMobileNumberError(newCustomerPhone))) ||
                 !(parseFloat(entryAmount) > 0)
               }
               className={

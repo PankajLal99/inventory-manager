@@ -3,6 +3,7 @@ import Modal from '../../components/ui/Modal';
 import Input from '../../components/ui/Input';
 import Button from '../../components/ui/Button';
 import { Wrench, User, Phone, Package, DollarSign } from 'lucide-react';
+import { getMobileNumberError, normalizeMobileNumber } from '../../lib/validation';
 
 interface RepairModalProps {
   isOpen: boolean;
@@ -47,11 +48,14 @@ export default function RepairModal({
     onClose();
   };
 
+  const contactError = contactNo.trim() ? getMobileNumberError(contactNo) : null;
+
   // Reset form when modal closes after successful submission
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (contactError) return;
     onCheckout({
-      repair_contact_no: contactNo,
+      repair_contact_no: contactNo.trim() ? normalizeMobileNumber(contactNo) : '',
       repair_model_name: modelName,
       repair_booking_amount: bookingAmount,
     });
@@ -92,9 +96,11 @@ export default function RepairModal({
           </label>
           <Input
             type="tel"
+            inputMode="tel"
             placeholder="Enter contact number"
             value={contactNo}
             onChange={(e) => setContactNo(e.target.value)}
+            error={contactError || undefined}
             className="w-full"
           />
         </div>
@@ -146,7 +152,7 @@ export default function RepairModal({
           <Button
             type="submit"
             variant="default"
-            disabled={isLoading || !modelName.trim()}
+            disabled={isLoading || !modelName.trim() || Boolean(contactError)}
           >
             {isLoading ? 'Processing...' : 'Complete Checkout'}
           </Button>

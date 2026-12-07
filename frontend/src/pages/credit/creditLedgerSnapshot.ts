@@ -184,14 +184,19 @@ export function ledgerSnapshotPageCount(
   return Math.max(1, chunkLedgerRowsForExport(rows, split).length);
 }
 
-/** Inclusive calendar-day span from oldest to newest entry (local). */
+/** Inclusive calendar-day span from earliest to latest entry date (local). */
 export function ledgerEntrySpanDays(rows: LedgerDatedRow[]): number {
   if (!rows.length) return 0;
-  const sorted = [...rows].sort(compareLedgerStatementRows);
-  const first = startOfLocalDayMs(sorted[0]);
-  const last = startOfLocalDayMs(sorted[sorted.length - 1]);
-  if (!first || !last) return 0;
-  return Math.max(1, Math.round((last - first) / 86_400_000) + 1);
+  let minDay = 0;
+  let maxDay = 0;
+  for (const r of rows) {
+    const d = startOfLocalDayMs(r);
+    if (!d) continue;
+    if (!minDay || d < minDay) minDay = d;
+    if (!maxDay || d > maxDay) maxDay = d;
+  }
+  if (!minDay || !maxDay) return 0;
+  return Math.max(1, Math.round((maxDay - minDay) / 86_400_000) + 1);
 }
 
 /** Human reason for copy/PDF page count. */
@@ -519,10 +524,24 @@ export function buildCreditLedgerSnapshotHtml(
 
 function pagePeriodLabel(rows: NonNullable<CreditLedgerStatementSnapshot['rows']>): string {
   if (!rows.length) return 'All dates';
-  const oldest = rows[0];
-  const newest = rows[rows.length - 1];
-  const from = formatCreditDate(oldest.event_at || oldest.created_at);
-  const to = formatCreditDate(newest.event_at || newest.created_at);
+  let minRow = rows[0];
+  let maxRow = rows[0];
+  let minMs = ledgerEventTimeMs(minRow.event_at || minRow.created_at || null);
+  let maxMs = minMs;
+  for (const row of rows) {
+    const ms = ledgerEventTimeMs(row.event_at || row.created_at || null);
+    if (!ms) continue;
+    if (!minMs || ms < minMs) {
+      minMs = ms;
+      minRow = row;
+    }
+    if (!maxMs || ms > maxMs) {
+      maxMs = ms;
+      maxRow = row;
+    }
+  }
+  const from = formatCreditDate(minRow.event_at || minRow.created_at);
+  const to = formatCreditDate(maxRow.event_at || maxRow.created_at);
   if (from === '—' && to === '—') return `${LEDGER_SNAPSHOT_DAYS_PER_PAGE} days`;
   if (from === to) return to;
   return `${from} - ${to}`;
@@ -559,7 +578,7 @@ export function buildCreditLedgerSnapshotPageHtmlList(
       periodLabel: pagePeriodLabel(chunk),
       includeTime,
     });
-    lineStart += pageRows.length;
+    lineStart += chunk.length;
     return html;
   });
 }

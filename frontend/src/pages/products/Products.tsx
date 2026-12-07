@@ -13,6 +13,7 @@ import { printLabelsFromResponse } from '../../utils/printBarcodes';
 import Input from '../../components/ui/Input';
 import Select from '../../components/ui/Select';
 import Card from '../../components/ui/Card';
+import EmojiFilterBar from '../../components/ui/EmojiFilterBar';
 import Modal from '../../components/ui/Modal';
 import ProductForm from './ProductForm';
 import ProductExportModal from './ProductExportModal';
@@ -104,6 +105,7 @@ export default function Products() {
       || getPersistedFiltersForTab('defective', persistedFilters).supplier
   );
   const [stockStatusFilter, setStockStatusFilter] = useState(searchParams.get('stock_status') || '');
+  const [emojiFilter, setEmojiFilter] = useState(searchParams.get('emoji') || '');
   const [tagFilter, setTagFilter] = useState(initialTag); // Default to 'new' (fresh)
   const [activeStockTab, setActiveStockTab] = useState<'stock' | 'low' | 'out'>('stock');
   const [showAdjustmentForm, setShowAdjustmentForm] = useState(false);
@@ -209,6 +211,7 @@ export default function Products() {
   useEffect(() => {
     const urlSearch = searchParams.get('search') || '';
     const urlStockStatus = searchParams.get('stock_status') || '';
+    const urlEmoji = searchParams.get('emoji') || '';
     const urlTag = searchParams.get('tag') || 'new'; // Default to 'new' if not in URL
 
     if (urlSearch !== search) setSearch(urlSearch);
@@ -225,6 +228,7 @@ export default function Products() {
       if (urlSupplier !== supplierFilter) setSupplierFilter(urlSupplier);
     }
     if (urlStockStatus !== stockStatusFilter) setStockStatusFilter(urlStockStatus);
+    if (urlEmoji !== emojiFilter) setEmojiFilter(urlEmoji);
     if (urlTag !== tagFilter) setTagFilter(urlTag);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -237,6 +241,7 @@ export default function Products() {
     if (brandFilter) params.set('brand', brandFilter);
     if (supplierFilter) params.set('supplier', supplierFilter);
     if (stockStatusFilter) params.set('stock_status', stockStatusFilter);
+    if (emojiFilter) params.set('emoji', emojiFilter);
     if (tagFilter) params.set('tag', tagFilter);
     if (params.toString() !== searchParams.toString()) {
       setSearchParams(params, { replace: true });
@@ -247,7 +252,7 @@ export default function Products() {
       supplier: supplierFilter,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search, categoryFilter, brandFilter, supplierFilter, stockStatusFilter, tagFilter]);
+  }, [search, categoryFilter, brandFilter, supplierFilter, stockStatusFilter, emojiFilter, tagFilter]);
 
   const applyProductTab = (nextTag: string) => {
     if (nextTag === tagFilter) return;
@@ -274,6 +279,7 @@ export default function Products() {
     if (categoryFilter) params.category = categoryFilter;
     if (brandFilter) params.brand = brandFilter;
     if (supplierFilter) params.supplier = supplierFilter;
+    if (emojiFilter) params.emoji = emojiFilter;
     // Only apply stock status filters when viewing fresh (new) products
     if (tagFilter === 'new') {
       if (stockStatusFilter === 'in_stock') params.in_stock = 'true';
@@ -294,7 +300,7 @@ export default function Products() {
 
   // Fetch products
   const { data, isLoading, isFetching, error } = useQuery({
-    queryKey: ['products', 'lite', search, categoryFilter, brandFilter, supplierFilter, stockStatusFilter, tagFilter, currentPage],
+    queryKey: ['products', 'lite', search, categoryFilter, brandFilter, supplierFilter, stockStatusFilter, emojiFilter, tagFilter, currentPage],
     queryFn: async ({ signal }) => {
       const response = await productsApi.list(buildQueryParams(), { signal });
       return response.data;
@@ -319,7 +325,7 @@ export default function Products() {
     }
     setCurrentPage(1);
     setLoadedProducts([]);
-  }, [search, categoryFilter, brandFilter, supplierFilter, stockStatusFilter, tagFilter]);
+  }, [search, categoryFilter, brandFilter, supplierFilter, stockStatusFilter, emojiFilter, tagFilter]);
 
   useEffect(() => {
     if (tagFilter === 'defective' && !defectiveReady) {
@@ -2086,6 +2092,9 @@ export default function Products() {
               <option key={supplier.id} value={supplier.id.toString()}>{supplier.name}</option>
             ))}
           </Select>
+        </div>
+        <div className="mt-3 pt-3 border-t border-gray-100">
+          <EmojiFilterBar value={emojiFilter} onChange={setEmojiFilter} />
         </div>
       </Card>
 

@@ -3105,3 +3105,118 @@ class CartDiscardSafelyTests(APITestCase):
         self.assertTrue(Cart.objects.filter(pk=response.data['cart_id']).exists())
         sold_bc.refresh_from_db()
         self.assertEqual(sold_bc.tag, 'sold')
+
+
+class InvoiceListReplacementProfitTests(APITestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username='repl_profit_u', password='p')
+        self.store = Store.objects.create(
+            name='Repl Profit Store',
+            code=f'RPS-{uuid.uuid4().hex[:6]}',
+            shop_type='retail',
+        )
+        self.customer = Customer.objects.create(name='Repl Cust')
+        self.product = Product.objects.create(
+            name='Repl Cable',
+            sku=f'SKU-{uuid.uuid4().hex[:6]}',
+            track_inventory=True,
+        )
+        self.barcode = Barcode.objects.create(
+            product=self.product,
+            barcode=f'RP-{uuid.uuid4().hex[:8]}',
+            tag='returned',
+        )
+        self.client.force_authenticate(user=self.user)
+
+    def test_replacement_profit_summary_for_partial_refund(self):
+        """
+        Product purchased for 100, sold for 150 on day 1, returned/replaced on day 2
+        with 130 refunded -> replacement profit on day 2 is 20 (150 - 130),
+        and non-overlapping when day 1 sale is also in the same range.
+        """
+        day1 = timezone.now() - timedelta(days=5)
+        day2 = timezone.now()
+        day1_date = timezone.localtime(day1).date()
+        day2_date = timezone.localtime(day2).date()
+
+        orig_inv = Invoice.objects.create(
+            invoice_number=f'INV-ORIG-{uuid.uuid4().hex[:8]}',
+            store=self.store,
+            customer=self.customer,
+            status='paid',
+            invoice_type='cash',
+            subtotal=Decimal('150.00'),
+            total=Decimal('150.00'),
+            paid_amount=Decimal('150.00'),
+            due_amount=Decimal('0.00'),
+            created_by=self.user,
+            created_at=day1,
+        )
+        orig_item = InvoiceItem.objects.create(
+            invoice=orig_inv,
+            product=self.product,
+            barcode=self.barcode,
+            quantity=Decimal('1.000'),
+            unit_price=Decimal('150.00'),
+            line_total=Decimal('150.00'),
+            purchase_price=Decimal('100.00'),
+        )
+
+        repl_inv = Invoice.objects.create(
+            invoice_number=f'INV-REPL-{uuid.uuid4().hex[:8]}',
+            store=self.store,
+            customer=self.customer,
+            status='paid',
+            invoice_type='cash',
+            is_replacement_return=True,
+            replacement_mode='instant',
+            replacement_date=day2_date,
+            subtotal=Decimal('130.00'),
+            total=Decimal('130.00'),
+            paid_amount=Decimal('130.00'),
+            due_amount=Decimal('0.00'),
+            created_by=self.user,
+            created_at=day2,
+        )
+        InvoiceItem.objects.create(
+            invoice=repl_inv,
+            product=self.product,
+            barcode=self.barcode,
+            quantity=Decimal('1.000'),
+            unit_price=Decimal('150.00'),
+            manual_unit_price=Decimal('130.00'),
+            line_total=Decimal('130.00'),
+            purchase_price=Decimal('100.00'),
+            original_invoice=orig_inv,
+            original_invoice_item=orig_item,
+            original_sold_unit_price=Decimal('150.00'),
+            original_sold_line_total=Decimal('150.00'),
+            accepted_return_price=Decimal('130.00'),
+            replacement_return_tag='returned',
+        )
+
+        url = reverse('invoice-list-create')
+
+        # 1. Filtered to day 2 only (original invoice not in day 2 results)
+        r_day2 = self.client.get(url, {
+            'date_from': day2_date.isoformat(),
+            'date_to': day2_date.isoformat(),
+            'store': self.store.id,
+        })
+        self.assertEqual(r_day2.status_code, status.HTTP_200_OK, r_day2.data)
+        summary_day2 = r_day2.data['replacement_profit_summary']
+        self.assertEqual(Decimal(summary_day2['original_sold_total']), Decimal('150.00'))
+        self.assertEqual(Decimal(summary_day2['refunded_total']), Decimal('130.00'))
+        self.assertEqual(Decimal(summary_day2['replacement_profit']), Decimal('20.00'))
+        self.assertEqual(Decimal(summary_day2['non_overlapping_profit']), Decimal('20.00'))
+
+        # 2. Filtered across day 1..day 2 (original invoice IS in results -> non_overlapping_profit = 0)
+        r_both = self.client.get(url, {
+            'date_from': day1_date.isoformat(),
+            'date_to': day2_date.isoformat(),
+            'store': self.store.id,
+        })
+        self.assertEqual(r_both.status_code, status.HTTP_200_OK, r_both.data)
+        summary_both = r_both.data['replacement_profit_summary']
+        self.assertEqual(Decimal(summary_both['replacement_profit']), Decimal('20.00'))
+        self.assertEqual(Decimal(summary_both['non_overlapping_profit']), Decimal('0.00'))

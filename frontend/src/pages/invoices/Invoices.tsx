@@ -24,6 +24,7 @@ import Table, { TableRow, TableCell } from '../../components/ui/Table';
 import Input from '../../components/ui/Input';
 import Select from '../../components/ui/Select';
 import DateRangeSelector from '../../components/ui/DateRangeSelector';
+import EmojiFilterBar from '../../components/ui/EmojiFilterBar';
 import LoadingState from '../../components/ui/LoadingState';
 import EmptyState from '../../components/ui/EmptyState';
 import ErrorState from '../../components/ui/ErrorState';
@@ -218,11 +219,26 @@ const getStatusTextClass = (status: string) =>
 
 export default function Invoices() {
   const navigate = useNavigate();
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
+  const [visibleRowLimit, setVisibleRowLimit] = useState<number>(100);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const onChange = () => setIsMobileViewport(mq.matches);
+    onChange();
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
   const [searchParams, setSearchParams] = useSearchParams();
   const persistedListStateRef = useRef<InvoicesListState | null>(readPersistedInvoicesListState());
   const [search, setSearch] = useState(() => searchParams.get('search') ?? persistedListStateRef.current?.search ?? '');
   const [invoiceTypeFilter, setInvoiceTypeFilter] = useState<string>(
     () => searchParams.get('invoice_type') ?? persistedListStateRef.current?.invoiceTypeFilter ?? ''
+  );
+  const [emojiFilter, setEmojiFilter] = useState<string>(
+    () => searchParams.get('emoji') ?? ''
   );
   const [showReplacement, setShowReplacement] = useState<boolean>(() => {
     const v = (searchParams.get('show_replacement') ?? '').trim().toLowerCase();
@@ -310,11 +326,12 @@ export default function Invoices() {
 
   const { startDate: dateFrom, endDate: dateTo } = dateRange;
   // Default view uses date-based pagination; any active filter returns full filtered data.
-  const useFilteredMode = !!invoiceTypeFilter || !!dateFrom || !!dateTo || !!search.trim() || !!defaultStore?.id;
+  const useFilteredMode = !!invoiceTypeFilter || !!emojiFilter || !!dateFrom || !!dateTo || !!search.trim() || !!defaultStore?.id;
   const { data, isLoading, isFetching, error } = useQuery({
-    queryKey: ['invoices', invoiceTypeFilter, dateFrom, dateTo, defaultStore?.id ?? 'all', useFilteredMode ? 1 : currentPage, search, showReplacement],
+    queryKey: ['invoices', invoiceTypeFilter, emojiFilter, dateFrom, dateTo, defaultStore?.id ?? 'all', useFilteredMode ? 1 : currentPage, search, showReplacement],
     queryFn: () => posApi.invoices.list({
       invoice_type: invoiceTypeFilter || undefined,
+      emoji: emojiFilter || undefined,
       date_from: dateFrom || undefined,
       date_to: dateTo || undefined,
       store: defaultStore?.id ?? undefined,
@@ -332,6 +349,7 @@ export default function Invoices() {
     const trimmedSearch = search.trim();
     if (trimmedSearch) nextParams.set('search', trimmedSearch);
     if (invoiceTypeFilter) nextParams.set('invoice_type', invoiceTypeFilter);
+    if (emojiFilter) nextParams.set('emoji', emojiFilter);
     if (showReplacement) nextParams.set('show_replacement', '1');
     if (datePreset && datePreset !== 'custom') nextParams.set('preset', datePreset);
     if (dateFrom) nextParams.set('date_from', dateFrom);
@@ -345,6 +363,7 @@ export default function Invoices() {
   }, [
     search,
     invoiceTypeFilter,
+    emojiFilter,
     showReplacement,
     datePreset,
     dateFrom,
@@ -405,32 +424,48 @@ export default function Invoices() {
     return invoiceTypeFilter ? ta - tb : tb - ta;
   });
 
+  useEffect(() => {
+    setVisibleRowLimit(100);
+  }, [invoices]);
+
+  const visibleInvoices = filteredInvoices.slice(0, visibleRowLimit);
+  const hasMoreRows = filteredInvoices.length > visibleRowLimit;
+
   const formatDate = (dateString: string) =>
     formatAppDate(dateString, { includeTime: true, empty: '' });
 
-
-  // KPI summary based on currently loaded/visible invoice results.
-  // Quantities follow the same invoices that contribute to each amount.
-  const revenueInvoices = filteredInvoices.filter(inv => inv.status === 'paid');
-  const totalRevenue = revenueInvoices
-    .reduce((sum, inv) => sum + invoiceDisplayPaid(inv), 0);
-  const revenueQuantityLabel = quantityBracketLabel(revenueInvoices);
-  const pendingInvoices = filteredInvoices.filter(inv => inv.invoice_type === 'pending');
-  const totalPendingInvoiceAmount = pendingInvoices
-    .reduce((sum, inv) => sum + parseAmount(inv.display_total ?? inv.total), 0);
-  const pendingQuantityLabel = quantityBracketLabel(pendingInvoices);
-  const totalInvoices = filteredInvoices.length;
-  const paidInvoices = filteredInvoices.filter(inv => inv.status === 'paid').length;
 
   // Credit = invoice_type === 'credit' OR status === 'credit' (UI shows Type / Status separately)
   const isCreditInvoice = (inv: Invoice) =>
     String(inv.invoice_type || '').toLowerCase() === 'credit' ||
     String(inv.status || '').toLowerCase() === 'credit';
-  // Footer totals should exclude pending type and draft status rows.
+
+  // KPI summary based on currently loaded/visible invoice results.
+  // Revenue amount counts paid invoices; quantity bifurcation includes credit invoices as well.
+  const revenueInvoices = filteredInvoices.filter(inv => inv.status === 'paid');
+  const totalRevenue = revenueInvoices
+    .reduce((sum, inv) => sum + invoiceDisplayPaid(inv), 0);
+  const revenueBifurcationInvoices = filteredInvoices.filter((inv) => {
+    const type = String(inv.invoice_type || '').toLowerCase();
+    const status = String(inv.status || '').toLowerCase();
+    if (type === 'pending' || status === 'draft' || status === 'void') return false;
+    return status === 'paid' || isCreditInvoice(inv);
+  });
+  const revenueQuantityLabel = quantityBracketLabel(revenueBifurcationInvoices);
+  const pendingInvoices = filteredInvoices.filter(inv => inv.invoice_type === 'pending');
+  const totalPendingInvoiceAmount = pendingInvoices
+    .reduce((sum, inv) => sum + parseAmount(inv.display_total ?? inv.total), 0);
+  const pendingQuantityLabel = quantityBracketLabel(pendingInvoices);
+  const overallPendingSummary = rawData?.overall_pending_summary || null;
+  const overallPendingCount = Number(overallPendingSummary?.count || 0);
+  const overallPendingAmount = parseAmount(overallPendingSummary?.total_amount);
+  const totalInvoices = filteredInvoices.length;
+  const paidInvoices = filteredInvoices.filter(inv => inv.status === 'paid').length;
+  // Footer totals should exclude pending type, draft status, and replacement-return rows.
   const footerTotalsInvoices = filteredInvoices.filter((inv) => {
     const type = String(inv.invoice_type || '').toLowerCase();
     const status = String(inv.status || '').toLowerCase();
-    return type !== 'pending' && status !== 'draft';
+    return type !== 'pending' && status !== 'draft' && !inv.is_replacement_return;
   });
   // Profit summary for Super group footer row; bifurcate Paid vs Credit
   const paidSales = footerTotalsInvoices
@@ -445,7 +480,16 @@ export default function Invoices() {
   const pendingAmount = filteredInvoices
     .filter((inv) => String(inv.invoice_type || '').toLowerCase() === 'pending')
     .reduce((s, inv) => s + parseAmount(inv.display_total ?? inv.total), 0);
-  const combinedProfit = paidDifference + creditDifference;
+
+  const replacementProfitSummary = rawData?.replacement_profit_summary || null;
+  const replacementOrigSold = parseAmount(replacementProfitSummary?.original_sold_total);
+  const replacementRefunded = parseAmount(replacementProfitSummary?.refunded_total);
+  const replacementProfit = parseAmount(replacementProfitSummary?.replacement_profit);
+  const replacementNonOverlappingProfit = parseAmount(
+    replacementProfitSummary?.non_overlapping_profit ?? replacementProfitSummary?.replacement_profit
+  );
+  const replacementItemsCount = Number(replacementProfitSummary?.items_count || 0);
+  const combinedProfit = paidDifference + creditDifference + replacementNonOverlappingProfit;
 
   const buildInvoiceDetailPath = (invoiceId: number) => {
     const params = new URLSearchParams();
@@ -578,7 +622,7 @@ export default function Invoices() {
                   <p className="text-sm font-medium text-gray-600">Total Revenue</p>
                   <p className="text-2xl font-bold text-gray-900 mt-1 leading-tight">
                     ₹{formatNumber(totalRevenue)}{' '}
-                    <span className="text-base font-semibold text-gray-500" title="Product quantity on paid invoices, split by invoice type">
+                    <span className="text-base font-semibold text-gray-500" title="Product quantity on paid and credit invoices, split by invoice type">
                       {revenueQuantityLabel}
                     </span>
                   </p>
@@ -598,6 +642,17 @@ export default function Invoices() {
                       {pendingQuantityLabel}
                     </span>
                   </p>
+                  {overallPendingSummary && (
+                    <div className="mt-2 pt-2 border-t border-gray-100">
+                      <p className="text-xs font-medium text-gray-500">Overall Pending (All Dates · POS)</p>
+                      <p className="text-lg font-bold text-amber-700 leading-tight mt-0.5">
+                        {overallPendingCount}{' '}
+                        <span className="text-sm font-semibold text-gray-600">
+                          (₹{formatNumber(overallPendingAmount)})
+                        </span>
+                      </p>
+                    </div>
+                  )}
                 </div>
                 <div className="p-3 bg-amber-100 rounded-lg shrink-0">
                   <Clock className="h-6 w-6 text-amber-600" />
@@ -674,6 +729,15 @@ export default function Invoices() {
               }}
             />
           </div>
+          <div className="lg:col-span-4 pt-2 border-t border-gray-100">
+            <EmojiFilterBar
+              value={emojiFilter}
+              onChange={(val) => {
+                setCurrentPage(1);
+                setEmojiFilter(val);
+              }}
+            />
+          </div>
         </div>
       </Card>
 
@@ -731,6 +795,7 @@ export default function Invoices() {
       ) : (
         <>
           {/* Desktop Table View */}
+          {!isMobileViewport && (
           <div className="hidden md:block">
             <Table headers={[
               { label: 'Invoice #', align: 'left' },
@@ -741,7 +806,7 @@ export default function Invoices() {
               { label: 'Paid', align: 'right' },
               { label: '', align: 'right' },
             ]}>
-              {filteredInvoices.map((invoice) => {
+              {visibleInvoices.map((invoice) => {
                 const isMtShop = isMtShopCustomer(invoice.customer_name, invoice.customer_group_name);
                 return (
                   <TableRow
@@ -777,6 +842,7 @@ export default function Invoices() {
                         invoiceId={invoice.id}
                         customerName={invoice.customer_name}
                         tags={invoice.tags}
+                        showTags={false}
                         fallbackName="Walk-in Customer"
                         badge={isMtShop ? (
                           <span className={MT_SHOP_BADGE_CLASS}>
@@ -857,8 +923,22 @@ export default function Invoices() {
                     </TableCell>
                     <TableCell>{' '}</TableCell>
                   </TableRow>
+                  <TableRow className="bg-purple-50/80 border-t border-gray-200 font-medium">
+                    <TableCell colSpan={5}>
+                      <span>Replacement Profit (Sold − Refunded)</span>
+                      {replacementItemsCount > 0 && (
+                        <span className="ml-2 text-xs text-purple-700 font-normal">
+                          (Sold ₹{formatNumber(replacementOrigSold)} − Refunded ₹{formatNumber(replacementRefunded)})
+                        </span>
+                      )}
+                    </TableCell>
+                    <TableCell align="right" className="text-purple-800">
+                      ₹{formatNumber(replacementProfit)}
+                    </TableCell>
+                    <TableCell>{' '}</TableCell>
+                  </TableRow>
                   <TableRow className="bg-gray-100 border-t-2 border-gray-300 font-semibold">
-                    <TableCell colSpan={5}>Profit (Paid + Credit)</TableCell>
+                    <TableCell colSpan={5}>Profit (Paid + Credit + Replacement)</TableCell>
                     <TableCell align="right" className="text-emerald-700">
                       ₹{formatNumber(combinedProfit)}
                     </TableCell>
@@ -868,9 +948,11 @@ export default function Invoices() {
               )}
             </Table>
           </div>
+          )}
           {/* Mobile Card View */}
+          {isMobileViewport && (
           <div className="md:hidden space-y-3">
-            {filteredInvoices.map((invoice) => {
+            {visibleInvoices.map((invoice) => {
               const isMtShop = isMtShopCustomer(invoice.customer_name, invoice.customer_group_name);
               return (
                 <div
@@ -905,6 +987,7 @@ export default function Invoices() {
                         invoiceId={invoice.id}
                         customerName={invoice.customer_name}
                         tags={invoice.tags}
+                        showTags={false}
                         fallbackName="Walk-in Customer"
                         compact
                         badge={isMtShop ? (
@@ -961,13 +1044,50 @@ export default function Invoices() {
                   <span className="text-gray-700">Pending</span>
                   <span className="text-yellow-800">₹{formatNumber(pendingAmount)}</span>
                 </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-gray-700">
+                    Replacement Profit
+                    {replacementItemsCount > 0 && (
+                      <span className="block text-[11px] text-purple-700 font-normal">
+                        Sold ₹{formatNumber(replacementOrigSold)} − Refunded ₹{formatNumber(replacementRefunded)}
+                      </span>
+                    )}
+                  </span>
+                  <span className="text-purple-800">₹{formatNumber(replacementProfit)}</span>
+                </div>
                 <div className="flex justify-between items-center pt-2 border-t border-gray-200 font-semibold">
-                  <span className="text-gray-700">Profit (Paid + Credit)</span>
+                  <span className="text-gray-700">Profit (Paid + Credit + Replacement)</span>
                   <span className="text-emerald-700">₹{formatNumber(combinedProfit)}</span>
                 </div>
               </div>
             )}
           </div>
+          )}
+          {hasMoreRows && (
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 mt-3 bg-gray-50 border border-gray-200 rounded-lg text-sm">
+              <span className="text-gray-600">
+                Showing {visibleInvoices.length} of {filteredInvoices.length} invoices
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setVisibleRowLimit((prev) => prev + 100)}
+                >
+                  Show 100 more
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setVisibleRowLimit(filteredInvoices.length)}
+                >
+                  Show all ({filteredInvoices.length})
+                </Button>
+              </div>
+            </div>
+          )}
         </>
       )}
       {paginationInfo && !useFilteredMode && (

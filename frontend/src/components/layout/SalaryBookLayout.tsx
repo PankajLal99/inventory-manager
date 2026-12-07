@@ -42,6 +42,7 @@ const WORK: NavItem[] = [
   { path: '/salary-book', label: 'Home', icon: Home, exact: true, tutorial: 'nav-home' },
   { path: '/salary-book/attendance', label: 'Attendance', icon: ClipboardCheck, tutorial: 'nav-attendance' },
   { path: '/salary-book/calendar', label: 'Calendar', icon: CalendarDays, tutorial: 'nav-calendar' },
+  { path: '/salary-book/holidays', label: 'Holidays', icon: CalendarDays },
   { path: '/salary-book/leaves', label: 'Leaves', icon: Umbrella, tutorial: 'nav-leaves' },
 ];
 

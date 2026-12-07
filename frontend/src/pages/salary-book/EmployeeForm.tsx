@@ -7,6 +7,7 @@ import Select from '../../components/ui/Select';
 import Textarea from '../../components/ui/Textarea';
 import LoadingState from '../../components/ui/LoadingState';
 import { toast } from '../../lib/toast';
+import { getMobileNumberError } from '../../lib/validation';
 import { apiError, formatINR, scheduledHoursFromTimes, todayISO, toTimeInput } from './utils';
 import ConfirmDialog from './components/ConfirmDialog';
 import type { AttendanceRule, Employee, MtshopCustomerOption, SalaryBookSettings } from './types';
@@ -135,6 +136,16 @@ export default function EmployeeForm() {
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
+    const mobileError = getMobileNumberError(form.mobile, { required: true });
+    if (mobileError) {
+      toast(mobileError, 'error');
+      return;
+    }
+    const altError = getMobileNumberError(form.alternate_contact);
+    if (altError) {
+      toast(`Alternate contact: ${altError}`, 'error');
+      return;
+    }
     if (isEdit && form.monthly_salary !== originalSalary) {
       setConfirmSalary(true);
       return;
@@ -185,8 +196,8 @@ export default function EmployeeForm() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
       <Input label="Employee ID" placeholder="Auto EMP-001" value={form.employee_id} onChange={(e) => set('employee_id', e.target.value)} />
       <Input label="Employee Name" required value={form.name} onChange={(e) => set('name', e.target.value)} />
-      <Input label="Mobile Number" required inputMode="numeric" value={form.mobile} onChange={(e) => set('mobile', e.target.value)} />
-      <Input label="Alternate Contact" inputMode="numeric" value={form.alternate_contact} onChange={(e) => set('alternate_contact', e.target.value)} />
+      <Input label="Mobile Number" required inputMode="numeric" value={form.mobile} onChange={(e) => set('mobile', e.target.value)} error={form.mobile.trim() ? (getMobileNumberError(form.mobile, { required: true }) || undefined) : undefined} />
+      <Input label="Alternate Contact" inputMode="numeric" value={form.alternate_contact} onChange={(e) => set('alternate_contact', e.target.value)} error={form.alternate_contact.trim() ? (getMobileNumberError(form.alternate_contact) || undefined) : undefined} />
       <div className="lg:col-span-2">
         <Textarea label="Address" rows={3} value={form.address} onChange={(e) => set('address', e.target.value)} />
       </div>

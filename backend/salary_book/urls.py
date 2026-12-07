@@ -16,6 +16,8 @@ urlpatterns = [
 
     path('salary-book/dashboard/', views.dashboard, name='salary-book-dashboard'),
     path('salary-book/calendar/', views.attendance_calendar, name='salary-book-calendar'),
+    path('salary-book/holidays/', views.holiday_list_create, name='salary-book-holiday-list-create'),
+    path('salary-book/holidays/<int:pk>/', views.holiday_detail, name='salary-book-holiday-detail'),
     path('salary-book/settings/', views.settings_view, name='salary-book-settings'),
     path('salary-book/settings/logo/', views.settings_logo, name='salary-book-settings-logo'),
 

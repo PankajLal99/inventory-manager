@@ -338,7 +338,7 @@ export default function Payments() {
       upi_amount: form.payment_mode === 'mixed' ? Number(form.upi_amount || 0) : undefined,
       amount: Number(form.amount),
       description: form.description.trim(),
-      created_at: form.date ? `${form.date}T${form.time || '12:00'}:00` : undefined,
+      created_at: form.date ? `${form.date}T${getCurrentTime()}:00` : undefined,
     });
   };
 
@@ -634,18 +634,11 @@ export default function Payments() {
             )}
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div>
             <DatePicker
               label="Date"
               value={form.date}
               onChange={(date) => setForm((prev) => ({ ...prev, date }))}
-              required
-            />
-            <Input
-              type="time"
-              label="Time"
-              value={form.time}
-              onChange={(e) => setForm((prev) => ({ ...prev, time: e.target.value }))}
               required
             />
           </div>

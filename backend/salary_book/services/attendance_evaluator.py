@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from datetime import date, datetime
 
-from backend.salary_book.models import Attendance, Employee, EmployeeAttendanceRule
+from backend.salary_book.models import Attendance, Employee, EmployeeAttendanceRule, ShopHoliday
 from backend.salary_book.services.schedule_utils import (
     minutes_late_at,
     payable_minutes,
@@ -33,6 +33,10 @@ def _late_threshold(employee: Employee) -> int | None:
     return min(thresholds)
 
 
+def is_shop_holiday(target_date: date) -> bool:
+    return ShopHoliday.objects.filter(date=target_date).exists()
+
+
 def consecutive_late_streak(
     employee: Employee,
     before_date: date,
@@ -43,6 +47,8 @@ def consecutive_late_streak(
     cursor = before_date
     while True:
         cursor = cursor.fromordinal(cursor.toordinal() - 1)
+        if is_shop_holiday(cursor):
+            break
         row = Attendance.objects.filter(employee=employee, date=cursor).first()
         if not row:
             break
@@ -116,6 +122,12 @@ def evaluate_check_in(
     )
 
     if requested_status not in Attendance.PHOTO_STATUSES:
+        return result
+
+    if is_shop_holiday(att_date):
+        result.minutes_late = 0
+        result.is_late = False
+        result.payable_minutes = scheduled
         return result
 
     rules = employee.attendance_rules.filter(

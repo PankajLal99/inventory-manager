@@ -257,6 +257,9 @@ export default function CreditLedgerDetail() {
   const [editDate, setEditDate] = useState(() => toLocalDateString(new Date()));
   const [editDescription, setEditDescription] = useState('');
   const [deleteEntryId, setDeleteEntryId] = useState<number | null>(null);
+  const [showEditCustomerModal, setShowEditCustomerModal] = useState(false);
+  const [editCustomerName, setEditCustomerName] = useState('');
+  const [syncCustomerToPos, setSyncCustomerToPos] = useState(true);
   const [copyingPdf, setCopyingPdf] = useState(false);
   const [showLedgerImageBanner, setShowLedgerImageBanner] = useState(false);
   const [copyingLedgerImage, setCopyingLedgerImage] = useState(false);
@@ -305,9 +308,39 @@ export default function CreditLedgerDetail() {
   });
 
   const selectedCustomer = statement?.customer || customerMeta;
+
+  const updateCustomerMutation = useMutation({
+    mutationFn: (payload: { name: string; sync_to_pos: boolean }) =>
+      creditApi.customers.update(Number(customerId), payload),
+    onSuccess: async (res: any) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['credit-ledger-statement', customerId] }),
+        queryClient.invalidateQueries({ queryKey: ['credit-ledger-customers'] }),
+        queryClient.invalidateQueries({ queryKey: ['customers'] }),
+      ]);
+      setShowEditCustomerModal(false);
+      const data = res?.data;
+      if (syncCustomerToPos) {
+        if (data?.pos_synced) {
+          toast('Customer name updated in Credit Ledger and POS', 'success');
+        } else {
+          toast('Updated in Credit Ledger only (matching customer not found in POS)', 'success');
+        }
+      } else {
+        toast('Customer name updated in Credit Ledger only', 'success');
+      }
+    },
+    onError: (err: any) => {
+      const msg =
+        err?.response?.data?.name?.[0] ||
+        err?.response?.data?.detail ||
+        'Failed to update customer name';
+      toast(msg, 'error');
+    },
+  });
   const rows = useMemo(() => {
     const list = [...(statement?.rows || [])];
-    // Oldest datetime on top (ascending) — latest at the end
+    // Serial-wise order (id ascending) — latest created entry at the end
     list.sort(compareLedgerStatementRows);
     const q = search.trim().toLowerCase();
     if (!q) return list;
@@ -1408,9 +1441,26 @@ export default function CreditLedgerDetail() {
             Back
           </Button>
           <div className="min-w-0">
-            <h1 className="text-xl sm:text-2xl font-bold text-stone-900 truncate">
-              {selectedCustomer?.name || 'Customer'}
-            </h1>
+            <div className="flex items-center gap-2 min-w-0">
+              <h1 className="text-xl sm:text-2xl font-bold text-stone-900 truncate">
+                {selectedCustomer?.name || 'Customer'}
+              </h1>
+              {selectedCustomer && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditCustomerName(selectedCustomer.name || '');
+                    setSyncCustomerToPos(Boolean(selectedCustomer.linked_customer));
+                    setShowEditCustomerModal(true);
+                  }}
+                  className="p-1.5 rounded-lg text-stone-500 hover:text-stone-900 hover:bg-stone-100 transition-colors shrink-0"
+                  title="Edit customer name"
+                  aria-label="Edit customer name"
+                >
+                  <Pencil className="h-4 w-4" />
+                </button>
+              )}
+            </div>
             {selectedCustomer?.phone ? (
               <p className="text-sm text-stone-500 mt-0.5">Phone: {selectedCustomer.phone}</p>
             ) : null}
@@ -2468,6 +2518,69 @@ export default function CreditLedgerDetail() {
             {deleteEntryMutation.isPending ? 'Deleting…' : 'Delete'}
           </Button>
         </div>
+      </Modal>
+
+      <Modal
+        isOpen={showEditCustomerModal}
+        onClose={() => setShowEditCustomerModal(false)}
+        title="Edit Customer Name"
+        size="md"
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!editCustomerName.trim()) {
+              toast('Customer name is required', 'error');
+              return;
+            }
+            updateCustomerMutation.mutate({
+              name: editCustomerName.trim(),
+              sync_to_pos: syncCustomerToPos,
+            });
+          }}
+          className="space-y-4"
+        >
+          <Input
+            label="Customer Name"
+            value={editCustomerName}
+            onChange={(e) => setEditCustomerName(e.target.value)}
+            placeholder="Enter customer name"
+            required
+            autoFocus
+          />
+          <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 space-y-2 text-xs text-amber-950">
+            <p className="font-medium">
+              {selectedCustomer?.linked_customer
+                ? `This customer is also linked in your POS / Customers list (${selectedCustomer.linked_customer_name || 'linked account'}).`
+                : 'This customer may also exist in your POS / Customers list. If not found there, only the Credit Ledger name will be updated.'}
+            </p>
+            <label className="flex items-center gap-2 cursor-pointer font-medium text-stone-800">
+              <input
+                type="checkbox"
+                checked={syncCustomerToPos}
+                onChange={(e) => setSyncCustomerToPos(e.target.checked)}
+                className="rounded border-stone-300 text-amber-700 focus:ring-amber-600"
+              />
+              <span>Also update customer name in POS / Customers</span>
+            </label>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setShowEditCustomerModal(false)}
+              disabled={updateCustomerMutation.isPending}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              disabled={!editCustomerName.trim() || updateCustomerMutation.isPending}
+            >
+              {updateCustomerMutation.isPending ? 'Saving…' : 'Save Name'}
+            </Button>
+          </div>
+        </form>
       </Modal>
 
       <iframe

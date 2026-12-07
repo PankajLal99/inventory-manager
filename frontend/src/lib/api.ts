@@ -599,6 +599,7 @@ export const creditApi = {
     list: (params?: any) => api.get('/credit/customers/', { params }),
     groups: () => api.get('/credit/customers/groups/'),
     create: (data: any) => api.post('/credit/customers/', data),
+    update: (id: number, data: any) => api.patch(`/credit/customers/${id}/`, data),
     search: (params?: { search?: string }) => api.get('/credit/customers/search/', { params }),
     ensure: (data: {
       credit_customer_id?: number;
@@ -769,6 +770,14 @@ export const salaryBookApi = {
     api.get('/salary-book/dashboard/', { params, ...sb } as any),
   calendar: (params?: { year?: number; month?: number; employee?: number }) =>
     api.get('/salary-book/calendar/', { params, ...sb } as any),
+  holidays: {
+    list: (params?: { year?: number; month?: number }) =>
+      api.get('/salary-book/holidays/', { params, ...sb } as any),
+    create: (data: { date: string; name?: string; notes?: string }) =>
+      api.post('/salary-book/holidays/', data, sb as any),
+    remove: (id: number) =>
+      api.delete(`/salary-book/holidays/${id}/`, sb as any),
+  },
   settings: {
     get: () => api.get('/salary-book/settings/', sb as any),
     update: (data: any) => api.patch('/salary-book/settings/', data, sb as any),

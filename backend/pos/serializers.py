@@ -463,6 +463,7 @@ class InvoiceSerializer(serializers.ModelSerializer):
     items = InvoiceItemSerializer(many=True, read_only=True)
     payments = PaymentSerializer(many=True, read_only=True)
     customer_name = serializers.CharField(source='customer.name', read_only=True)
+    customer_phone = serializers.CharField(source='customer.phone', read_only=True, allow_null=True)
     customer_group_name = serializers.CharField(source='customer.customer_group.name', read_only=True, allow_null=True)
     store_name = serializers.CharField(source='store.name', read_only=True)
     repair = RepairSerializer(read_only=True)
@@ -644,6 +645,7 @@ class RepairInvoiceListSerializer(serializers.ModelSerializer):
     Avoids nested items/payments payload (major win for unpaginated repair list).
     """
     customer_name = serializers.CharField(source='customer.name', read_only=True)
+    customer_phone = serializers.CharField(source='customer.phone', read_only=True, allow_null=True)
     customer_group_name = serializers.CharField(source='customer.customer_group.name', read_only=True, allow_null=True)
     store_name = serializers.CharField(source='store.name', read_only=True)
     repair = RepairSerializer(read_only=True)
@@ -654,7 +656,7 @@ class RepairInvoiceListSerializer(serializers.ModelSerializer):
     class Meta:
         model = Invoice
         fields = [
-            'id', 'invoice_number', 'store', 'store_name', 'customer', 'customer_name', 'customer_group_name',
+            'id', 'invoice_number', 'store', 'store_name', 'customer', 'customer_name', 'customer_phone', 'customer_group_name',
             'status', 'invoice_type', 'total', 'paid_amount', 'created_at', 'repair', 'tags',
             'computed_total', 'computed_paid'
         ]
@@ -695,6 +697,7 @@ class InvoiceListSerializer(serializers.ModelSerializer):
     (replacement_summaries_map) to avoid per-invoice DB round-trips.
     """
     customer_name = serializers.CharField(source='customer.name', read_only=True)
+    customer_phone = serializers.CharField(source='customer.phone', read_only=True, allow_null=True)
     customer_group_name = serializers.CharField(source='customer.customer_group.name', read_only=True, allow_null=True)
     store_name = serializers.CharField(source='store.name', read_only=True)
     tags = InvoiceTagSerializer(many=True, read_only=True)
@@ -707,7 +710,7 @@ class InvoiceListSerializer(serializers.ModelSerializer):
     class Meta:
         model = Invoice
         fields = [
-            'id', 'invoice_number', 'store', 'store_name', 'customer', 'customer_name', 'customer_group_name',
+            'id', 'invoice_number', 'store', 'store_name', 'customer', 'customer_name', 'customer_phone', 'customer_group_name',
             'status', 'invoice_type', 'subtotal', 'discount_amount', 'tax_amount', 'total',
             'display_total', 'computed_total', 'computed_paid', 'sold_quantity', 'paid_amount', 'due_amount',
             'is_replacement_return', 'replacement_summary', 'tags',

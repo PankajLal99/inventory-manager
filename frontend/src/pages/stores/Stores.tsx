@@ -12,6 +12,7 @@ import Modal from '../../components/ui/Modal';
 import ToastContainer from '../../components/ui/Toast';
 import type { Toast } from '../../components/ui/Toast';
 import { Store as StoreIcon, Plus, Edit, Trash2, CheckCircle, XCircle, Filter } from 'lucide-react';
+import { getMobileNumberError, normalizeMobileNumber } from '../../lib/validation';
 
 export default function Stores() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -144,13 +145,18 @@ export default function Stores() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const phoneError = getMobileNumberError(formData.phone);
+    if (phoneError) {
+      showToast(phoneError, 'error');
+      return;
+    }
     // Trim all string fields
     const trimmedData = {
       ...formData,
       name: formData.name.trim(),
       code: formData.code.trim(),
       address: formData.address.trim(),
-      phone: formData.phone.trim(),
+      phone: formData.phone.trim() ? normalizeMobileNumber(formData.phone) : '',
       email: formData.email.trim(),
     };
     if (editingStore) {
@@ -419,9 +425,11 @@ export default function Stores() {
               <Input
                 id="phone"
                 type="tel"
+                inputMode="tel"
                 value={formData.phone}
                 onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
                 placeholder="Enter phone number"
+                error={formData.phone.trim() ? (getMobileNumberError(formData.phone) || undefined) : undefined}
               />
             </div>
             <div>

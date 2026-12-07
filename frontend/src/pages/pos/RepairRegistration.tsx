@@ -9,6 +9,7 @@ import Modal from '../../components/ui/Modal';
 import ToastContainer from '../../components/ui/Toast';
 import type { Toast } from '../../components/ui/Toast';
 import { useSubmitLock, isSubmitBlocked } from '../../hooks/useSubmitLock';
+import { getMobileNumberError, normalizeMobileNumber } from '../../lib/validation';
 import {
     User,
     Phone,
@@ -286,12 +287,14 @@ export default function RepairRegistration() {
     const handleRegister = () => {
         if (isRegistering) return;
         if (!selectedCustomer) return showToast('Please select a customer', 'error');
+        const contactError = getMobileNumberError(repairContactNo);
+        if (contactError) return showToast(contactError, 'error');
         if (!repairModelName.trim()) return showToast('Please fill required fields', 'error');
         if (!currentStore) return showToast('No store selected', 'error');
         if (!registerSubmitLock.tryAcquire()) return;
 
         registerMutation.mutate({
-            contact_no: repairContactNo,
+            contact_no: repairContactNo.trim() ? normalizeMobileNumber(repairContactNo) : '',
             model_name: repairModelName,
             description: repairDescription,
             booking_amount: repairBookingAmount,
@@ -592,9 +595,12 @@ export default function RepairRegistration() {
                             <div className="relative">
                                 <Phone className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-gray-300" />
                                 <Input
+                                    type="tel"
+                                    inputMode="tel"
                                     placeholder="Customer's mobile no"
                                     value={repairContactNo}
                                     onChange={(e) => setRepairContactNo(e.target.value)}
+                                    error={repairContactNo.trim() ? (getMobileNumberError(repairContactNo) || undefined) : undefined}
                                     className="pl-12 h-14 font-bold border-2 border-gray-100 focus:border-indigo-500 rounded-2xl bg-gray-50 focus:bg-white transition-all"
                                 />
                             </div>
@@ -703,18 +709,23 @@ export default function RepairRegistration() {
                     <div className="space-y-2">
                         <label className="text-xs font-black text-gray-400 uppercase tracking-widest">Phone Number</label>
                         <Input
+                            type="tel"
+                            inputMode="tel"
                             value={newCustomerPhone}
                             onChange={(e) => setNewCustomerPhone(e.target.value)}
                             placeholder="Mobile Number"
+                            error={newCustomerPhone.trim() ? (getMobileNumberError(newCustomerPhone) || undefined) : undefined}
                             className="h-14 font-bold rounded-2xl"
                         />
                     </div>
                     <Button
                         onClick={() => {
                             if (!newCustomerName.trim()) return showToast('Name is required', 'error');
+                            const phoneError = getMobileNumberError(newCustomerPhone);
+                            if (phoneError) return showToast(phoneError, 'error');
                             createCustomerMutation.mutate({
                                 name: newCustomerName.trim(),
-                                phone: newCustomerPhone.trim() || undefined,
+                                phone: newCustomerPhone.trim() ? normalizeMobileNumber(newCustomerPhone) : undefined,
                             });
                         }}
                         disabled={createCustomerMutation.isPending}

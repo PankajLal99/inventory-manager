@@ -22,6 +22,7 @@ import SalaryPageGate from './pages/salary-book/components/SalaryPageGate';
 import ReportsPage from './pages/salary-book/ReportsPage';
 import SettingsPage from './pages/salary-book/SettingsPage';
 import CalendarPage from './pages/salary-book/CalendarPage';
+import HolidaysPage from './pages/salary-book/HolidaysPage';
 import ProfilePage from './pages/salary-book/ProfilePage';
 import DeviceMappingsPage from './pages/salary-book/DeviceMappingsPage';
 import AdvanceList from './pages/salary-book/AdvanceList';
@@ -277,6 +278,7 @@ function App() {
                 <Route path="salary-book/employees/:id/edit" element={<EmployeeForm />} />
                 <Route path="salary-book/attendance" element={<AttendancePage />} />
                 <Route path="salary-book/calendar" element={<CalendarPage />} />
+                <Route path="salary-book/holidays" element={<HolidaysPage />} />
                 <Route path="salary-book/leaves" element={<LeaveList />} />
                 <Route path="salary-book/advances" element={<AdvanceList />} />
                 <Route

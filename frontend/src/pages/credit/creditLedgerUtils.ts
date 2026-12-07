@@ -340,8 +340,13 @@ export function ledgerEventTimeMs(row: LedgerSortRow | string | Date | null | un
   return Number.isFinite(isoMs) ? isoMs : 0;
 }
 
-/** Chronological statement order: event datetime ascending, then id. */
+/** Serial-wise statement order: entry id ascending (latest created entry at the bottom). */
 export function compareLedgerStatementRows(a: LedgerSortRow, b: LedgerSortRow): number {
+  const idA = Number(a.id);
+  const idB = Number(b.id);
+  const hasIdA = a.id != null && a.id !== '' && Number.isFinite(idA) && idA > 0;
+  const hasIdB = b.id != null && b.id !== '' && Number.isFinite(idB) && idB > 0;
+  if (hasIdA && hasIdB && idA !== idB) return idA - idB;
   const ta = ledgerEventTimeMs(a);
   const tb = ledgerEventTimeMs(b);
   if (ta !== tb) return ta - tb;

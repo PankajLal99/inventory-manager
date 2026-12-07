@@ -88,6 +88,7 @@ def _optimized_product_list_internal(request):
         'brand': request.query_params.get('brand', ''),
         'supplier': request.query_params.get('supplier', ''),
         'stock_status': request.query_params.get('stock_status', ''),
+        'emoji': request.query_params.get('emoji', ''),
         'tag': request.query_params.get('tag', 'new'),
         'in_stock': request.query_params.get('in_stock', ''),
         'low_stock': request.query_params.get('low_stock', ''),
@@ -180,6 +181,11 @@ def _optimized_product_list_internal(request):
     # OPTIMIZATION 3: Apply filters using django-filter early to reduce dataset
     filterset = ProductFilter(request.query_params, queryset=queryset)
     queryset = filterset.qs
+
+    emoji_filter = (request.query_params.get('emoji') or '').strip()
+    if emoji_filter:
+        from backend.core.emoji_filters import build_emoji_name_q
+        queryset = queryset.filter(build_emoji_name_q('name', emoji_filter))
     
     # Exclude Other/Custom products (name starts with "Other -") when requested (e.g. Purchases, Products pages)
     if request.query_params.get('exclude_other_custom') in ('true', '1', 'yes'):

@@ -147,6 +147,7 @@ def customer_list_create(request):
     """List all customers or create a new customer"""
     if request.method == 'GET':
         search = request.query_params.get('search', None)
+        emoji_filter = (request.query_params.get('emoji') or '').strip()
         exact_name = request.query_params.get('exact_name', None)
         customer_group = request.query_params.get('customer_group', None)
         exclude_group = request.query_params.get('exclude_group', None)
@@ -155,10 +156,11 @@ def customer_list_create(request):
         
         # Try cache first
         from backend.core.model_cache import get_customer_list_cache_key, CUSTOMER_LIST_CACHE_TTL
-        # Incorporate exclude_group into cache key
+        # Incorporate exclude_group and emoji into cache key
         cache_key = (
             f"{get_customer_list_cache_key(search or '', customer_group or '')}"
             f"_excl_{exclude_group or ''}_excl_name_{(exclude_group_name or '').strip().lower()}"
+            f"_emoji_{emoji_filter}"
         )
         cached_data = cache.get(cache_key)
         if cached_data:
@@ -180,6 +182,9 @@ def customer_list_create(request):
             )
         if customer_group:
             queryset = queryset.filter(customer_group_id=customer_group)
+        if emoji_filter:
+            from backend.core.emoji_filters import build_emoji_name_q
+            queryset = queryset.filter(build_emoji_name_q('name', emoji_filter))
         if exclude_group:
             queryset = queryset.exclude(customer_group_id=exclude_group)
         if exclude_group_name:
@@ -231,6 +236,14 @@ def customer_detail(request, pk):
         
         return Response(response_data)
     elif request.method == 'PUT':
+        sync_raw = request.data.get('sync_to_credit_ledger', True)
+        sync_to_credit = (
+            str(sync_raw).lower() in ('1', 'true', 'yes')
+            if isinstance(sync_raw, str)
+            else bool(sync_raw)
+        )
+        if not sync_to_credit:
+            customer._skip_credit_sync = True
         serializer = CustomerSerializer(customer, data=request.data)
         if serializer.is_valid():
             serializer.save()
@@ -239,6 +252,14 @@ def customer_detail(request, pk):
             return Response(serializer.data)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     elif request.method == 'PATCH':
+        sync_raw = request.data.get('sync_to_credit_ledger', True)
+        sync_to_credit = (
+            str(sync_raw).lower() in ('1', 'true', 'yes')
+            if isinstance(sync_raw, str)
+            else bool(sync_raw)
+        )
+        if not sync_to_credit:
+            customer._skip_credit_sync = True
         serializer = CustomerSerializer(customer, data=request.data, partial=True)
         if serializer.is_valid():
             serializer.save()

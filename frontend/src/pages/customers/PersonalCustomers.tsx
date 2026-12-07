@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tansta
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { customersApi } from '../../lib/api';
 import { formatNumber } from '../../lib/utils';
+import { getMobileNumberError, normalizeMobileNumber } from '../../lib/validation';
 import Table, { TableRow, TableCell } from '../../components/ui/Table';
 import Button from '../../components/ui/Button';
 import Input from '../../components/ui/Input';
@@ -173,12 +174,17 @@ export default function PersonalCustomers() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const phoneError = getMobileNumberError(formData.phone);
+    if (phoneError) {
+      toast(phoneError, 'error');
+      return;
+    }
     const submitData: any = {
       name: formData.name.trim(),
       is_active: formData.is_active,
     };
 
-    if (formData.phone?.trim()) submitData.phone = formData.phone.trim();
+    if (formData.phone?.trim()) submitData.phone = normalizeMobileNumber(formData.phone);
     if (formData.email?.trim()) submitData.email = formData.email.trim();
     if (formData.address?.trim()) submitData.address = formData.address.trim();
 
@@ -491,9 +497,11 @@ export default function PersonalCustomers() {
               <Input
                 label="Phone"
                 type="tel"
+                inputMode="tel"
                 value={formData.phone}
                 onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
                 placeholder="Enter phone number"
+                error={formData.phone.trim() ? (getMobileNumberError(formData.phone) || undefined) : undefined}
               />
               <Input
                 label="Email"

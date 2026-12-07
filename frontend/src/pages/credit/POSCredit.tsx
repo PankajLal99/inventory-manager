@@ -18,6 +18,7 @@ import {
   Trash,
 } from 'lucide-react';
 import { catalogApi, creditApi } from '../../lib/api';
+import { getMobileNumberError } from '../../lib/validation';
 import { auth } from '../../lib/auth';
 import { amountForInput, dateStringWithCurrentTimeISO, formatNumber, toLocalDateString } from '../../lib/utils';
 import ProductName from '../../components/ProductName';
@@ -2193,15 +2194,18 @@ export default function POSCredit() {
           />
           <Input
             label="Phone (optional)"
+            type="tel"
+            inputMode="tel"
             value={newCustomer.phone}
             onChange={(e) => setNewCustomer((s) => ({ ...s, phone: e.target.value }))}
+            error={newCustomer.phone.trim() ? (getMobileNumberError(newCustomer.phone) || undefined) : undefined}
           />
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="secondary" onClick={() => setShowCreateCustomer(false)}>
               Cancel
             </Button>
             <Button
-              disabled={!newCustomer.name.trim() || createCustomerMutation.isPending}
+              disabled={!newCustomer.name.trim() || Boolean(getMobileNumberError(newCustomer.phone)) || createCustomerMutation.isPending}
               onClick={() => createCustomerMutation.mutate()}
             >
               Create

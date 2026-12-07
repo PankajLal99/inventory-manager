@@ -10,6 +10,7 @@ import ErrorState from '../../components/ui/ErrorState';
 import Input from '../../components/ui/Input';
 import { SalaryButton, SalaryCard } from './ui';
 import { toast } from '../../lib/toast';
+import { getMobileNumberError } from '../../lib/validation';
 import { apiError } from './utils';
 import AddToHomeHint from './components/AddToHomeHint';
 
@@ -110,6 +111,11 @@ export default function ProfilePage() {
         className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3"
         onSubmit={(e) => {
           e.preventDefault();
+          const phoneError = getMobileNumberError(phone);
+          if (phoneError) {
+            toast(phoneError, 'error');
+            return;
+          }
           saveProfile.mutate();
         }}
       >
@@ -122,7 +128,7 @@ export default function ProfilePage() {
           <Input label="Last name" value={lastName} onChange={(e) => setLastName(e.target.value)} />
         </div>
         <Input label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-        <Input label="Phone" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
+        <Input label="Phone" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} error={phone.trim() ? (getMobileNumberError(phone) || undefined) : undefined} />
         <SalaryButton type="submit" size="lg" className="w-full" loading={saveProfile.isPending}>
           Save profile
         </SalaryButton>
