@@ -592,18 +592,36 @@ export default function RepairRegistration() {
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
                         <div className="space-y-2">
                             <label className="text-xs font-black text-gray-400 uppercase tracking-widest pl-1">Contact Number</label>
-                            <div className="relative">
-                                <Phone className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-gray-300" />
-                                <Input
-                                    type="tel"
-                                    inputMode="tel"
-                                    placeholder="Customer's mobile no"
-                                    value={repairContactNo}
-                                    onChange={(e) => setRepairContactNo(e.target.value)}
-                                    error={repairContactNo.trim() ? (getMobileNumberError(repairContactNo) || undefined) : undefined}
-                                    className="pl-12 h-14 font-bold border-2 border-gray-100 focus:border-indigo-500 rounded-2xl bg-gray-50 focus:bg-white transition-all"
-                                />
-                            </div>
+                            {(() => {
+                                const contactError = repairContactNo.trim() ? getMobileNumberError(repairContactNo) : null;
+                                return (
+                                    <div>
+                                        <div className="relative">
+                                            <Phone className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-gray-300 pointer-events-none" />
+                                            <Input
+                                                type="tel"
+                                                inputMode="tel"
+                                                maxLength={13}
+                                                placeholder="Customer's mobile no"
+                                                value={repairContactNo}
+                                                onChange={(e) => {
+                                                    const raw = e.target.value;
+                                                    const cleaned = raw.startsWith('+')
+                                                        ? '+' + raw.slice(1).replace(/\D/g, '')
+                                                        : raw.replace(/\D/g, '');
+                                                    setRepairContactNo(cleaned);
+                                                }}
+                                                className={`pl-12 h-14 font-bold border-2 rounded-2xl bg-gray-50 focus:bg-white transition-all ${
+                                                    contactError
+                                                        ? 'border-red-400 focus:border-red-500 focus:ring-red-200'
+                                                        : 'border-gray-100 focus:border-indigo-500'
+                                                }`}
+                                            />
+                                        </div>
+                                        {contactError && <p className="mt-1 text-sm text-red-600">{contactError}</p>}
+                                    </div>
+                                );
+                            })()}
                         </div>
 
                         <div className="space-y-2">

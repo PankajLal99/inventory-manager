@@ -3906,8 +3906,10 @@ def invoice_list_create(request):
             ).distinct()
 
         # Replacement POS invoices (`is_replacement_return`) are hidden by default on the main Invoices page.
-        # Opt-in: include_replacement=true/1/yes
-        if include_replacement not in ('1', 'true', 'yes', 'y'):
+        # When include_replacement=true/1/yes, show ONLY replacement-return invoices.
+        if include_replacement in ('1', 'true', 'yes', 'y'):
+            queryset = queryset.filter(is_replacement_return=True)
+        else:
             queryset = queryset.exclude(is_replacement_return=True)
 
         # Exclude defective invoices from regular invoice list (they appear in defective move-outs page)
@@ -4024,6 +4026,8 @@ def invoice_list_create(request):
         if dates_list and 1 <= page <= len(dates_list):
             page_date = dates_list[page - 1]
             queryset = queryset.filter(created_at__date=page_date)
+        elif not dates_list:
+            queryset = queryset.none()
 
         results, invoice_ids = _serialize_invoice_list_fast(queryset)
         replacement_profit_summary = _compute_replacement_profit_summary(
