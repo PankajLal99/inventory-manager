@@ -414,7 +414,7 @@ export default function Invoices() {
     const isRepairByCustomerGroup = customerGroup === 'REPAIR';
     const isRepairInvoice = Boolean(invoice.repair) || isRepairByType || isRepairByCustomerGroup;
 
-    if (!showReplacement && invoice.is_replacement_return) return false;
+    if (showReplacement ? !invoice.is_replacement_return : invoice.is_replacement_return) return false;
     if (invoice.invoice_type === 'defective') return false;
     if (isRepairInvoice) return false;
     return true;
@@ -590,7 +590,7 @@ export default function Invoices() {
                 ? 'bg-emerald-50 border-emerald-200 hover:border-emerald-300'
                 : 'bg-white border-gray-200 hover:border-gray-300'
             }`}
-            title="Toggle replacement-return invoices in this list"
+            title="Show only replacement-return invoices"
           >
             <BarChart3 className={`h-4 w-4 sm:h-5 sm:w-5 ${showReplacement ? 'text-emerald-700' : 'text-gray-500'}`} />
             <span className={`text-sm font-semibold ${showReplacement ? 'text-emerald-900' : 'text-gray-700'}`}>
