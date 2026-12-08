@@ -17,6 +17,7 @@ import {
   formatCreditDateTime,
   formatCreditStatementDate,
   ledgerEventTimeMs,
+  recalculateLedgerRunningBalances,
 } from './creditLedgerUtils';
 import {
   DEFAULT_LEDGER_EXPORT_SPLIT,
@@ -264,7 +265,11 @@ type SnapRow = {
 };
 
 function sortStatementRows(statement: CreditLedgerStatementSnapshot) {
-  return [...(statement.rows || [])].sort(compareLedgerStatementRows);
+  return recalculateLedgerRunningBalances(
+    [...(statement.rows || [])].sort(compareLedgerStatementRows),
+    statement.opening_balance,
+    statement.opening_side
+  );
 }
 
 function makeBroughtForwardSnapRow(
@@ -443,11 +448,12 @@ export function buildCreditLedgerSnapshotHtml(
     <col style="width:16%;" />
   `;
 
-  const lineEnd = lineStart + Math.max(pageRows.length, 1) - 1;
+  const entryCount = pageRows.filter((r) => !r.isOpening && !r.isTotal).length;
+  const lineEnd = lineStart + Math.max(entryCount, 1) - 1;
   const partNote =
     partCount > 1
       ? `<div style="text-align:center;font-size:${subFont};font-weight:${subWeight};line-height:1.3;color:${theme.secondaryMuted};margin-top:6px;">Part ${partIndex} of ${partCount}${
-          pageRows.length ? ` · Lines ${lineStart}–${lineEnd}` : ''
+          entryCount ? ` · Lines ${lineStart}–${lineEnd}` : ''
         }</div>`
       : '';
 

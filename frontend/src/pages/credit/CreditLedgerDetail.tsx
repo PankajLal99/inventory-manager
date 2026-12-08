@@ -45,6 +45,7 @@ import {
   formatCreditStatementDate,
   formatDurationYearsMonths,
   ledgerEventTimeMs,
+  recalculateLedgerRunningBalances,
 } from './creditLedgerUtils';
 import {
   drawPdfHeartAfterText,
@@ -339,9 +340,12 @@ export default function CreditLedgerDetail() {
     },
   });
   const rows = useMemo(() => {
-    const list = [...(statement?.rows || [])];
-    // Serial-wise order (id ascending) — latest created entry at the end
-    list.sort(compareLedgerStatementRows);
+    // Serial-wise order (id ascending) — latest created entry at the end, then recompute running balances in display order
+    const list = recalculateLedgerRunningBalances(
+      [...(statement?.rows || [])].sort(compareLedgerStatementRows),
+      statement?.opening_balance,
+      statement?.opening_side
+    );
     const q = search.trim().toLowerCase();
     if (!q) return list;
     return list.filter((row: any) => {
