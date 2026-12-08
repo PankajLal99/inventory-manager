@@ -924,6 +924,7 @@ export default function CreditLedgerDetail() {
     const rowChunks = chunkLedgerRowsForExport(
       bodyRows.map((r) => ({
         ...r,
+        id: r.entryId,
         created_at: r.rawDate,
         event_at: r.rawDate,
         event_at_ms: r.eventAtMs,
