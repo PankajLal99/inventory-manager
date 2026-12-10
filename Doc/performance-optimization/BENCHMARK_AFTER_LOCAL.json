@@ -1,0 +1,55 @@
+{
+  "timestamp": "2026-12-10T13:31:02.289Z",
+  "results": [
+    {
+      "page": "Dashboard",
+      "navigationTime": 2727,
+      "metrics": {
+        "domContentLoaded": 2008,
+        "loadComplete": 2013,
+        "firstPaint": 2612
+      },
+      "success": true
+    },
+    {
+      "page": "Customers",
+      "navigationTime": 1019,
+      "metrics": {
+        "domContentLoaded": 237,
+        "loadComplete": 241,
+        "firstPaint": 408
+      },
+      "success": true
+    },
+    {
+      "page": "Products",
+      "navigationTime": 990,
+      "metrics": {
+        "domContentLoaded": 169,
+        "loadComplete": 171,
+        "firstPaint": 412
+      },
+      "success": true
+    },
+    {
+      "page": "POS",
+      "navigationTime": 787,
+      "metrics": {
+        "domContentLoaded": 139,
+        "loadComplete": 141,
+        "firstPaint": 208
+      },
+      "success": true
+    },
+    {
+      "page": "Invoices",
+      "navigationTime": 988,
+      "metrics": {
+        "domContentLoaded": 139,
+        "loadComplete": 141,
+        "firstPaint": 216
+      },
+      "success": true
+    }
+  ]
+}

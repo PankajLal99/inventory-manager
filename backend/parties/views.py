@@ -169,7 +169,8 @@ def customer_list_create(request):
             return response
         
         # Cache miss - fetch from database
-        queryset = Customer.objects.all().order_by('-created_at')
+        # Optimize with select_related to prevent N+1 queries
+        queryset = Customer.objects.select_related('customer_group').all().order_by('-created_at')
         if exact_name:
             queryset = queryset.filter(name__iexact=exact_name.strip())
         if search:

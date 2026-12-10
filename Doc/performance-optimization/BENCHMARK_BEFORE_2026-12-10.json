@@ -1,0 +1,31 @@
+{
+  "timestamp": "2026-12-10T13:28:45.620Z",
+  "phase": "BEFORE_OPTIMIZATION",
+  "analysis": {
+    "components": {},
+    "pages": {},
+    "hooks": {},
+    "apis": {},
+    "bundles": {},
+    "fileStats": {}
+  },
+  "summary": {
+    "totalFiles": 0,
+    "totalLinesOfCode": 0,
+    "optimizationTargets": {
+      "totalLinesOfCode": {
+        "current": 0,
+        "target": 0,
+        "goal": "Reduce by 20%"
+      },
+      "totalHooks": {
+        "target": null,
+        "goal": "Reduce by 40%"
+      },
+      "totalBundleSize": {
+        "target": null,
+        "goal": "Reduce by 25%"
+      }
+    }
+  }
+}
