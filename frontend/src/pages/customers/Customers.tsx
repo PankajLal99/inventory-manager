@@ -189,24 +189,11 @@ export default function Customers() {
     onError: () => toast('Failed syncing MT Employees', 'error'),
   });
 
-  const repairGroupId = useMemo(() => {
-    const groups = (() => {
-      if (!customerGroupsData) return [];
-      if (Array.isArray(customerGroupsData.results)) return customerGroupsData.results;
-      if (Array.isArray(customerGroupsData.data)) return customerGroupsData.data;
-      if (Array.isArray(customerGroupsData)) return customerGroupsData;
-      return [];
-    })();
-    const repair = groups.find((g: any) => (g.name || '').toUpperCase() === 'REPAIR');
-    return repair?.id ?? null;
-  }, [customerGroupsData]);
-
   const { data, isLoading, error } = useQuery({
-    queryKey: ['customers', search, emojiFilter, repairGroupId],
+    queryKey: ['customers', search, emojiFilter],
     queryFn: async () => {
-      const params: Record<string, string | number> = { search };
+      const params: Record<string, string | number> = { search, exclude_group_name: 'REPAIR' };
       if (emojiFilter) params.emoji = emojiFilter;
-      if (repairGroupId != null) params.exclude_group = repairGroupId;
       const response = await customersApi.list(params);
       return response.data;
     },
