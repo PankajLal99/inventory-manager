@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { customersApi, wabaApi } from '../../lib/api';
 import { formatNumber } from '../../lib/utils';
@@ -97,7 +97,7 @@ export default function Customers() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search, statusFilter, customerGroupFilter, emojiFilter]);
 
-  // Fetch customer groups for dropdown (and to get REPAIR group id for exclusion)
+  // Fetch customer groups for dropdown
   const { data: customerGroupsData } = useQuery({
     queryKey: ['customer-groups'],
     queryFn: async () => {
@@ -190,40 +190,26 @@ export default function Customers() {
   });
 
   const { data, isLoading, error } = useQuery({
-    queryKey: ['customers', search, emojiFilter],
+    queryKey: ['customers', search, emojiFilter, statusFilter, customerGroupFilter],
     queryFn: async () => {
       const params: Record<string, string | number> = { search, exclude_group_name: 'REPAIR' };
       if (emojiFilter) params.emoji = emojiFilter;
+      if (statusFilter) params.is_active = statusFilter;
+      if (customerGroupFilter) params.customer_group = customerGroupFilter;
       const response = await customersApi.list(params);
       return response.data;
     },
     retry: false,
-    placeholderData: keepPreviousData,
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey[3] === statusFilter && previousQuery?.queryKey[4] === customerGroupFilter
+        ? previousData
+        : undefined,
   });
 
-  // Client-side filtering (also exclude REPAIR group customers)
-  const filteredCustomers = useMemo(() => {
-    if (!data) return [];
-    let allCustomers = Array.isArray(data) ? data : (data.results || data.data || []);
-
-    // Never show customers in the REPAIR group on this page
-    const groupName = (c: any) => (c.customer_group_name || c.customer_group?.name || '').trim().toUpperCase();
-    allCustomers = allCustomers.filter((c: any) => groupName(c) !== 'REPAIR');
-
-    if (statusFilter) {
-      const isActive = statusFilter === 'true';
-      allCustomers = allCustomers.filter((c: any) => c.is_active === isActive);
-    }
-
-    if (customerGroupFilter) {
-      allCustomers = allCustomers.filter((c: any) =>
-        c.customer_group?.toString() === customerGroupFilter ||
-        c.customer_group === parseInt(customerGroupFilter)
-      );
-    }
-
-    return allCustomers;
-  }, [data, statusFilter, customerGroupFilter]);
+  const filteredCustomers = useMemo(
+    () => !data ? [] : Array.isArray(data) ? data : (data.results || data.data || []),
+    [data]
+  );
 
   // Fetch existing customers for name search in modal
   const { data: existingCustomersData } = useQuery({
@@ -377,7 +363,6 @@ export default function Customers() {
     }
   };
 
-  // Use filteredCustomers instead of customers
   const customerGroups = (() => {
     if (!customerGroupsData) return [];
     if (Array.isArray(customerGroupsData.results)) return customerGroupsData.results;
@@ -500,11 +485,6 @@ export default function Customers() {
               <p className="text-2xl font-bold text-gray-900 mt-1">
                 {totals.totalCustomers}
               </p>
-              {filteredCustomers.length !== (data ? (Array.isArray(data) ? data : (data.results || data.data || [])).length : 0) && (
-                <p className="text-xs text-gray-500 mt-1">
-                  ({filteredCustomers.length} filtered)
-                </p>
-              )}
             </div>
             <div className="p-3 bg-purple-100 rounded-lg">
               <Users className="h-8 w-8 text-purple-600" />

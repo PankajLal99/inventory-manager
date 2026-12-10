@@ -679,7 +679,7 @@ account revokes this access after API settings are reloaded.
 **Purpose**: B2B customer management, groups, and credit tracking
 **API Calls**:
 
-- `GET /api/v1/customers/?search=query&group=id&page=1` - List customers with filters
+- `GET /api/v1/customers/?search=query&customer_group=id&is_active=true&exclude_group_name=REPAIR` - Filter customers before returning up to 100 results (`is_active` can also be `false`)
 - `POST /api/v1/customers/` - Create new customer
 - `GET /api/v1/customer-groups/` - Fetch customer groups
 - `GET /api/v1/customers/<id>/balance/` - Get customer credit balance

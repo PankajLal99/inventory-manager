@@ -1,6 +1,7 @@
 from decimal import Decimal
 from datetime import datetime, timedelta
-from django.test import TestCase
+from django.test import TestCase, override_settings
+from django.core.cache import cache
 from django.urls import reverse
 from django.db.models import Sum
 from rest_framework import status
@@ -41,6 +42,68 @@ def create_retail_user(username='retail_ledger_user'):
     g, _ = Group.objects.get_or_create(name='Retail')
     user.groups.add(g)
     return user
+
+
+@override_settings(CACHES={
+    'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'},
+})
+class CustomerListFilterTests(APITestCase):
+    def setUp(self):
+        cache.clear()
+        self.client.force_authenticate(user=User.objects.create_user(username='customer_filter_user'))
+        self.group = CustomerGroup.objects.create(name='Retail')
+        self.other_group = CustomerGroup.objects.create(name='Other')
+        self.repair_group = CustomerGroup.objects.create(name='REPAIR')
+        Customer.objects.bulk_create([
+            Customer(name='Older inactive', customer_group=self.group, is_active=False),
+            Customer(name='Older active', customer_group=self.group, is_active=True),
+            Customer(name='Repair inactive', customer_group=self.repair_group, is_active=False),
+            Customer(name='Ungrouped inactive', is_active=False),
+        ])
+        Customer.objects.bulk_create([
+            Customer(name=f'Newer customer {index}', customer_group=self.other_group)
+            for index in range(105)
+        ])
+        self.url = reverse('customer-list-create')
+
+    def test_group_and_status_are_filtered_before_limit_and_cached_separately(self):
+        params = {'customer_group': self.group.id, 'exclude_group_name': 'REPAIR'}
+        inactive = self.client.get(self.url, {**params, 'is_active': 'false'})
+        active = self.client.get(self.url, {**params, 'is_active': 'true'})
+        inactive_again = self.client.get(self.url, {**params, 'is_active': 'false'})
+
+        self.assertEqual(inactive.status_code, status.HTTP_200_OK)
+        self.assertEqual([customer['name'] for customer in inactive.data], ['Older inactive'])
+        self.assertEqual([customer['name'] for customer in active.data], ['Older active'])
+        self.assertEqual([customer['name'] for customer in inactive_again.data], ['Older inactive'])
+        self.assertEqual(len(self.client.get(self.url).data), 100)
+
+    def test_existing_name_and_group_exclusions_do_not_share_cached_results(self):
+        unfiltered = self.client.get(self.url, {'search': 'inactive'})
+        exact = self.client.get(self.url, {'search': 'inactive', 'exact_name': 'Older inactive'})
+        grouped = self.client.get(self.url, {
+            'search': 'inactive',
+            'exclude_repair_and_ungrouped': 'true',
+        })
+
+        self.assertEqual(len(unfiltered.data), 3)
+        self.assertEqual([customer['name'] for customer in exact.data], ['Older inactive'])
+        self.assertEqual([customer['name'] for customer in grouped.data], ['Older inactive'])
+
+    def test_invalid_status_is_rejected(self):
+        response = self.client.get(self.url, {'is_active': 'invalid'})
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_repair_exclusion_ignores_group_name_whitespace_and_keeps_ungrouped(self):
+        padded_group = CustomerGroup.objects.create(name='  RePair\t')
+        Customer.objects.bulk_create([
+            Customer(name='Padded repair inactive', customer_group=padded_group, is_active=False),
+        ])
+        response = self.client.get(self.url, {'search': 'inactive', 'exclude_group_name': 'REPAIR'})
+        self.assertEqual(
+            {customer['name'] for customer in response.data},
+            {'Older inactive', 'Ungrouped inactive'},
+        )
 
 
 class LedgerAPITestCase(APITestCase):

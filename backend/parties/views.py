@@ -9,6 +9,9 @@ from django.core.cache import cache
 from datetime import date, datetime
 from calendar import monthrange
 from decimal import Decimal
+from hashlib import sha256
+import json
+import re
 from .models import Customer, CustomerGroup, Supplier, LedgerEntry, PersonalCustomer, PersonalLedgerEntry, InternalCustomer, InternalLedgerEntry, PaymentReminder
 from .serializers import CustomerSerializer, CustomerGroupSerializer, SupplierSerializer, LedgerEntrySerializer, PersonalCustomerSerializer, PersonalLedgerEntrySerializer, InternalCustomerSerializer, InternalLedgerEntrySerializer, PaymentReminderSerializer
 from .internal_ledger_utils import resolve_invoices_for_internal_entries
@@ -153,15 +156,19 @@ def customer_list_create(request):
         exclude_group = request.query_params.get('exclude_group', None)
         exclude_group_name = request.query_params.get('exclude_group_name', None)
         exclude_repair_and_ungrouped = (request.query_params.get('exclude_repair_and_ungrouped') or '').strip().lower() in {'1', 'true', 'yes'}
+        is_active = (request.query_params.get('is_active') or '').strip().lower()
+        if is_active not in {'', 'true', 'false'}:
+            return Response({'is_active': ['Must be true or false.']}, status=status.HTTP_400_BAD_REQUEST)
         
         # Try cache first
         from backend.core.model_cache import get_customer_list_cache_key, CUSTOMER_LIST_CACHE_TTL
-        # Incorporate exclude_group and emoji into cache key
-        cache_key = (
-            f"{get_customer_list_cache_key(search or '', customer_group or '')}"
-            f"_excl_{exclude_group or ''}_excl_name_{(exclude_group_name or '').strip().lower()}"
-            f"_emoji_{emoji_filter}"
+        filters = (
+            search or '', customer_group or '', exclude_group or '',
+            (exclude_group_name or '').strip().lower(), emoji_filter, is_active,
+            (exact_name or '').strip(), exclude_repair_and_ungrouped,
         )
+        filter_hash = sha256(json.dumps(filters, ensure_ascii=True).encode()).hexdigest()
+        cache_key = f"{get_customer_list_cache_key()}_filters_{filter_hash}"
         cached_data = cache.get(cache_key)
         if cached_data:
             response = Response(cached_data)
@@ -183,13 +190,16 @@ def customer_list_create(request):
             )
         if customer_group:
             queryset = queryset.filter(customer_group_id=customer_group)
+        if is_active:
+            queryset = queryset.filter(is_active=is_active == 'true')
         if emoji_filter:
             from backend.core.emoji_filters import build_emoji_name_q
             queryset = queryset.filter(build_emoji_name_q('name', emoji_filter))
         if exclude_group:
             queryset = queryset.exclude(customer_group_id=exclude_group)
         if exclude_group_name:
-            queryset = queryset.exclude(customer_group__name__iexact=exclude_group_name.strip())
+            group_pattern = rf'^\s*{re.escape(exclude_group_name.strip())}\s*$'
+            queryset = queryset.exclude(customer_group__name__iregex=group_pattern)
         if exclude_repair_and_ungrouped:
             queryset = queryset.exclude(customer_group__name__iexact='REPAIR').exclude(
                 Q(customer_group__isnull=True) | Q(customer_group__name__isnull=True) | Q(customer_group__name__exact='')
