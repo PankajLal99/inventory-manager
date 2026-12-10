@@ -1,23 +1,11 @@
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { useEffect, useState, lazy, Suspense } from 'react';
+import { useEffect, useState } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToastProvider } from './lib/toast';
 import { auth } from './lib/auth';
 import { isCreditAppPath, isSalaryBookPath } from './lib/authPaths';
 import { isAccountsOnlyUser } from './pages/credit/creditLedgerUtils';
-
-// Loading fallback
-const PageLoader = () => (
-  <div className="min-h-screen flex items-center justify-center bg-gray-50">
-    <div className="text-center">
-      <div className="text-lg font-medium text-gray-700 mb-4">Loading...</div>
-      <div className="w-48 h-1 bg-gray-200 rounded-full overflow-hidden">
-        <div className="h-full bg-blue-600 animate-pulse" style={{ width: '100%' }} />
-      </div>
-    </div>
-  </div>
-);
 
 // Eager load authentication pages (small, used immediately)
 import Login from './pages/auth/Login';
@@ -29,23 +17,18 @@ import Layout from './components/layout/Layout';
 import CreditLayout from './components/layout/CreditLayout';
 import SalaryBookLayout from './components/layout/SalaryBookLayout';
 
-// Lazy load heavy pages (PHASE 1 OPTIMIZATION)
-const Dashboard = lazy(() => import('./pages/dashboard/Dashboard'));
-const Products = lazy(() => import('./pages/products/Products'));
-const POS = lazy(() => import('./pages/pos/POS'));
-const POSRepair = lazy(() => import('./pages/pos/POSRepair'));
-const Customers = lazy(() => import('./pages/customers/Customers'));
-const Invoices = lazy(() => import('./pages/invoices/Invoices'));
-const InvoiceDetail = lazy(() => import('./pages/invoices/InvoiceDetail'));
-const Purchases = lazy(() => import('./pages/purchases/Purchases'));
-
-// Lazy load other pages
-const SalaryBookDashboard = lazy(() => import('./pages/salary-book/Dashboard'));
-const EmployeeList = lazy(() => import('./pages/salary-book/EmployeeList'));
-const Reports = lazy(() => import('./pages/reports/Reports'));
-const Search = lazy(() => import('./pages/search/Search'));
-
-// Keep other components for now (can be optimized in Phase 2)
+import Dashboard from './pages/dashboard/Dashboard';
+import Products from './pages/products/Products';
+import POS from './pages/pos/POS';
+import POSRepair from './pages/pos/POSRepair';
+import Customers from './pages/customers/Customers';
+import Invoices from './pages/invoices/Invoices';
+import InvoiceDetail from './pages/invoices/InvoiceDetail';
+import Purchases from './pages/purchases/Purchases';
+import SalaryBookDashboard from './pages/salary-book/Dashboard';
+import EmployeeList from './pages/salary-book/EmployeeList';
+import Reports from './pages/reports/Reports';
+import Search from './pages/search/Search';
 import ProductDetail from './pages/products/ProductDetail';
 import RepairRegistration from './pages/pos/RepairRegistration';
 import ActiveCartsOverview from './pages/pos/ActiveCartsOverview';
@@ -114,15 +97,15 @@ const queryClient = new QueryClient({
     queries: {
       refetchOnWindowFocus: false,
       retry: 1,
-      staleTime: 5 * 60 * 1000,
-      gcTime: 10 * 60 * 1000,
+      staleTime: 0,
+      gcTime: 0,
     },
   },
 });
 
 export const getCacheConfig = () => ({
-  staleTime: 5 * 60 * 1000,
-  gcTime: 10 * 60 * 1000,
+  staleTime: 0,
+  gcTime: 0,
 });
 
 function AppShell() {
@@ -285,8 +268,8 @@ function App() {
                 <Route path="credit-ledger/:customerId" element={<CreditLedgerDetail />} />
 
                 {/* Salary book */}
-                <Route path="salary-book" element={<Suspense fallback={<PageLoader />}><SalaryBookDashboard /></Suspense>} />
-                <Route path="salary-book/employees" element={<Suspense fallback={<PageLoader />}><EmployeeList /></Suspense>} />
+                <Route path="salary-book" element={<SalaryBookDashboard />} />
+                <Route path="salary-book/employees" element={<EmployeeList />} />
                 <Route path="salary-book/employees/new" element={<EmployeeForm />} />
                 <Route path="salary-book/employees/:id" element={<EmployeeDetails />} />
                 <Route path="salary-book/employees/:id/edit" element={<EmployeeForm />} />
@@ -317,30 +300,30 @@ function App() {
                 <Route path="salary-book/profile" element={<ProfilePage />} />
 
                 {/* Full inventory app */}
-                <Route index element={<FullAppOnly><Suspense fallback={<PageLoader />}><POS /></Suspense></FullAppOnly>} />
-                <Route path="dashboard" element={<FullAppOnly><Suspense fallback={<PageLoader />}><Dashboard /></Suspense></FullAppOnly>} />
+                <Route index element={<FullAppOnly><POS /></FullAppOnly>} />
+                <Route path="dashboard" element={<FullAppOnly><Dashboard /></FullAppOnly>} />
                 <Route path="dashboard/overall-profit-billing-details" element={<FullAppOnly><OverallProfitBillingDetails /></FullAppOnly>} />
                 <Route path="dashboard/overall-pending-invoice-details" element={<FullAppOnly><OverallPendingInvoiceDetails /></FullAppOnly>} />
                 <Route path="dashboard/wholesale-pending-cleared-details" element={<FullAppOnly><WholesalePendingClearedDetails /></FullAppOnly>} />
                 <Route path="dashboard/metric-details" element={<FullAppOnly><DashboardMetricDetails /></FullAppOnly>} />
-                <Route path="products" element={<FullAppOnly><Suspense fallback={<PageLoader />}><Products /></Suspense></FullAppOnly>} />
+                <Route path="products" element={<FullAppOnly><Products /></FullAppOnly>} />
                 <Route path="products/:id" element={<FullAppOnly><ProductDetail /></FullAppOnly>} />
-                <Route path="pos" element={<FullAppOnly><Suspense fallback={<PageLoader />}><POS /></Suspense></FullAppOnly>} />
+                <Route path="pos" element={<FullAppOnly><POS /></FullAppOnly>} />
                 <Route path="active-carts" element={<FullAppOnly><ActiveCartsOverview /></FullAppOnly>} />
-                <Route path="pos-repair" element={<FullAppOnly><Suspense fallback={<PageLoader />}><POSRepair /></Suspense></FullAppOnly>} />
+                <Route path="pos-repair" element={<FullAppOnly><POSRepair /></FullAppOnly>} />
                 <Route path="pos-repair-new" element={<FullAppOnly><RepairRegistration /></FullAppOnly>} />
-                <Route path="customers" element={<FullAppOnly><Suspense fallback={<PageLoader />}><Customers /></Suspense></FullAppOnly>} />
+                <Route path="customers" element={<FullAppOnly><Customers /></FullAppOnly>} />
                 <Route path="personal-customers" element={<FullAppOnly><PersonalCustomers /></FullAppOnly>} />
-                <Route path="purchases" element={<FullAppOnly><Suspense fallback={<PageLoader />}><Purchases /></Suspense></FullAppOnly>} />
+                <Route path="purchases" element={<FullAppOnly><Purchases /></FullAppOnly>} />
                 <Route path="purchases/:id" element={<FullAppOnly><PurchaseDetail /></FullAppOnly>} />
                 <Route path="pricing" element={<FullAppOnly><Pricing /></FullAppOnly>} />
-                <Route path="invoices" element={<FullAppOnly><Suspense fallback={<PageLoader />}><Invoices /></Suspense></FullAppOnly>} />
-                <Route path="invoices/:id" element={<FullAppOnly><Suspense fallback={<PageLoader />}><InvoiceDetail /></Suspense></FullAppOnly>} />
+                <Route path="invoices" element={<FullAppOnly><Invoices /></FullAppOnly>} />
+                <Route path="invoices/:id" element={<FullAppOnly><InvoiceDetail /></FullAppOnly>} />
                 <Route path="invoices/:id/edit" element={<FullAppOnly><InvoiceEdit /></FullAppOnly>} />
                 <Route path="credit-notes" element={<FullAppOnly><CreditNotes /></FullAppOnly>} />
                 <Route path="credit-notes/:id" element={<FullAppOnly><CreditNoteShowcase /></FullAppOnly>} />
                 <Route path="history" element={<FullAppOnly><History /></FullAppOnly>} />
-                <Route path="reports" element={<FullAppOnly><Suspense fallback={<PageLoader />}><Reports /></Suspense></FullAppOnly>} />
+                <Route path="reports" element={<FullAppOnly><Reports /></FullAppOnly>} />
                 <Route path="replacement" element={<FullAppOnly><Replacement /></FullAppOnly>} />
                 <Route path="replacement/pos" element={<FullAppOnly><ReplacementPOS /></FullAppOnly>} />
                 <Route path="replacement/replace-product" element={<FullAppOnly><ReplaceProduct /></FullAppOnly>} />
@@ -361,7 +344,7 @@ function App() {
                 <Route path="stock" element={<FullAppOnly><StockOverview /></FullAppOnly>} />
                 <Route path="stock-alerts" element={<FullAppOnly><StockAlerts /></FullAppOnly>} />
                 <Route path="stores" element={<FullAppOnly><Stores /></FullAppOnly>} />
-                <Route path="search" element={<FullAppOnly><Suspense fallback={<PageLoader />}><Search /></Suspense></FullAppOnly>} />
+                <Route path="search" element={<FullAppOnly><Search /></FullAppOnly>} />
                 <Route path="vendors" element={<FullAppOnly><Vendors /></FullAppOnly>} />
                 <Route path="categories-brands" element={<FullAppOnly><CategoriesBrands /></FullAppOnly>} />
                 <Route path="custom-nav-links" element={<FullAppOnly><CustomNavLinks /></FullAppOnly>} />
