@@ -62,6 +62,18 @@ let mainUser: User | null = null;
 let creditUser: User | null = null;
 let salaryBookUser: User | null = null;
 
+const userLoadVersions: Record<AuthScope, number> = { main: 0, credit: 0, salary_book: 0 };
+const pendingUserLoads: Partial<Record<AuthScope, {
+  access: string | null;
+  refresh: string | null;
+  promise: Promise<User>;
+}>> = {};
+
+function invalidateUserLoad(scope: AuthScope) {
+  userLoadVersions[scope] += 1;
+  delete pendingUserLoads[scope];
+}
+
 function getSlot(scope: AuthScope): User | null {
   if (scope === 'credit') return creditUser;
   if (scope === 'salary_book') return salaryBookUser;
@@ -78,6 +90,7 @@ export const auth = {
   register: async (data: any) => {
     const response = await authApi.register(data);
     const { access, refresh } = response.data;
+    invalidateUserLoad('main');
     localStorage.setItem(KEYS.main.access, access);
     localStorage.setItem(KEYS.main.refresh, refresh);
     await auth.loadUser('main');
@@ -101,6 +114,7 @@ export const auth = {
       ? await salaryBookApi.login(username, password)
       : await authApi.login(username, password);
     const { access, refresh } = response.data;
+    invalidateUserLoad(scope);
     localStorage.setItem(accessKey(scope), access);
     localStorage.setItem(refreshKey(scope), refresh);
     await auth.loadUser(scope);
@@ -109,6 +123,7 @@ export const auth = {
 
   logout: (scope?: AuthScope) => {
     const active = scope ?? getAuthScopeForPath();
+    invalidateUserLoad(active);
     localStorage.removeItem(accessKey(active));
     localStorage.removeItem(refreshKey(active));
     setSlot(active, null);
@@ -126,10 +141,12 @@ export const auth = {
 
   setAccessToken: (token: string, scope?: AuthScope) => {
     const s = scope ?? getAuthScopeForPath();
+    invalidateUserLoad(s);
     localStorage.setItem(accessKey(s), token);
   },
 
   clearSessionTokens: (scope: AuthScope) => {
+    invalidateUserLoad(scope);
     localStorage.removeItem(accessKey(scope));
     localStorage.removeItem(refreshKey(scope));
     setSlot(scope, null);
@@ -141,23 +158,43 @@ export const auth = {
 
   loadUser: async (scope?: AuthScope) => {
     const s = scope ?? getAuthScopeForPath();
-    try {
-      let token = localStorage.getItem(accessKey(s));
-      if (!token && s === 'salary_book' && localStorage.getItem(refreshKey(s))) {
-        await auth.keepSalaryBookSessionAlive();
-        token = localStorage.getItem(accessKey(s));
-      }
-      if (!token) {
-        setSlot(s, null);
-        throw new Error('Not authenticated');
-      }
-      const response = s === 'salary_book' ? await salaryBookApi.me() : await authApi.me(s);
-      setSlot(s, response.data);
-      return response.data as User;
-    } catch (error) {
-      setSlot(s, null);
-      throw error;
+    const access = localStorage.getItem(accessKey(s));
+    const refresh = localStorage.getItem(refreshKey(s));
+    const pending = pendingUserLoads[s];
+    if (pending && pending.access === access && pending.refresh === refresh) {
+      return pending.promise;
     }
+
+    const version = userLoadVersions[s];
+    const isPending = () =>
+      userLoadVersions[s] === version && pendingUserLoads[s]?.promise === promise;
+    const promise: Promise<User> = Promise.resolve().then(async () => {
+      try {
+        if (!isPending()) throw new Error('Authentication session changed during user lookup');
+        let token = localStorage.getItem(accessKey(s));
+        if (!token && s === 'salary_book' && localStorage.getItem(refreshKey(s))) {
+          await auth.keepSalaryBookSessionAlive();
+          token = localStorage.getItem(accessKey(s));
+        }
+        if (!token) {
+          throw new Error('Not authenticated');
+        }
+        const response = s === 'salary_book' ? await salaryBookApi.me() : await authApi.me(s);
+        const currentToken = localStorage.getItem(accessKey(s));
+        if (userLoadVersions[s] !== version || !currentToken) {
+          throw new Error('Authentication session changed during user lookup');
+        }
+        setSlot(s, response.data);
+        return response.data as User;
+      } catch (error) {
+        if (isPending()) setSlot(s, null);
+        throw error;
+      }
+    }).finally(() => {
+      if (pendingUserLoads[s]?.promise === promise) delete pendingUserLoads[s];
+    });
+    pendingUserLoads[s] = { access, refresh, promise };
+    return promise;
   },
 
   getUser: (scope?: AuthScope) => {
@@ -188,7 +225,12 @@ export const auth = {
   keepSalaryBookSessionAlive: async () => {
     const refresh = localStorage.getItem(KEYS.salary_book.refresh);
     if (!refresh) throw new Error('Not authenticated');
+    const version = userLoadVersions.salary_book;
     const response = await salaryBookApi.refresh(refresh);
+    if (userLoadVersions.salary_book !== version ||
+        localStorage.getItem(KEYS.salary_book.refresh) !== refresh) {
+      throw new Error('Authentication session changed during refresh');
+    }
     const { access, refresh: nextRefresh } = response.data;
     localStorage.setItem(KEYS.salary_book.access, access);
     if (nextRefresh) localStorage.setItem(KEYS.salary_book.refresh, nextRefresh);
@@ -201,6 +243,8 @@ export const auth = {
     if (!access) {
       throw new Error('Not authenticated');
     }
+    invalidateUserLoad('main');
+    invalidateUserLoad('credit');
     localStorage.setItem(KEYS.credit.access, access);
     if (refresh) localStorage.setItem(KEYS.credit.refresh, refresh);
     localStorage.removeItem(KEYS.main.access);

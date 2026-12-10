@@ -45,8 +45,8 @@ export default function Login() {
     setLoading(true);
     try {
       await auth.login(username, password, { creditPortal: false });
-      // Always re-load so group list is fresh after login
-      const user = await auth.loadUser('main');
+      const user = auth.getUser('main');
+      if (!user) throw new Error('User profile was not loaded');
       if (isAccountsOnlyUser(user)) {
         try {
           await auth.promoteMainSessionToCredit();

@@ -1,5 +1,10 @@
 # 🚀 Performance Optimization Documentation
 
+> Historical optimization notes: the route-level lazy loading, global five-minute
+> query cache, credentialed API requests, and manual bundle splitting described
+> elsewhere in this folder were rolled back after regressions. Performance claims
+> in these notes have not been verified against the current production build.
+
 **Project:** Inventory Manager Website Performance Optimization  
 **Status:** ✅ Phase 2 Analysis Complete - Ready for Implementation  
 **Date:** December 10, 2026

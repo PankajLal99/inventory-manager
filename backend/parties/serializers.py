@@ -39,6 +39,8 @@ class CustomerSerializer(serializers.ModelSerializer):
         return cleaned
 
     def get_has_credit_customer(self, obj):
+        if hasattr(obj, '_prefetched_objects_cache') and 'credit_customers' in obj._prefetched_objects_cache:
+            return any(cc.is_active for cc in obj.credit_customers.all())
         return obj.credit_customers.filter(is_active=True).exists()
 
     def get_salary_book_employee_id(self, obj):
@@ -50,7 +52,15 @@ class CustomerSerializer(serializers.ModelSerializer):
         return emp.employee_id if emp else None
 
     def get_waba_group_links(self, obj):
-        links = obj.waba_group_links.select_related('waba_group').filter(is_active=True, waba_group__is_active=True)
+        if hasattr(obj, '_prefetched_objects_cache') and 'waba_group_links' in obj._prefetched_objects_cache:
+            links = [
+                lnk for lnk in obj.waba_group_links.all()
+                if lnk.is_active and lnk.waba_group.is_active
+            ]
+        else:
+            links = obj.waba_group_links.select_related('waba_group').filter(
+                is_active=True, waba_group__is_active=True
+            )
         return [
             {
                 'id': lnk.id,

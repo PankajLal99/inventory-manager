@@ -133,7 +133,7 @@ export default function Layout() {
     const loadUser = async () => {
       if (auth.isMainAuthenticated()) {
         try {
-          const loadedUser = await auth.loadUser('main');
+          const loadedUser = auth.getUser('main') || (await auth.loadUser('main'));
           setUser(loadedUser);
         } catch (error) {
           navigate('/login');
