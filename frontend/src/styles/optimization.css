@@ -1,0 +1,41 @@
+/* CSS Optimization - Phase 2 */
+
+/* Critical rendering path optimization */
+html {
+  scroll-behavior: auto;
+  font-display: swap;
+}
+
+/* Optimize animations */
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Virtual list optimization */
+.virtual-list-container {
+  contain: layout style paint;
+  will-change: scroll-position;
+}
+
+.virtual-list-item {
+  contain: content;
+}
+
+/* Image optimization */
+img[loading="lazy"] {
+  content-visibility: auto;
+}
+
+/* Page transitions */
+.page-enter {
+  animation: fadeIn 0.3s ease-in;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}

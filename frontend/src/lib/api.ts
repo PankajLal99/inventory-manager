@@ -48,6 +48,8 @@ const api = axios.create({
   headers: {
     'Content-Type': 'application/json',
   },
+  // Add withCredentials to send cookies and avoid preflight for auth
+  withCredentials: true,
 });
 
 // Request interceptor — use main or credit tokens based on current page / request scope
