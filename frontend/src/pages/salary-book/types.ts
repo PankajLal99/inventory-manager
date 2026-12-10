@@ -31,6 +31,14 @@ export interface Employee {
   mtshop_customer: number | null;
   mtshop_customer_name: string | null;
   mtshop_customer_phone: string | null;
+  waba_group_links?: Array<{
+    id: number;
+    waba_group_id: number;
+    name: string;
+    group_link: string;
+    tag: string;
+    notify_on_checkin: boolean;
+  }>;
   status: 'ACTIVE' | 'INACTIVE';
   notes: string;
 }

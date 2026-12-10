@@ -797,7 +797,19 @@ def credit_cart_checkout(request, pk):
     invoice = CreditInvoice.objects.select_related('customer', 'store', 'created_by').prefetch_related('items').get(
         pk=invoice.pk
     )
-    return Response(CreditInvoiceSerializer(invoice).data, status=status.HTTP_201_CREATED)
+    # The invoice Photo is rendered in the browser (same image as the Photo button) and
+    # uploaded to /waba/credit-invoices/<id>/photo/. Tell the UI whether anyone is listening.
+    payload = CreditInvoiceSerializer(invoice).data
+    try:
+        from backend.waba.services import count_invoice_photo_targets
+        payload['waba_photo_targets'] = count_invoice_photo_targets(invoice)
+    except Exception:
+        import logging as _logging
+        _logging.getLogger('backend.credit').exception(
+            'Failed resolving WABA photo targets for invoice_id=%s', invoice.pk
+        )
+        payload['waba_photo_targets'] = 0
+    return Response(payload, status=status.HTTP_201_CREATED)
 
 
 # ── Invoices ────────────────────────────────────────────────────────────────

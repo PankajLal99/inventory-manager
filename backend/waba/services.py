@@ -1,0 +1,675 @@
+"""Core WABA Group sync, check-in alerts, 10 AM stock broadcasts, payment reminders & invoice PNG delivery."""
+
+from __future__ import annotations
+
+import base64
+import json
+import logging
+import os
+import re
+import urllib.error
+import urllib.request
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any
+
+from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
+
+from .models import CustomerWABAGroup, WABADispatchLog, WABAGroup
+
+logger = logging.getLogger('backend.waba')
+
+_MT_TOKENS_RE = re.compile(r'\b(?:MT|SHOP|MTSHOP|BOY|BOYS|SHOPBOY)\b', re.IGNORECASE)
+
+
+def normalize_indian_phone(phone: str | None) -> str:
+    if not phone:
+        return ''
+    digits = re.sub(r'\D', '', str(phone))
+    if len(digits) >= 10:
+        tail = digits[-10:]
+        if tail[0] in '6789':
+            return tail
+    return ''
+
+
+def normalize_person_name(name: str | None) -> str:
+    cleaned = _MT_TOKENS_RE.sub(' ', str(name or ''))
+    cleaned = re.sub(r'[^A-Za-z0-9\s]', ' ', cleaned)
+    return ' '.join(cleaned.split()).strip().upper()
+
+
+@transaction.atomic
+def sync_mt_group_customers_and_employees() -> dict[str, Any]:
+    """
+    Ensure 1:1 relation between Customer (CustomerGroup 'MTSHOP') and salary_book.Employee.
+    - Links unlinked Employees to matching MTSHOP Customers by 10-digit mobile or normalized name.
+    - Creates an MTSHOP Customer if an active Employee has none.
+    - Creates/links a salary_book.Employee for any active MTSHOP Customer with a valid phone and no Employee.
+    - Backfills missing Customer.phone from Employee.mobile when non-conflicting.
+    """
+    from backend.parties.models import Customer, CustomerGroup
+    from backend.salary_book.models import Employee
+
+    mt_group, _ = CustomerGroup.objects.get_or_create(
+        name='MTSHOP',
+        defaults={'description': 'MT Shop / Salary Book Employees'},
+    )
+
+    mt_customers = list(
+        Customer.objects.filter(customer_group=mt_group, is_active=True).order_by('id')
+    )
+    employees = list(Employee.objects.all().order_by('id'))
+
+    linked_customer_ids = {e.mtshop_customer_id for e in employees if e.mtshop_customer_id}
+    linked_pairs: list[dict[str, Any]] = []
+    created_customers = 0
+    created_employees = 0
+    phones_backfilled = 0
+
+    # Pass 1: Link every Employee without mtshop_customer
+    for emp in employees:
+        if emp.mtshop_customer_id:
+            cust = emp.mtshop_customer
+            emp_phone = normalize_indian_phone(emp.mobile)
+            if cust and cust.customer_group_id != mt_group.id:
+                cust.customer_group = mt_group
+                cust._skip_waba_sync = True
+                cust.save(update_fields=['customer_group', 'updated_at'])
+            if cust and emp_phone and not cust.phone and not Customer.objects.filter(phone=emp_phone).exists():
+                cust.phone = emp_phone
+                cust._skip_waba_sync = True
+                cust.save(update_fields=['phone', 'updated_at'])
+                phones_backfilled += 1
+            linked_pairs.append(
+                {
+                    'employee_id': emp.id,
+                    'employee_code': emp.employee_id,
+                    'employee_name': emp.name,
+                    'customer_id': emp.mtshop_customer_id,
+                    'customer_name': cust.name if cust else '',
+                    'action': 'already_linked',
+                }
+            )
+            continue
+
+        emp_phone = normalize_indian_phone(emp.mobile)
+        emp_norm = normalize_person_name(emp.name)
+        matched = None
+
+        if emp_phone:
+            for c in mt_customers:
+                if c.id in linked_customer_ids:
+                    continue
+                if normalize_indian_phone(c.phone) == emp_phone:
+                    matched = c
+                    break
+
+        if matched is None and emp_norm:
+            for c in mt_customers:
+                if c.id in linked_customer_ids:
+                    continue
+                if normalize_person_name(c.name) == emp_norm:
+                    matched = c
+                    break
+
+        action = 'linked_existing'
+        if matched is None:
+            # Also check if a Customer outside MTSHOP group exists with exact `<NAME> MT SHOP`
+            candidate_name = f'{emp.name.strip().upper()} MT SHOP'
+            matched = Customer.objects.filter(name__iexact=candidate_name).first()
+            if matched and matched.id not in linked_customer_ids:
+                matched.customer_group = mt_group
+                matched._skip_waba_sync = True
+                matched.save(update_fields=['customer_group', 'updated_at'])
+                mt_customers.append(matched)
+            else:
+                phone_to_set = emp_phone or None
+                if phone_to_set and Customer.objects.filter(phone=phone_to_set).exists():
+                    phone_to_set = None
+                matched = Customer(
+                    name=candidate_name,
+                    phone=phone_to_set,
+                    customer_group=mt_group,
+                    is_active=(emp.status == Employee.STATUS_ACTIVE),
+                )
+                matched._skip_waba_sync = True
+                matched.save()
+                mt_customers.append(matched)
+                created_customers += 1
+                action = 'created_customer'
+
+        # Backfill phone on matched customer if blank and non-conflicting
+        if emp_phone and not matched.phone and not Customer.objects.filter(phone=emp_phone).exists():
+            matched.phone = emp_phone
+            matched._skip_waba_sync = True
+            matched.save(update_fields=['phone', 'updated_at'])
+            phones_backfilled += 1
+
+        emp.mtshop_customer = matched
+        emp._skip_waba_sync = True
+        emp.save(update_fields=['mtshop_customer', 'updated_at'])
+        linked_customer_ids.add(matched.id)
+        linked_pairs.append(
+            {
+                'employee_id': emp.id,
+                'employee_code': emp.employee_id,
+                'employee_name': emp.name,
+                'customer_id': matched.id,
+                'customer_name': matched.name,
+                'action': action,
+            }
+        )
+
+    # Pass 2: Any remaining active MTSHOP Customer without an Employee gets an Employee created
+    for cust in mt_customers:
+        if cust.id in linked_customer_ids:
+            continue
+        cust_phone = normalize_indian_phone(cust.phone)
+        if not cust_phone:
+            continue
+        clean_emp_name = normalize_person_name(cust.name) or cust.name.strip()
+        join_date = timezone.localtime(cust.created_at).date() if cust.created_at else timezone.localdate()
+        new_emp = Employee(
+            name=clean_emp_name,
+            mobile=cust_phone,
+            date_of_joining=join_date,
+            monthly_salary=Decimal('0.00'),
+            mtshop_customer=cust,
+            status=Employee.STATUS_ACTIVE,
+            notes='Auto-linked from MTSHOP Customer Group',
+        )
+        new_emp._skip_waba_sync = True
+        new_emp.save()
+        linked_customer_ids.add(cust.id)
+        created_employees += 1
+        linked_pairs.append(
+            {
+                'employee_id': new_emp.id,
+                'employee_code': new_emp.employee_id,
+                'employee_name': new_emp.name,
+                'customer_id': cust.id,
+                'customer_name': cust.name,
+                'action': 'created_employee',
+            }
+        )
+
+    return {
+        'mt_group_id': mt_group.id,
+        'mt_group_name': mt_group.name,
+        'total_linked': len(linked_pairs),
+        'created_customers': created_customers,
+        'created_employees': created_employees,
+        'phones_backfilled': phones_backfilled,
+        'pairs': linked_pairs,
+    }
+
+
+def _intraflow_config() -> tuple[str, str]:
+    url = (
+        os.environ.get('INTRAFLOW_API_URL')
+        or os.environ.get('INTRAFLOW_URL')
+        or 'http://127.0.0.1:8000'
+    ).rstrip('/')
+    token = (
+        os.environ.get('INTRAFLOW_PAT')
+        or os.environ.get('INTRAFLOW_DISPATCH_TOKEN')
+        or ''
+    ).strip()
+    return url, token
+
+
+def dispatch_to_intraflow(
+    *,
+    event_type: str,
+    waba_group: WABAGroup | None,
+    message_text: str,
+    dedupe_key: str = '',
+    customer=None,
+    employee=None,
+    credit_invoice=None,
+    payment_reminder=None,
+    fallback_phone: str = '',
+    image_png_bytes: bytes | None = None,
+    image_filename: str = '',
+    dry_run: bool = False,
+    force: bool = False,
+) -> WABADispatchLog:
+    """Send a WhatsApp group message (or PNG image + caption) via IntraFlow and log it."""
+    if dedupe_key and not force and not dry_run:
+        existing = WABADispatchLog.objects.filter(
+            dedupe_key=dedupe_key,
+            status__in=['sent', 'simulated', 'queued_intraflow'],
+        ).first()
+        if existing:
+            return existing
+
+    recipient = ''
+    if waba_group:
+        recipient = (waba_group.group_jid or waba_group.group_link or '').strip()
+    if not recipient and fallback_phone:
+        digits = normalize_indian_phone(fallback_phone)
+        recipient = f'91{digits}' if digits else fallback_phone
+
+    log_row = WABADispatchLog.objects.create(
+        event_type=event_type,
+        dedupe_key=dedupe_key,
+        waba_group=waba_group,
+        customer=customer,
+        employee=employee,
+        credit_invoice=credit_invoice,
+        payment_reminder=payment_reminder,
+        recipient=recipient,
+        message_text=message_text,
+        has_image=bool(image_png_bytes),
+        status='dry_run' if dry_run else 'pending',
+    )
+    if dry_run:
+        log_row.provider_response = {'dry_run': True, 'recipient': recipient}
+        log_row.save(update_fields=['provider_response'])
+        return log_row
+
+    base_url, pat = _intraflow_config()
+    payload: dict[str, Any] = {
+        'event_type': event_type,
+        'group_name': waba_group.name if waba_group else '',
+        'group_jid': (waba_group.group_jid if waba_group else '') or '',
+        'group_link': (waba_group.group_link if waba_group else '') or '',
+        'tag': (waba_group.tag if waba_group else '') or event_type,
+        'fallback_phone': fallback_phone or '',
+        'message': message_text,
+    }
+    if image_png_bytes:
+        payload['image_base64'] = base64.b64encode(image_png_bytes).decode('ascii')
+        payload['image_filename'] = image_filename or 'credit-invoice.png'
+
+    headers = {'Content-Type': 'application/json', 'Accept': 'application/json'}
+    if pat:
+        headers['Authorization'] = f'Bearer {pat}'
+
+    req = urllib.request.Request(
+        f'{base_url}/api/v1/whatsapp/groups/dispatch',
+        data=json.dumps(payload).encode('utf-8'),
+        headers=headers,
+        method='POST',
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            resp_body = json.loads(resp.read().decode('utf-8') or '{}')
+            log_row.status = str(resp_body.get('status') or 'sent')
+            log_row.provider_response = resp_body
+            log_row.save(update_fields=['status', 'provider_response'])
+    except urllib.error.HTTPError as exc:
+        err_txt = exc.read().decode('utf-8', errors='ignore')[:400]
+        log_row.status = 'failed'
+        log_row.provider_response = {'http_status': exc.code, 'error': err_txt}
+        log_row.save(update_fields=['status', 'provider_response'])
+    except Exception as exc:
+        log_row.status = 'logged_offline'
+        log_row.provider_response = {'note': 'IntraFlow unreachable; stored in WABADispatchLog', 'error': str(exc)}
+        log_row.save(update_fields=['status', 'provider_response'])
+    return log_row
+
+
+ATTENDANCE_TAGS = {'attendance', 'checkin', 'check_in', 'attendance_checkin', 'mt_attendance', 'mt_group'}
+INVOICE_TAGS = {'credit_invoice', 'invoice', 'bill', 'billing', 'ledger'}
+REMINDER_TAGS = {'payment_reminder', 'reminder', 'collection', 'payment', 'ledger'}
+STOCK_TAGS = {'stock', 'stock_update', 'morning_stock', 'catalog'}
+
+
+def resolve_customer_groups_for_tag(customer, accepted_tags: set[str], flag_field: str | None = None) -> list[WABAGroup]:
+    """Return active WABAGroups linked to `customer` matching `accepted_tags` or boolean `flag_field`."""
+    if not customer:
+        return []
+    links = list(
+        CustomerWABAGroup.objects.select_related('waba_group').filter(
+            customer=customer,
+            is_active=True,
+            waba_group__is_active=True,
+        )
+    )
+    groups: list[WABAGroup] = []
+    seen_ids: set[int] = set()
+    for link in links:
+        link_tag = str(link.tag or '').strip().lower()
+        grp_tags = link.waba_group.all_tags_lower()
+        flag_ok = bool(getattr(link, flag_field, False)) if flag_field else False
+        if flag_ok or link_tag in accepted_tags or bool(grp_tags & accepted_tags):
+            if link.waba_group_id not in seen_ids:
+                seen_ids.add(link.waba_group_id)
+                groups.append(link.waba_group)
+    return groups
+
+
+def notify_attendance_event(
+    attendance,
+    *,
+    event_type: str = 'checkin',
+    dry_run: bool = False,
+    force: bool = False,
+) -> list[WABADispatchLog]:
+    """Notify linked WABAGroups when an MT Employee checks in or checks out."""
+    employee = attendance.employee
+    customer = employee.mtshop_customer
+    groups = resolve_customer_groups_for_tag(customer, ATTENDANCE_TAGS, flag_field='notify_on_checkin')
+
+    # Also include any global auto_send_attendance WABAGroup (e.g. main MT Staff Attendance group)
+    for grp in WABAGroup.objects.filter(is_active=True, auto_send_attendance=True):
+        if all(g.id != grp.id for g in groups):
+            groups.append(grp)
+
+    if not groups:
+        return []
+
+    is_checkout = event_type.lower() in {'checkout', 'check_out', 'out'}
+    ts = attendance.check_out_time if is_checkout else attendance.check_in_time
+    if ts is not None and timezone.is_aware(ts):
+        time_str = timezone.localtime(ts).strftime('%I:%M %p IST')
+    elif ts is not None:
+        time_str = ts.strftime('%I:%M %p')
+    else:
+        time_str = timezone.localtime(timezone.now()).strftime('%I:%M %p IST')
+
+    if is_checkout:
+        hrs = round((attendance.worked_minutes or 0) / 60.0, 2)
+        msg = (
+            f'🏁 *Attendance Check-Out — Manish Traders*\n'
+            f'👤 *{employee.name}* ({employee.employee_id})\n'
+            f'📅 Date: {attendance.date.strftime("%d %b %Y")}\n'
+            f'🕒 Checked Out: *{time_str}*\n'
+            f'⏱️ Worked: {hrs} hrs'
+        )
+        ev_code = WABADispatchLog.EVENT_CHECKOUT
+    else:
+        late_str = (
+            f'Late by {attendance.minutes_late} min'
+            if attendance.is_late and attendance.minutes_late
+            else 'On Time ✅'
+        )
+        msg = (
+            f'✅ *Attendance Check-In — Manish Traders*\n'
+            f'👤 *{employee.name}* ({employee.employee_id})\n'
+            f'📅 Date: {attendance.date.strftime("%d %b %Y")}\n'
+            f'🕘 Checked In: *{time_str}* ({late_str})'
+        )
+        ev_code = WABADispatchLog.EVENT_CHECKIN
+
+    logs: list[WABADispatchLog] = []
+    for grp in groups:
+        dedupe = f'att:{employee.id}:{attendance.date.isoformat()}:{ev_code}:grp:{grp.id}'
+        log_row = dispatch_to_intraflow(
+            event_type=ev_code,
+            waba_group=grp,
+            message_text=msg,
+            dedupe_key=dedupe,
+            customer=customer,
+            employee=employee,
+            fallback_phone=employee.mobile,
+            dry_run=dry_run,
+            force=force,
+        )
+        logs.append(log_row)
+    return logs
+
+
+def build_stock_message_for_filter(*, categories=None, brands=None, group_name: str = '') -> tuple[str, int]:
+    """Build customer-safe morning stock summary (strictly no purchase costs or barcodes)."""
+    from backend.catalog.models import Product
+    from backend.inventory.models import Stock
+
+    qs = Product.objects.filter(is_active=True).select_related('category', 'brand')
+    cat_list = list(categories or [])
+    brand_list = list(brands or [])
+    if cat_list and brand_list:
+        qs = qs.filter(Q(category__in=cat_list) | Q(brand__in=brand_list))
+    elif cat_list:
+        qs = qs.filter(category__in=cat_list)
+    elif brand_list:
+        qs = qs.filter(brand__in=brand_list)
+
+    products = list(qs.order_by('name')[:150])
+    if not products:
+        scope_lbl = ', '.join([c.name for c in cat_list] + [b.name for b in brand_list]) or 'Selected Catalog'
+        return f'📦 *Manish Traders Morning Stock Update ({scope_lbl})*\nNo active products matched right now.', 0
+
+    prod_ids = [p.id for p in products]
+    stock_totals: dict[int, int] = {}
+    for row in Stock.objects.filter(product_id__in=prod_ids):
+        avail = max(0, int((row.quantity or 0) - (row.reserved_quantity or 0)))
+        stock_totals[row.product_id] = stock_totals.get(row.product_id, 0) + avail
+
+    in_stock_lines: list[str] = []
+    for p in products:
+        qty = stock_totals.get(p.id, 0)
+        if qty <= 0 and len(products) > 15:
+            continue
+        brand_tag = f' [{p.brand.name}]' if p.brand_id and p.brand else ''
+        qty_badge = f'{qty} pcs' if qty > 0 else 'Available on order'
+        in_stock_lines.append(f'• *{p.name}*{brand_tag} — {qty_badge}')
+        if len(in_stock_lines) >= 28:
+            break
+
+    if not in_stock_lines:
+        for p in products[:15]:
+            in_stock_lines.append(f'• *{p.name}* — Enquire for stock')
+
+    scope_bits = []
+    if cat_list:
+        scope_bits.append('Categories: ' + ', '.join(c.name for c in cat_list))
+    if brand_list:
+        scope_bits.append('Brands: ' + ', '.join(b.name for b in brand_list))
+    scope_header = ' | '.join(scope_bits) or group_name or 'Daily Stock'
+    today_str = timezone.localdate().strftime('%d %b %Y')
+
+    header = (
+        f'📦 *Manish Traders — 10:00 AM Stock Update*\n'
+        f'🗓️ {today_str} · _{scope_header}_\n\n'
+    )
+    footer = '\n\n💬 Reply in group or message +91 91836 35300 to place your order!'
+    return header + '\n'.join(in_stock_lines) + footer, len(in_stock_lines)
+
+
+def build_and_dispatch_stock_updates(
+    *,
+    waba_group_id: int | None = None,
+    category_id: int | None = None,
+    brand_id: int | None = None,
+    only_due_morning: bool = False,
+    dry_run: bool = False,
+    force: bool = False,
+) -> list[dict[str, Any]]:
+    """Generate and post stock updates to linked Category / Brand WABAGroups."""
+    from backend.catalog.models import Brand, Category
+
+    today = timezone.localdate()
+    results: list[dict[str, Any]] = []
+
+    if waba_group_id:
+        groups = list(WABAGroup.objects.filter(pk=waba_group_id, is_active=True))
+    elif category_id or brand_id:
+        q = Q()
+        if category_id:
+            q |= Q(categories__id=category_id)
+        if brand_id:
+            q |= Q(brands__id=brand_id)
+        groups = list(WABAGroup.objects.filter(q, is_active=True).distinct())
+        if not groups:
+            cats = list(Category.objects.filter(pk=category_id)) if category_id else []
+            brs = list(Brand.objects.filter(pk=brand_id)) if brand_id else []
+            msg, cnt = build_stock_message_for_filter(categories=cats, brands=brs)
+            return [{'group_id': None, 'group_name': 'Preview Only', 'items_count': cnt, 'message': msg, 'status': 'preview'}]
+    else:
+        qs = WABAGroup.objects.filter(is_active=True)
+        if only_due_morning:
+            qs = qs.filter(auto_post_stock_morning=True)
+        groups = [g for g in qs if g.categories.exists() or g.brands.exists() or g.auto_post_stock_morning]
+
+    for grp in groups:
+        if only_due_morning and not force and grp.last_stock_posted_date == today:
+            continue
+        cats = list(grp.categories.filter(is_active=True))
+        brs = list(grp.brands.filter(is_active=True))
+        if category_id:
+            cats = [c for c in cats if c.id == category_id] or list(Category.objects.filter(pk=category_id))
+        if brand_id:
+            brs = [b for b in brs if b.id == brand_id] or list(Brand.objects.filter(pk=brand_id))
+        msg, cnt = build_stock_message_for_filter(categories=cats, brands=brs, group_name=grp.name)
+        dedupe = f'stock:{grp.id}:{today.isoformat()}'
+        log_row = dispatch_to_intraflow(
+            event_type=WABADispatchLog.EVENT_STOCK,
+            waba_group=grp,
+            message_text=msg,
+            dedupe_key=dedupe,
+            dry_run=dry_run,
+            force=force,
+        )
+        if not dry_run and log_row.status in {'sent', 'simulated', 'queued_intraflow', 'logged_offline'}:
+            grp.last_stock_posted_date = today
+            grp.save(update_fields=['last_stock_posted_date', 'updated_at'])
+        results.append(
+            {
+                'log_id': log_row.id,
+                'group_id': grp.id,
+                'group_name': grp.name,
+                'items_count': cnt,
+                'status': log_row.status,
+                'message': msg,
+            }
+        )
+    return results
+
+
+def dispatch_payment_reminder(reminder, *, dry_run: bool = False, force: bool = True) -> list[WABADispatchLog]:
+    """Send a payment reminder for `parties.PaymentReminder` to the customer's WABA group or phone."""
+    customer = reminder.customer
+    if not customer:
+        return []
+    groups = resolve_customer_groups_for_tag(customer, REMINDER_TAGS, flag_field='notify_on_reminder')
+    msg = (
+        f'🔔 *Payment Reminder — Manish Traders*\n'
+        f'👤 Customer: *{customer.name}*\n'
+        f'💰 Amount Due: *Rs. {Decimal(str(reminder.due_amount)):,.2f}*\n'
+        f'📅 Due Date: *{reminder.due_date.strftime("%d %b %Y")}*\n\n'
+        f'Kindly arrange payment at your earliest convenience or reply with payment confirmation. Thank you!'
+    )
+    logs: list[WABADispatchLog] = []
+    targets = groups or [None]
+    for grp in targets:
+        dedupe = f'rem:{reminder.id}:{date.today().isoformat()}:grp:{grp.id if grp else "direct"}'
+        log_row = dispatch_to_intraflow(
+            event_type=WABADispatchLog.EVENT_REMINDER,
+            waba_group=grp,
+            message_text=msg,
+            dedupe_key=dedupe,
+            customer=customer,
+            payment_reminder=reminder,
+            fallback_phone=customer.phone or '',
+            dry_run=dry_run,
+            force=force,
+        )
+        logs.append(log_row)
+    return logs
+
+
+def resolve_party_customer_for_credit_invoice(invoice):
+    """Resolve `parties.Customer` from `CreditInvoice.customer` (`linked_customer` or phone/name)."""
+    from backend.parties.models import Customer
+
+    cred_cust = invoice.customer
+    if getattr(cred_cust, 'linked_customer_id', None):
+        return cred_cust.linked_customer
+    phone = normalize_indian_phone(getattr(cred_cust, 'phone', None))
+    if phone:
+        found = Customer.objects.filter(phone__endswith=phone, is_active=True).first()
+        if found:
+            return found
+    if getattr(cred_cust, 'name', None):
+        return Customer.objects.filter(name__iexact=cred_cust.name.strip(), is_active=True).first()
+    return None
+
+
+def count_invoice_photo_targets(invoice) -> int:
+    """How many WABAGroups would receive this invoice's Photo (lets the UI skip rendering when 0)."""
+    party_customer = resolve_party_customer_for_credit_invoice(invoice)
+    return len(resolve_customer_groups_for_tag(party_customer, INVOICE_TAGS, flag_field='notify_on_invoice'))
+
+
+def save_invoice_snapshots(invoice, pages: list[bytes]):
+    """Persist the browser-rendered Photo pages (replaces any previous snapshot for this invoice)."""
+    from django.core.files.base import ContentFile
+    from .models import CreditInvoiceSnapshot
+
+    for old in CreditInvoiceSnapshot.objects.filter(invoice=invoice):
+        if old.image:
+            old.image.delete(save=False)
+        old.delete()
+    total = len(pages)
+    saved = []
+    for idx, png in enumerate(pages, start=1):
+        snap = CreditInvoiceSnapshot(invoice=invoice, part_index=idx, part_count=total, size_bytes=len(png))
+        snap.image.save(f'invoice-{invoice.invoice_number}-p{idx}.png', ContentFile(png), save=False)
+        snap.save()
+        saved.append(snap)
+    return saved
+
+
+def stored_invoice_pages(invoice) -> list[bytes]:
+    return [s.read_bytes() for s in invoice.waba_snapshots.all().order_by('part_index') if s.image]
+
+
+def dispatch_credit_invoice_image(
+    invoice,
+    *,
+    pages: list[bytes] | None = None,
+    waba_group_id: int | None = None,
+    dry_run: bool = False,
+    force: bool = False,
+) -> list[WABADispatchLog]:
+    """Send the invoice's UI-generated Photo page(s) to the customer's linked WABAGroup(s).
+
+    Images are never rendered on the server: pass `pages` (fresh upload) or the
+    previously stored snapshot pages are used. With neither, nothing is sent.
+    """
+    if pages is None:
+        pages = stored_invoice_pages(invoice)
+    if not pages:
+        return []
+
+    party_customer = resolve_party_customer_for_credit_invoice(invoice)
+    if waba_group_id:
+        groups = list(WABAGroup.objects.filter(pk=waba_group_id, is_active=True))
+    else:
+        groups = resolve_customer_groups_for_tag(party_customer, INVOICE_TAGS, flag_field='notify_on_invoice')
+
+    if not groups:
+        return []
+
+    base_caption = (
+        f'🧾 *Credit Invoice #{invoice.invoice_number} — Manish Traders*\n'
+        f'👤 Customer: *{invoice.customer.name}*\n'
+        f'💵 Invoice Amount: *Rs. {Decimal(str(invoice.total)):,.2f}*'
+    )
+    total = len(pages)
+    logs: list[WABADispatchLog] = []
+    for grp in groups:
+        for idx, png_bytes in enumerate(pages, start=1):
+            caption = base_caption if idx == 1 else f'🧾 Invoice #{invoice.invoice_number} — page {idx} of {total}'
+            if idx == 1 and total > 1:
+                caption += f'\n📄 Page 1 of {total}'
+            log_row = dispatch_to_intraflow(
+                event_type=WABADispatchLog.EVENT_INVOICE,
+                waba_group=grp,
+                message_text=caption,
+                dedupe_key=f'credinv:{invoice.id}:grp:{grp.id}:p{idx}',
+                customer=party_customer,
+                credit_invoice=invoice,
+                fallback_phone=invoice.customer.phone or (party_customer.phone if party_customer else '') or '',
+                image_png_bytes=png_bytes,
+                image_filename=f'invoice-{invoice.invoice_number}-p{idx}.png',
+                dry_run=dry_run,
+                force=force,
+            )
+            logs.append(log_row)
+    return logs

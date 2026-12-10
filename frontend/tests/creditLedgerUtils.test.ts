@@ -3,6 +3,7 @@ import {
   compareLedgerStatementRows,
   formatDurationYearsMonths,
   ledgerEventTimeMs,
+  recalculateLedgerRunningBalances,
 } from '../src/pages/credit/creditLedgerUtils'
 
 describe('formatDurationYearsMonths', () => {
@@ -56,6 +57,22 @@ describe('compareLedgerStatementRows', () => {
       'Backdated Payment',
       'Dr Sales 3',
       'Cr UPI (Backdated)',
+    ])
+  })
+})
+
+describe('recalculateLedgerRunningBalances', () => {
+  it('recomputes running_balance and balance_side in sorted order from opening balance', () => {
+    const rows = [
+      { id: 1, debit: '100', credit: '0', running_balance: '999', balance_side: 'Cr' },
+      { id: 2, debit: '0', credit: '150', running_balance: '999', balance_side: 'Dr' },
+      { id: 3, debit: '75', credit: '0', running_balance: '999', balance_side: 'Cr' },
+    ]
+    const out = recalculateLedgerRunningBalances(rows, '20', 'Dr')
+    expect(out.map((r) => `${r.running_balance} ${r.balance_side}`)).toEqual([
+      '120.00 Dr',
+      '30.00 Cr',
+      '45.00 Dr',
     ])
   })
 })

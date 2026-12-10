@@ -23,6 +23,11 @@ class Category(models.Model):
     name = models.CharField(max_length=200, db_index=True)
     parent = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True, related_name='children')
     description = models.TextField(blank=True)
+    waba_groups = models.ManyToManyField(
+        'waba.WABAGroup',
+        related_name='categories',
+        blank=True,
+    )
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -39,6 +44,11 @@ class Brand(models.Model):
     """Product brands"""
     name = models.CharField(max_length=200, unique=True)
     description = models.TextField(blank=True)
+    waba_groups = models.ManyToManyField(
+        'waba.WABAGroup',
+        related_name='brands',
+        blank=True,
+    )
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

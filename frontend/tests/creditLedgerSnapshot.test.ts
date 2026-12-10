@@ -169,9 +169,11 @@ describe('buildCreditLedgerSnapshotPageHtmlList', () => {
       daysPerPage: 15,
     })
     expect(pages).toHaveLength(2)
+    expect(pages[0]).toContain('Lines 1–2')
     expect(pages[0]).not.toContain('Balance Carried Forward')
     expect(pages[1]).toContain('Balance Carried Forward')
     expect(pages[1]).toContain('300.00 Dr')
+    expect(pages[1]).toContain('Lines 3–3')
   })
 
   it('keeps a latest-created backdated entry on the last screenshot page', () => {
@@ -222,6 +224,50 @@ describe('buildCreditLedgerSnapshotPageHtmlList', () => {
     expect(pages).toHaveLength(2)
     expect(pages[1]).toContain('Balance Carried Forward')
     expect(pages[1]).toContain('Cr Backdated Payment')
-    expect(pages[1]).toContain('Lines 3–4')
+    expect(pages[0]).toContain('Lines 1–2')
+    expect(pages[1]).toContain('Lines 3–3')
+  })
+
+  it('recomputes running balances in sorted display order even if input rows had mismatched balances', () => {
+    const statement = {
+      customer: { name: 'Manish Traders' },
+      opening_balance: '242405',
+      opening_side: 'Dr',
+      closing_balance: '261464',
+      closing_side: 'Dr',
+      total_debit: '84163',
+      total_credit: '65104',
+      rows: [
+        {
+          id: 2,
+          created_at: '2026-11-30T10:00:00',
+          particulars: 'Dr Sales',
+          debit: '4440',
+          credit: '0',
+          running_balance: '235753',
+          balance_side: 'Dr',
+        },
+        {
+          id: 1,
+          created_at: '2026-12-02T10:00:00',
+          particulars: 'Cr Return',
+          debit: '0',
+          credit: '11092',
+          running_balance: '231313',
+          balance_side: 'Dr',
+        },
+      ],
+    }
+    const pages = buildCreditLedgerSnapshotPageHtmlList(statement, {
+      useRows: true,
+      useDays: false,
+      rowsPerPage: 20,
+      daysPerPage: 15,
+    })
+    expect(pages).toHaveLength(1)
+    // id 1 (Cr Return 11092): 242405 - 11092 = 231313.00 Dr
+    expect(pages[0]).toContain('2,31,313.00 Dr')
+    // id 2 (Dr Sales 4440): 231313 + 4440 = 235753.00 Dr
+    expect(pages[0]).toContain('2,35,753.00 Dr')
   })
 })

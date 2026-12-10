@@ -352,3 +352,36 @@ export function compareLedgerStatementRows(a: LedgerSortRow, b: LedgerSortRow): 
   if (ta !== tb) return ta - tb;
   return (Number(a.id) || 0) - (Number(b.id) || 0);
 }
+
+export type LedgerBalanceRow = LedgerSortRow & {
+  debit?: string | number | null;
+  credit?: string | number | null;
+  running_balance?: string | number | null;
+  balance_side?: string | null;
+};
+
+/**
+ * Recompute running_balance and balance_side in the exact display order of `rows`,
+ * starting from `openingBalance` / `openingSide`, so the Balance column always matches
+ * the rendered row order even if rows were re-sorted on the client.
+ */
+export function recalculateLedgerRunningBalances<T extends LedgerBalanceRow>(
+  rows: T[],
+  openingBalance?: string | number | null,
+  openingSide?: string | null
+): T[] {
+  const openNum = Number(openingBalance) || 0;
+  const isOpenCr = String(openingSide || 'Dr').trim().toUpperCase() === 'CR';
+  let runningPaise = Math.round(Math.abs(openNum) * 100) * (isOpenCr ? -1 : 1);
+
+  return rows.map((row) => {
+    const debitPaise = Math.round((Number(row.debit) || 0) * 100);
+    const creditPaise = Math.round((Number(row.credit) || 0) * 100);
+    runningPaise += debitPaise - creditPaise;
+    return {
+      ...row,
+      running_balance: (Math.abs(runningPaise) / 100).toFixed(2),
+      balance_side: runningPaise >= 0 ? 'Dr' : 'Cr',
+    };
+  });
+}

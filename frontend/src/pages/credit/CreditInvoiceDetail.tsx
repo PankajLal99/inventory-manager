@@ -12,6 +12,7 @@ import {
   Pencil,
   Printer,
   Search,
+  Send,
   ShoppingBag,
   Trash2,
   User,
@@ -45,6 +46,7 @@ import {
   creditDocumentRowsPerPage,
 } from './creditDocumentClipboard';
 import { useInvoiceExportSplit } from '../invoices/invoiceExportSettings';
+import { sendInvoicePhotoToGroups } from './wabaInvoicePhoto';
 import CreditVoidLedgerPreview from './CreditVoidLedgerPreview';
 
 type EditLine = {
@@ -513,6 +515,49 @@ export default function CreditInvoiceDetail() {
     }
   }, [invoice, photoExpectedParts, exportSplit]);
 
+  const handleSendToGroup = useCallback(async () => {
+    if (!invoice) return;
+    const iframe = pdfFrameRef.current;
+    if (!iframe) {
+      showToast('Photo preview not ready. Try again.', 'error');
+      return;
+    }
+    setExporting(true);
+    try {
+      const result = await sendInvoicePhotoToGroups(
+        iframe,
+        invoice.id,
+        {
+          invoice_number: invoice.invoice_number,
+          customer_name: invoice.customer_name,
+          customer_phone: invoice.customer_phone,
+          created_at: invoice.created_at,
+          subtotal: invoice.subtotal,
+          total: invoice.total,
+          notes: invoice.notes,
+          status: invoice.status,
+          customer_balance: invoice.customer_balance,
+          items: invoice.items || [],
+        },
+        { split: exportSplit, force: true }
+      );
+      if (!result.ok) {
+        showToast('Failed to create invoice image', 'error');
+      } else if (result.dispatched === 0) {
+        showToast('Photo saved, but this customer has no WhatsApp group tagged for invoices.', 'info');
+      } else {
+        showToast(
+          `Invoice photo sent to WhatsApp group${result.pages > 1 ? ` (${result.pages} pages)` : ''}`,
+          'success'
+        );
+      }
+    } catch (e: any) {
+      showToast(e?.response?.data?.detail || e?.message || 'Failed to send to group', 'error');
+    } finally {
+      setExporting(false);
+    }
+  }, [invoice, exportSplit]);
+
   const photoButtonLabel = useMemo(() => {
     if (!photoPageProgress || photoPageProgress.total <= 1) return 'Photo';
     return `Photo ${photoPageProgress.nextPart}/${photoPageProgress.total}`;
@@ -643,6 +688,17 @@ export default function CreditInvoiceDetail() {
                         {photoPageProgress.nextPart}/{photoPageProgress.total}
                       </span>
                     ) : null}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={handleSendToGroup}
+                    disabled={exporting}
+                    className="flex-1 sm:flex-none"
+                    title="Send this invoice's Photo to the customer's WhatsApp group"
+                  >
+                    <Send className="h-4 w-4 sm:mr-2" />
+                    <span className="hidden sm:inline">Send to Group</span>
                   </Button>
                   <Button
                     variant="outline"
@@ -843,6 +899,17 @@ export default function CreditInvoiceDetail() {
                   {photoPageProgress.nextPart}/{photoPageProgress.total}
                 </span>
               ) : null}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleSendToGroup}
+              disabled={exporting}
+              className="flex-1 sm:flex-none"
+              title="Send this invoice's Photo to the customer's WhatsApp group"
+            >
+              <Send className="h-4 w-4 sm:mr-2" />
+              <span className="hidden sm:inline">Send to Group</span>
             </Button>
             <Button
               variant="outline"

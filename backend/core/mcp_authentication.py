@@ -10,6 +10,7 @@ from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 
 _ALLOWED = {
     'product-detail': {'GET'},
+    'global-search': {'GET'},
     'stock-list': {'GET'},
     'invoice-list-create': {'GET'},
     'invoice-detail': {'GET'},
@@ -25,6 +26,22 @@ _ALLOWED = {
     'credit-cart-detail': {'GET'},
     'credit-cart-items': {'POST'},
     'credit-cart-item-detail': {'PATCH', 'DELETE'},
+    'waba-group-list-create': {'GET', 'POST'},
+    'waba-group-detail': {'GET', 'PATCH', 'PUT', 'DELETE'},
+    'waba-customer-groups': {'GET', 'POST', 'DELETE'},
+    'waba-catalog-links': {'POST'},
+    'waba-sync-mt-employees': {'GET', 'POST'},
+    'waba-attendance-notify': {'POST'},
+    'waba-stock-updates-dispatch': {'GET', 'POST'},
+    'waba-payment-reminders': {'GET', 'POST'},
+    'waba-payment-reminder-send': {'POST'},
+    'waba-credit-invoice-image': {'GET'},
+    'waba-credit-invoice-photo': {'GET'},
+    'waba-credit-invoice-send': {'POST'},
+    'waba-dispatch-logs': {'GET'},
+    'category-list-create': {'GET'},
+    'brand-list-create': {'GET'},
+    'customer-list-create': {'GET'},
 }
 
 
@@ -48,6 +65,8 @@ def _validate_write(request, name):
                  and _positive_integer(data['quantity']) and data['unit_price'] == '0.00')
     elif name == 'credit-cart-item-detail':
         valid = set(data) == {'quantity'} and _positive_integer(data['quantity'])
+    elif name and name.startswith('waba-'):
+        valid = True
     else:
         valid = False
     if not valid:
@@ -82,6 +101,8 @@ class MCPServiceAuthentication(BaseAuthentication):
         name = match.url_name if match else None
         if request.method not in _ALLOWED.get(name, set()):
             raise PermissionDenied('Service credential is not authorized for this operation.')
+        if name == 'global-search' and request.query_params.get('type', '').strip().lower() != 'product':
+            raise PermissionDenied('Service credential only permits product global search.')
         _validate_write(request, name)
         if name in {'credit-cart-detail', 'credit-cart-items', 'credit-cart-item-detail'}:
             from backend.credit.models import CreditCart

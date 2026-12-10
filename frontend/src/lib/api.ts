@@ -594,6 +594,55 @@ export const searchApi = {
 };
 
 // Credit POS API (separate from regular POS / parties ledger)
+export const wabaApi = {
+  /** Upload the UI "Photo" page(s) for a credit invoice; the server posts them to linked WhatsApp groups. */
+  uploadInvoicePhoto: (invoiceId: number, pages: Blob[], opts: { force?: boolean; dryRun?: boolean } = {}) => {
+    const form = new FormData();
+    pages.forEach((blob, i) => form.append('image', blob, `invoice-p${i + 1}.png`));
+    if (opts.force) form.append('force', 'true');
+    if (opts.dryRun) form.append('dry_run', 'true');
+    return api.post(`/waba/credit-invoices/${invoiceId}/photo/`, form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
+  invoicePhotoInfo: (invoiceId: number) => api.get(`/waba/credit-invoices/${invoiceId}/photo/`),
+  groups: {
+    list: (params?: { tag?: string; active_only?: boolean }) => api.get('/waba/groups/', { params }),
+    create: (data: any) => api.post('/waba/groups/', data),
+    update: (id: number, data: any) => api.patch(`/waba/groups/${id}/`, data),
+    delete: (id: number) => api.delete(`/waba/groups/${id}/`),
+  },
+  customerLinks: {
+    list: (params?: { customer_id?: number; waba_group_id?: number; tag?: string }) =>
+      api.get('/waba/customer-groups/', { params }),
+    upsert: (data: {
+      customer_id: number;
+      waba_group_id: number;
+      tag: string;
+      notify_on_checkin?: boolean;
+      notify_on_invoice?: boolean;
+      notify_on_reminder?: boolean;
+    }) => api.post('/waba/customer-groups/', data),
+    delete: (id: number) => api.delete('/waba/customer-groups/', { params: { id } }),
+  },
+  catalogLinks: {
+    update: (data: {
+      waba_group_id: number;
+      category_ids?: number[];
+      brand_ids?: number[];
+      auto_post_stock_morning?: boolean;
+      mode?: 'add' | 'replace';
+    }) => api.post('/waba/catalog-links/', data),
+  },
+  syncMtEmployees: () => api.post('/waba/sync-mt-employees/', {}),
+  notifyCheckin: (data: { employee_id: number; event_type?: 'checkin' | 'checkout'; dry_run?: boolean }) =>
+    api.post('/waba/attendance/notify/', data),
+  previewStock: (params?: { waba_group_id?: number; category_id?: number; brand_id?: number }) =>
+    api.get('/waba/stock-updates/dispatch/', { params }),
+  dispatchStock: (data: { waba_group_id?: number; category_id?: number; brand_id?: number; dry_run?: boolean }) =>
+    api.post('/waba/stock-updates/dispatch/', data),
+};
+
 export const creditApi = {
   customers: {
     list: (params?: any) => api.get('/credit/customers/', { params }),

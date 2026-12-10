@@ -1,0 +1,200 @@
+from datetime import time
+from django.db import models
+
+
+class WABAGroup(models.Model):
+    """WhatsApp Business / Customer / Catalog broadcast group registry."""
+
+    TAG_GENERAL = 'general'
+    TAG_ATTENDANCE = 'attendance_checkin'
+    TAG_STOCK = 'stock_update'
+    TAG_INVOICE = 'credit_invoice'
+    TAG_REMINDER = 'payment_reminder'
+    TAG_MT_GROUP = 'mt_group'
+
+    name = models.CharField(max_length=200)
+    group_link = models.URLField(
+        max_length=500,
+        blank=True,
+        default='',
+        help_text='WhatsApp group invite link (https://chat.whatsapp.com/...)',
+    )
+    group_jid = models.CharField(
+        max_length=160,
+        blank=True,
+        default='',
+        db_index=True,
+        help_text='Meta Cloud API group_id, OpenWA @g.us JID, or fallback WhatsApp phone',
+    )
+    tag = models.CharField(
+        max_length=64,
+        default=TAG_GENERAL,
+        db_index=True,
+        help_text='Primary routing tag: attendance_checkin, stock_update, credit_invoice, payment_reminder, mt_group, or custom',
+    )
+    extra_tags = models.JSONField(default=list, blank=True)
+    description = models.TextField(blank=True, default='')
+    auto_send_attendance = models.BooleanField(
+        default=False,
+        help_text='Automatically post attendance check-in/check-out alerts when linked MT employees punch in/out',
+    )
+    auto_post_stock_morning = models.BooleanField(
+        default=False,
+        help_text='Automatically post daily stock update for linked Categories & Brands at daily_stock_time',
+    )
+    daily_stock_time = models.TimeField(default=time(10, 0))
+    last_stock_posted_date = models.DateField(null=True, blank=True)
+    is_active = models.BooleanField(default=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'waba_groups'
+        ordering = ['name', 'id']
+
+    def __str__(self):
+        return f'{self.name} [{self.tag}]'
+
+    def all_tags_lower(self) -> set[str]:
+        tags = {str(self.tag or '').strip().lower()}
+        for item in self.extra_tags or []:
+            val = str(item or '').strip().lower()
+            if val:
+                tags.add(val)
+        return {t for t in tags if t}
+
+
+class CustomerWABAGroup(models.Model):
+    """Many-to-many link between a Customer (= MT Employee) and a WABAGroup with per-link routing tag."""
+
+    customer = models.ForeignKey(
+        'parties.Customer',
+        on_delete=models.CASCADE,
+        related_name='waba_group_links',
+    )
+    waba_group = models.ForeignKey(
+        WABAGroup,
+        on_delete=models.CASCADE,
+        related_name='customer_links',
+    )
+    tag = models.CharField(
+        max_length=64,
+        default=WABAGroup.TAG_GENERAL,
+        db_index=True,
+        help_text='Tag controlling what events post to this group for this customer (e.g. attendance_checkin, credit_invoice, payment_reminder)',
+    )
+    notify_on_checkin = models.BooleanField(default=False)
+    notify_on_invoice = models.BooleanField(default=False)
+    notify_on_reminder = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'customer_waba_groups'
+        ordering = ['customer_id', 'waba_group_id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['customer', 'waba_group', 'tag'],
+                name='uniq_customer_waba_group_tag',
+            )
+        ]
+
+    def __str__(self):
+        return f'{self.customer_id} -> {self.waba_group.name} ({self.tag})'
+
+
+class CreditInvoiceSnapshot(models.Model):
+    """One page of the exact 'Photo' PNG the Inventory Manager UI renders for a credit invoice.
+
+    Uploaded by the browser (html2canvas) so WhatsApp always receives the same
+    image users already trust. Never regenerated server-side. Multi-page invoices
+    stay as separate pages, mirroring the Photo button.
+    """
+
+    invoice = models.ForeignKey(
+        'credit.CreditInvoice',
+        on_delete=models.CASCADE,
+        related_name='waba_snapshots',
+    )
+    part_index = models.PositiveSmallIntegerField(default=1)
+    part_count = models.PositiveSmallIntegerField(default=1)
+    image = models.FileField(upload_to='waba/credit-invoices/')
+    size_bytes = models.PositiveIntegerField(default=0)
+    updated_at = models.DateTimeField(auto_now=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'waba_credit_invoice_snapshots'
+        ordering = ['invoice_id', 'part_index']
+        constraints = [
+            models.UniqueConstraint(fields=['invoice', 'part_index'], name='uniq_waba_snapshot_part'),
+        ]
+
+    def read_bytes(self) -> bytes:
+        self.image.open('rb')
+        try:
+            return self.image.read()
+        finally:
+            self.image.close()
+
+
+class WABADispatchLog(models.Model):
+    """Audit log of automated WhatsApp group messages & invoice images dispatched via IntraFlow."""
+
+    EVENT_CHECKIN = 'attendance_checkin'
+    EVENT_CHECKOUT = 'attendance_checkout'
+    EVENT_STOCK = 'stock_update'
+    EVENT_REMINDER = 'payment_reminder'
+    EVENT_INVOICE = 'credit_invoice_image'
+
+    event_type = models.CharField(max_length=48, db_index=True)
+    dedupe_key = models.CharField(max_length=160, blank=True, default='', db_index=True)
+    waba_group = models.ForeignKey(
+        WABAGroup,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='dispatch_logs',
+    )
+    customer = models.ForeignKey(
+        'parties.Customer',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='waba_dispatch_logs',
+    )
+    employee = models.ForeignKey(
+        'salary_book.Employee',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='waba_dispatch_logs',
+    )
+    credit_invoice = models.ForeignKey(
+        'credit.CreditInvoice',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='waba_dispatch_logs',
+    )
+    payment_reminder = models.ForeignKey(
+        'parties.PaymentReminder',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='waba_dispatch_logs',
+    )
+    recipient = models.CharField(max_length=255, blank=True, default='')
+    message_text = models.TextField(blank=True, default='')
+    has_image = models.BooleanField(default=False)
+    status = models.CharField(max_length=32, default='queued', db_index=True)
+    provider_response = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'waba_dispatch_logs'
+        ordering = ['-created_at', '-id']
+
+    def __str__(self):
+        return f'{self.event_type} [{self.status}] @ {self.created_at}'

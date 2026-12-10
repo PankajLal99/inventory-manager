@@ -14,12 +14,16 @@ class CustomerGroupSerializer(serializers.ModelSerializer):
 class CustomerSerializer(serializers.ModelSerializer):
     customer_group_name = serializers.CharField(source='customer_group.name', read_only=True)
     has_credit_customer = serializers.SerializerMethodField()
+    salary_book_employee_id = serializers.SerializerMethodField()
+    salary_book_employee_code = serializers.SerializerMethodField()
+    waba_group_links = serializers.SerializerMethodField()
 
     class Meta:
         model = Customer
         fields = [
             'id', 'name', 'phone', 'email', 'address', 'customer_group', 'customer_group_name',
             'credit_limit', 'credit_balance', 'is_active', 'has_credit_customer',
+            'salary_book_employee_id', 'salary_book_employee_code', 'waba_group_links',
             'created_at', 'updated_at'
         ]
 
@@ -36,6 +40,31 @@ class CustomerSerializer(serializers.ModelSerializer):
 
     def get_has_credit_customer(self, obj):
         return obj.credit_customers.filter(is_active=True).exists()
+
+    def get_salary_book_employee_id(self, obj):
+        emp = getattr(obj, 'salary_book_employee', None)
+        return emp.id if emp else None
+
+    def get_salary_book_employee_code(self, obj):
+        emp = getattr(obj, 'salary_book_employee', None)
+        return emp.employee_id if emp else None
+
+    def get_waba_group_links(self, obj):
+        links = obj.waba_group_links.select_related('waba_group').filter(is_active=True, waba_group__is_active=True)
+        return [
+            {
+                'id': lnk.id,
+                'waba_group_id': lnk.waba_group_id,
+                'name': lnk.waba_group.name,
+                'group_link': lnk.waba_group.group_link,
+                'group_jid': lnk.waba_group.group_jid,
+                'tag': lnk.tag,
+                'notify_on_checkin': lnk.notify_on_checkin,
+                'notify_on_invoice': lnk.notify_on_invoice,
+                'notify_on_reminder': lnk.notify_on_reminder,
+            }
+            for lnk in links
+        ]
 
 
 class SupplierSerializer(serializers.ModelSerializer):
