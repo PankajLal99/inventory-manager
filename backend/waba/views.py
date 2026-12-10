@@ -1,0 +1,488 @@
+"""REST API endpoints for WABA Groups, MT Employee Sync, 10 AM Stock Broadcasts, Payment Reminders & Credit Invoice PNGs."""
+
+from __future__ import annotations
+
+import base64
+from datetime import date
+from decimal import Decimal
+
+from django.http import HttpResponse
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from rest_framework import status
+from rest_framework.decorators import api_view, parser_classes, permission_classes
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+
+from backend.catalog.models import Brand, Category
+from backend.credit.models import CreditInvoice
+from backend.parties.models import Customer, PaymentReminder
+from backend.salary_book.models import Attendance, Employee
+from .models import CustomerWABAGroup, WABADispatchLog, WABAGroup
+from .serializers import (
+    CustomerWABAGroupSerializer,
+    WABADispatchLogSerializer,
+    WABAGroupSerializer,
+)
+from .services import (
+    build_and_dispatch_stock_updates,
+    build_stock_message_for_filter,
+    count_invoice_photo_targets,
+    dispatch_credit_invoice_image,
+    dispatch_payment_reminder,
+    notify_attendance_event,
+    save_invoice_snapshots,
+    sync_mt_group_customers_and_employees,
+)
+
+
+def _apply_catalog_links(group: WABAGroup, data: dict):
+    if 'category_ids' in data and isinstance(data['category_ids'], list):
+        cats = list(Category.objects.filter(id__in=data['category_ids']))
+        group.categories.set(cats)
+    if 'brand_ids' in data and isinstance(data['brand_ids'], list):
+        brs = list(Brand.objects.filter(id__in=data['brand_ids']))
+        group.brands.set(brs)
+
+
+@api_view(['GET', 'POST'])
+@permission_classes([IsAuthenticated])
+def waba_group_list_create(request):
+    if request.method == 'GET':
+        qs = WABAGroup.objects.prefetch_related('categories', 'brands', 'customer_links').all()
+        tag = (request.query_params.get('tag') or '').strip()
+        if tag:
+            qs = qs.filter(tag__iexact=tag)
+        active_only = (request.query_params.get('active_only') or '').strip().lower()
+        if active_only in {'1', 'true', 'yes'}:
+            qs = qs.filter(is_active=True)
+        return Response({'results': WABAGroupSerializer(qs, many=True).data, 'count': qs.count()})
+
+    data = dict(request.data) if isinstance(request.data, dict) else {}
+    existing = None
+    if data.get('id'):
+        existing = WABAGroup.objects.filter(pk=data['id']).first()
+    elif data.get('name'):
+        existing = WABAGroup.objects.filter(name__iexact=str(data['name']).strip()).first()
+
+    serializer = WABAGroupSerializer(instance=existing, data=data, partial=bool(existing))
+    serializer.is_valid(raise_exception=True)
+    grp = serializer.save()
+    _apply_catalog_links(grp, data)
+    return Response(
+        WABAGroupSerializer(grp).data,
+        status=status.HTTP_200_OK if existing else status.HTTP_201_CREATED,
+    )
+
+
+@api_view(['GET', 'PUT', 'PATCH', 'DELETE'])
+@permission_classes([IsAuthenticated])
+def waba_group_detail(request, pk: int):
+    grp = get_object_or_404(WABAGroup, pk=pk)
+    if request.method == 'GET':
+        return Response(WABAGroupSerializer(grp).data)
+    if request.method == 'DELETE':
+        grp.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+    data = dict(request.data) if isinstance(request.data, dict) else {}
+    serializer = WABAGroupSerializer(grp, data=data, partial=(request.method == 'PATCH'))
+    serializer.is_valid(raise_exception=True)
+    grp = serializer.save()
+    _apply_catalog_links(grp, data)
+    return Response(WABAGroupSerializer(grp).data)
+
+
+@api_view(['GET', 'POST', 'DELETE'])
+@permission_classes([IsAuthenticated])
+def customer_waba_group_links(request):
+    """List, create/upsert, or delete Customer <-> WABAGroup tagged bindings."""
+    if request.method == 'GET':
+        qs = CustomerWABAGroup.objects.select_related('customer', 'waba_group').all()
+        cid = request.query_params.get('customer_id')
+        gid = request.query_params.get('waba_group_id')
+        tag = request.query_params.get('tag')
+        if cid:
+            qs = qs.filter(customer_id=cid)
+        if gid:
+            qs = qs.filter(waba_group_id=gid)
+        if tag:
+            qs = qs.filter(tag__iexact=tag.strip())
+        return Response({'results': CustomerWABAGroupSerializer(qs[:200], many=True).data, 'count': qs.count()})
+
+    if request.method == 'DELETE':
+        link_id = request.query_params.get('id') or (request.data.get('id') if isinstance(request.data, dict) else None)
+        if not link_id:
+            return Response({'detail': 'Provide link id to delete.'}, status=status.HTTP_400_BAD_REQUEST)
+        link = get_object_or_404(CustomerWABAGroup, pk=link_id)
+        link.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    data = request.data if isinstance(request.data, dict) else {}
+    customer = get_object_or_404(Customer, pk=data.get('customer_id') or data.get('customer'))
+    grp = get_object_or_404(WABAGroup, pk=data.get('waba_group_id') or data.get('waba_group'))
+    tag = str(data.get('tag') or grp.tag or WABAGroup.TAG_GENERAL).strip() or WABAGroup.TAG_GENERAL
+
+    link, created = CustomerWABAGroup.objects.update_or_create(
+        customer=customer,
+        waba_group=grp,
+        tag=tag,
+        defaults={
+            'notify_on_checkin': bool(data.get('notify_on_checkin', tag in {'attendance', 'checkin', 'attendance_checkin', 'mt_group'})),
+            'notify_on_invoice': bool(data.get('notify_on_invoice', tag in {'credit_invoice', 'invoice', 'bill', 'ledger'})),
+            'notify_on_reminder': bool(data.get('notify_on_reminder', tag in {'payment_reminder', 'reminder', 'collection', 'ledger'})),
+            'is_active': bool(data.get('is_active', True)),
+        },
+    )
+    from backend.core.model_cache import invalidate_customer_cache
+    invalidate_customer_cache(customer)
+    return Response(
+        CustomerWABAGroupSerializer(link).data,
+        status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+    )
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def link_catalog_to_waba_group(request):
+    """Link Categories and/or Brands to a WABAGroup for 10:00 AM daily stock updates."""
+    data = request.data if isinstance(request.data, dict) else {}
+    grp = get_object_or_404(WABAGroup, pk=data.get('waba_group_id'))
+    mode = str(data.get('mode') or 'add').lower()  # 'add' or 'replace'
+
+    cat_ids = data.get('category_ids')
+    if isinstance(cat_ids, list):
+        cats = list(Category.objects.filter(id__in=cat_ids))
+        if mode == 'replace':
+            grp.categories.set(cats)
+        else:
+            grp.categories.add(*cats)
+
+    brand_ids = data.get('brand_ids')
+    if isinstance(brand_ids, list):
+        brs = list(Brand.objects.filter(id__in=brand_ids))
+        if mode == 'replace':
+            grp.brands.set(brs)
+        else:
+            grp.brands.add(*brs)
+
+    if data.get('auto_post_stock_morning') is not None:
+        grp.auto_post_stock_morning = bool(data['auto_post_stock_morning'])
+        grp.save(update_fields=['auto_post_stock_morning', 'updated_at'])
+
+    return Response(WABAGroupSerializer(grp).data)
+
+
+@api_view(['GET', 'POST'])
+@permission_classes([IsAuthenticated])
+def sync_mt_employees_view(request):
+    """Inspect (GET) or synchronize (POST) the 1:1 relation between MTSHOP Customers and Salary Book Employees."""
+    if request.method == 'GET':
+        emps = Employee.objects.select_related('mtshop_customer').all().order_by('id')
+        rows = [
+            {
+                'employee_id': e.id,
+                'employee_code': e.employee_id,
+                'employee_name': e.name,
+                'mobile': e.mobile,
+                'status': e.status,
+                'customer_id': e.mtshop_customer_id,
+                'customer_name': e.mtshop_customer.name if e.mtshop_customer else None,
+            }
+            for e in emps
+        ]
+        return Response({'count': len(rows), 'unlinked_count': sum(1 for r in rows if not r['customer_id']), 'employees': rows})
+    summary = sync_mt_group_customers_and_employees()
+    return Response(summary)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def notify_attendance_checkin_view(request):
+    """Trigger or simulate an attendance check-in/check-out WABA group notification."""
+    data = request.data if isinstance(request.data, dict) else {}
+    emp = get_object_or_404(Employee, pk=data.get('employee_id'))
+    att_date_str = str(data.get('date') or timezone.localdate().isoformat())
+    att_date = date.fromisoformat(att_date_str)
+    event_type = str(data.get('event_type') or 'checkin').lower()
+    dry_run = bool(data.get('dry_run', False))
+    force = bool(data.get('force', True))
+
+    att = Attendance.objects.filter(employee=emp, date=att_date).first()
+    if att is None:
+        now = timezone.now()
+        att = Attendance(
+            employee=emp,
+            date=att_date,
+            status=Attendance.STATUS_PRESENT,
+            check_in_time=now,
+            attendance_method=Attendance.METHOD_MANUAL,
+        )
+        if not dry_run and bool(data.get('record_attendance', False)):
+            att._skip_waba_notify = True
+            att.save()
+
+    logs = notify_attendance_event(att, event_type=event_type, dry_run=dry_run, force=force)
+    return Response(
+        {
+            'employee_id': emp.id,
+            'employee_name': emp.name,
+            'customer_id': emp.mtshop_customer_id,
+            'dispatched_count': len(logs),
+            'logs': WABADispatchLogSerializer(logs, many=True).data,
+        }
+    )
+
+
+@api_view(['GET', 'POST'])
+@permission_classes([IsAuthenticated])
+def stock_updates_dispatch_view(request):
+    """Preview (GET) or dispatch (POST) Category/Brand stock updates to linked WABA Groups."""
+    if request.method == 'GET':
+        gid = request.query_params.get('waba_group_id')
+        cid = request.query_params.get('category_id')
+        bid = request.query_params.get('brand_id')
+        cats = list(Category.objects.filter(pk=cid)) if cid else []
+        brs = list(Brand.objects.filter(pk=bid)) if bid else []
+        grp_name = ''
+        if gid:
+            grp = get_object_or_404(WABAGroup, pk=gid)
+            grp_name = grp.name
+            if not cats:
+                cats = list(grp.categories.filter(is_active=True))
+            if not brs:
+                brs = list(grp.brands.filter(is_active=True))
+        msg, cnt = build_stock_message_for_filter(categories=cats, brands=brs, group_name=grp_name)
+        return Response({'group_name': grp_name, 'items_count': cnt, 'message': msg})
+
+    data = request.data if isinstance(request.data, dict) else {}
+    results = build_and_dispatch_stock_updates(
+        waba_group_id=int(data['waba_group_id']) if data.get('waba_group_id') else None,
+        category_id=int(data['category_id']) if data.get('category_id') else None,
+        brand_id=int(data['brand_id']) if data.get('brand_id') else None,
+        only_due_morning=bool(data.get('only_due_morning', False)),
+        dry_run=bool(data.get('dry_run', False)),
+        force=bool(data.get('force', True)),
+    )
+    return Response({'count': len(results), 'results': results})
+
+
+@api_view(['GET', 'POST'])
+@permission_classes([IsAuthenticated])
+def waba_payment_reminders_view(request):
+    """List due payment reminders (GET) or create + optionally WhatsApp-dispatch a payment reminder (POST)."""
+    if request.method == 'GET':
+        include_settled = str(request.query_params.get('include_settled') or '').lower() in {'1', 'true', 'yes'}
+        due_up_to = (request.query_params.get('due_up_to') or '').strip()
+        qs = PaymentReminder.objects.select_related('customer').all()
+        if not include_settled:
+            qs = qs.filter(is_settled=False)
+        if due_up_to:
+            qs = qs.filter(due_date__lte=date.fromisoformat(due_up_to))
+        rows = [
+            {
+                'id': r.id,
+                'customer_id': r.customer_id,
+                'customer_name': r.customer.name if r.customer else '',
+                'customer_phone': (r.customer.phone or '') if r.customer else '',
+                'due_date': r.due_date.isoformat(),
+                'due_amount': str(r.due_amount),
+                'is_settled': r.is_settled,
+            }
+            for r in qs[:100]
+        ]
+        return Response({'count': len(rows), 'results': rows})
+
+    data = request.data if isinstance(request.data, dict) else {}
+    customer = get_object_or_404(Customer, pk=data.get('customer_id'))
+    due_date = date.fromisoformat(str(data.get('due_date') or timezone.localdate().isoformat()))
+    due_amount = Decimal(str(data.get('due_amount') or customer.credit_balance or '0.00'))
+    if due_amount <= 0:
+        return Response({'detail': 'due_amount must be greater than 0.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    reminder = PaymentReminder.objects.create(
+        customer=customer,
+        due_date=due_date,
+        due_amount=due_amount,
+    )
+    logs = []
+    if bool(data.get('send_whatsapp', False)):
+        logs = dispatch_payment_reminder(reminder, dry_run=bool(data.get('dry_run', False)))
+    return Response(
+        {
+            'id': reminder.id,
+            'customer_id': customer.id,
+            'customer_name': customer.name,
+            'due_date': reminder.due_date.isoformat(),
+            'due_amount': str(reminder.due_amount),
+            'dispatched_logs': WABADispatchLogSerializer(logs, many=True).data,
+        },
+        status=status.HTTP_201_CREATED,
+    )
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def waba_payment_reminder_send_view(request, reminder_id: int):
+    reminder = get_object_or_404(PaymentReminder.objects.select_related('customer'), pk=reminder_id)
+    data = request.data if isinstance(request.data, dict) else {}
+    logs = dispatch_payment_reminder(reminder, dry_run=bool(data.get('dry_run', False)))
+    return Response(
+        {
+            'reminder_id': reminder.id,
+            'dispatched_count': len(logs),
+            'logs': WABADispatchLogSerializer(logs, many=True).data,
+        }
+    )
+
+
+def _invoice_or_404(invoice_id: int):
+    return get_object_or_404(
+        CreditInvoice.objects.select_related('customer', 'store').prefetch_related('items', 'waba_snapshots'),
+        pk=invoice_id,
+    )
+
+
+def _photo_missing_response(invoice):
+    return Response(
+        {
+            'invoice_id': invoice.id,
+            'invoice_number': invoice.invoice_number,
+            'dispatched_count': 0,
+            'detail': (
+                'No invoice Photo stored yet. The Photo image is generated in the browser: '
+                'open the invoice and tap "Send to Group" (or create the invoice from Credit POS) once.'
+            ),
+        },
+        status=status.HTTP_409_CONFLICT,
+    )
+
+
+@api_view(['GET', 'POST'])
+@permission_classes([IsAuthenticated])
+@parser_classes([MultiPartParser, FormParser, JSONParser])
+def credit_invoice_photo_view(request, invoice_id: int):
+    """GET: targets + stored Photo info. POST: upload the UI 'Photo' PNG page(s) and send to the linked WABAGroup(s).
+
+    POST multipart: repeat field `image` once per page (in page order); optional `send` (default true),
+    `force`, `dry_run`, `waba_group_id`.
+    """
+    invoice = _invoice_or_404(invoice_id)
+    if request.method == 'GET':
+        snaps = list(invoice.waba_snapshots.all())
+        return Response(
+            {
+                'invoice_id': invoice.id,
+                'invoice_number': invoice.invoice_number,
+                'targets': count_invoice_photo_targets(invoice),
+                'has_photo': bool(snaps),
+                'pages': len(snaps),
+                'size_bytes': sum(s.size_bytes for s in snaps),
+            }
+        )
+
+    uploads = request.FILES.getlist('image')
+    if not uploads:
+        return Response({'detail': 'Attach the invoice Photo page(s) as multipart field "image".'}, status=status.HTTP_400_BAD_REQUEST)
+    if len(uploads) > 10:
+        return Response({'detail': 'At most 10 pages per invoice.'}, status=status.HTTP_400_BAD_REQUEST)
+    pages = [u.read() for u in uploads]
+    for png in pages:
+        if not png.startswith(b'\x89PNG\r\n\x1a\n'):
+            return Response({'detail': 'Every page must be a PNG image.'}, status=status.HTTP_400_BAD_REQUEST)
+        if len(png) > 5_000_000:
+            return Response({'detail': 'A page exceeds the 5 MB limit.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    save_invoice_snapshots(invoice, pages)
+
+    def _flag(name, default):
+        raw = request.data.get(name, default)
+        return str(raw).strip().lower() in {'1', 'true', 'yes'}
+
+    logs = []
+    if _flag('send', True):
+        gid = request.data.get('waba_group_id')
+        logs = dispatch_credit_invoice_image(
+            invoice,
+            pages=pages,
+            waba_group_id=int(gid) if gid else None,
+            dry_run=_flag('dry_run', False),
+            force=_flag('force', False),
+        )
+    return Response(
+        {
+            'invoice_id': invoice.id,
+            'invoice_number': invoice.invoice_number,
+            'saved': True,
+            'pages': len(pages),
+            'dispatched_count': len(logs),
+            'logs': WABADispatchLogSerializer(logs, many=True).data,
+        },
+        status=status.HTTP_201_CREATED,
+    )
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def credit_invoice_image_view(request, invoice_id: int):
+    """Return a stored UI Photo page (?page=N, default 1) as image/png, or base64 JSON with ?as=base64."""
+    invoice = _invoice_or_404(invoice_id)
+    try:
+        page = max(1, int(request.query_params.get('page') or 1))
+    except ValueError:
+        page = 1
+    snap = next((s for s in invoice.waba_snapshots.all() if s.part_index == page and s.image), None)
+    if snap is None:
+        return _photo_missing_response(invoice)
+    png_bytes = snap.read_bytes()
+    if (request.query_params.get('as') or '').lower() == 'base64':
+        return Response(
+            {
+                'invoice_id': invoice.id,
+                'invoice_number': invoice.invoice_number,
+                'page': snap.part_index,
+                'page_count': snap.part_count,
+                'content_type': 'image/png',
+                'size_bytes': len(png_bytes),
+                'image_base64': base64.b64encode(png_bytes).decode('ascii'),
+            }
+        )
+    resp = HttpResponse(png_bytes, content_type='image/png')
+    resp['Content-Disposition'] = f'inline; filename="credit-invoice-{invoice.invoice_number}-p{snap.part_index}.png"'
+    return resp
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def credit_invoice_send_to_group_view(request, invoice_id: int):
+    """Re-send the stored UI Photo page(s) to the customer's linked WABAGroup (or explicit waba_group_id)."""
+    invoice = _invoice_or_404(invoice_id)
+    if not invoice.waba_snapshots.exists():
+        return _photo_missing_response(invoice)
+    data = request.data if isinstance(request.data, dict) else {}
+    logs = dispatch_credit_invoice_image(
+        invoice,
+        waba_group_id=int(data['waba_group_id']) if data.get('waba_group_id') else None,
+        dry_run=bool(data.get('dry_run', False)),
+        force=bool(data.get('force', True)),
+    )
+    return Response(
+        {
+            'invoice_id': invoice.id,
+            'invoice_number': invoice.invoice_number,
+            'dispatched_count': len(logs),
+            'logs': WABADispatchLogSerializer(logs, many=True).data,
+        }
+    )
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def waba_dispatch_logs_view(request):
+    qs = WABADispatchLog.objects.select_related(
+        'waba_group', 'customer', 'employee', 'credit_invoice'
+    ).all()
+    ev = (request.query_params.get('event_type') or '').strip()
+    if ev:
+        qs = qs.filter(event_type=ev)
+    return Response({'results': WABADispatchLogSerializer(qs[:50], many=True).data, 'count': qs.count()})

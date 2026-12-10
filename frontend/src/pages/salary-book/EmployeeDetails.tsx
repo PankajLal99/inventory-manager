@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { CalendarDays, Umbrella, Wallet, BookOpen } from 'lucide-react';
-import { salaryBookApi } from '../../lib/api';
+import { salaryBookApi, wabaApi } from '../../lib/api';
 import LoadingState from '../../components/ui/LoadingState';
 import ErrorState from '../../components/ui/ErrorState';
 import EmptyState from '../../components/ui/EmptyState';
@@ -145,6 +145,7 @@ export default function EmployeeDetails() {
           />
         </SalaryCard>
       )}
+      {tab === 'profile' && <EmployeeWabaSection employee={data} />}
       {tab === 'profile' && <EmployeeRules employeeId={empId} />}
       {tab === 'history' && <PunchHistory employeeId={empId} />}
       {tab === 'attendance' && (
@@ -170,6 +171,79 @@ function Field({ label, value }: { label: string; value: string }) {
       <div className="text-gray-500">{label}</div>
       <div className="font-medium text-gray-900">{value}</div>
     </div>
+  );
+}
+
+function EmployeeWabaSection({ employee }: { employee: Employee }) {
+  const [testing, setTesting] = useState(false);
+  const links = employee.waba_group_links || [];
+
+  const handleTestCheckin = async () => {
+    setTesting(true);
+    try {
+      const res = await wabaApi.notifyCheckin({ employee_id: employee.id, event_type: 'checkin' });
+      const count = Number(res.data?.dispatched_count || 0);
+      toast(
+        count > 0
+          ? `Sent check-in alert to ${count} WhatsApp group(s)`
+          : 'No attendance WhatsApp groups linked yet. Link one in Customers.',
+        count > 0 ? 'success' : 'info',
+      );
+    } catch (err) {
+      toast(apiError(err, 'Failed to send check-in alert.'), 'error');
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  return (
+    <SalaryCard className="space-y-3 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="font-semibold text-slate-900">WhatsApp Attendance &amp; MT Group Links</h3>
+          <p className="text-xs text-slate-500">
+            MT Shop Customer: {employee.mtshop_customer_name || 'Not linked'}
+            {employee.mtshop_customer_phone ? ` (${employee.mtshop_customer_phone})` : ''}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <SalaryButton variant="outline" disabled={testing} onClick={handleTestCheckin}>
+            {testing ? 'Sending…' : 'Test Check-In Alert to Group'}
+          </SalaryButton>
+          <Link
+            to={`/customers?search=${encodeURIComponent(employee.mtshop_customer_name || employee.name)}`}
+            className="inline-flex items-center justify-center min-h-11 px-4 rounded-xl border border-emerald-200 bg-white text-emerald-800 font-medium text-sm hover:bg-emerald-50"
+          >
+            Manage in Customers
+          </Link>
+        </div>
+      </div>
+
+      {links.length === 0 ? (
+        <p className="text-xs text-slate-500">
+          No WhatsApp groups linked yet. Click &ldquo;Manage in Customers&rdquo; to attach this MT Shop customer to an attendance or ledger WhatsApp group.
+        </p>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          {links.map((lnk) => (
+            <div
+              key={lnk.id}
+              className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-1.5 text-xs text-emerald-900 flex items-center gap-2"
+            >
+              <span className="font-semibold">{lnk.name}</span>
+              <span className="rounded bg-white px-1.5 py-0.5 text-[11px] font-medium text-emerald-700 border border-emerald-200">
+                {lnk.tag}
+              </span>
+              {lnk.group_link && (
+                <a href={lnk.group_link} target="_blank" rel="noreferrer" className="text-blue-700 underline">
+                  Open Link
+                </a>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </SalaryCard>
   );
 }
 

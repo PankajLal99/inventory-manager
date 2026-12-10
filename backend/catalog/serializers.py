@@ -1,19 +1,54 @@
 from decimal import Decimal
 from django.db.models import Sum
 from rest_framework import serializers
+from backend.waba.models import WABAGroup
 from .models import Category, Brand, TaxRate, Product, ProductVariant, Barcode, ProductComponent, DefectiveProductMoveOut, DefectiveProductItem
 
 
 class CategorySerializer(serializers.ModelSerializer):
+    waba_group_ids = serializers.PrimaryKeyRelatedField(
+        source='waba_groups',
+        queryset=WABAGroup.objects.all(),
+        many=True,
+        required=False,
+    )
+    waba_groups_info = serializers.SerializerMethodField()
+
     class Meta:
         model = Category
-        fields = ['id', 'name', 'parent', 'description', 'is_active', 'created_at', 'updated_at']
+        fields = [
+            'id', 'name', 'parent', 'description', 'is_active',
+            'waba_group_ids', 'waba_groups_info', 'created_at', 'updated_at',
+        ]
+
+    def get_waba_groups_info(self, obj):
+        return [
+            {'id': g.id, 'name': g.name, 'tag': g.tag, 'group_link': g.group_link, 'auto_post_stock_morning': g.auto_post_stock_morning}
+            for g in obj.waba_groups.filter(is_active=True)
+        ]
 
 
 class BrandSerializer(serializers.ModelSerializer):
+    waba_group_ids = serializers.PrimaryKeyRelatedField(
+        source='waba_groups',
+        queryset=WABAGroup.objects.all(),
+        many=True,
+        required=False,
+    )
+    waba_groups_info = serializers.SerializerMethodField()
+
     class Meta:
         model = Brand
-        fields = ['id', 'name', 'description', 'is_active', 'created_at', 'updated_at']
+        fields = [
+            'id', 'name', 'description', 'is_active',
+            'waba_group_ids', 'waba_groups_info', 'created_at', 'updated_at',
+        ]
+
+    def get_waba_groups_info(self, obj):
+        return [
+            {'id': g.id, 'name': g.name, 'tag': g.tag, 'group_link': g.group_link, 'auto_post_stock_morning': g.auto_post_stock_morning}
+            for g in obj.waba_groups.filter(is_active=True)
+        ]
 
 
 class TaxRateSerializer(serializers.ModelSerializer):

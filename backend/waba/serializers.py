@@ -1,0 +1,111 @@
+from rest_framework import serializers
+from .models import CustomerWABAGroup, WABADispatchLog, WABAGroup
+
+
+class WABAGroupSerializer(serializers.ModelSerializer):
+    category_ids = serializers.PrimaryKeyRelatedField(
+        source='categories',
+        many=True,
+        read_only=True,
+    )
+    category_names = serializers.SerializerMethodField()
+    brand_ids = serializers.PrimaryKeyRelatedField(
+        source='brands',
+        many=True,
+        read_only=True,
+    )
+    brand_names = serializers.SerializerMethodField()
+    customers_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = WABAGroup
+        fields = [
+            'id',
+            'name',
+            'group_link',
+            'group_jid',
+            'tag',
+            'extra_tags',
+            'description',
+            'auto_send_attendance',
+            'auto_post_stock_morning',
+            'daily_stock_time',
+            'last_stock_posted_date',
+            'is_active',
+            'category_ids',
+            'category_names',
+            'brand_ids',
+            'brand_names',
+            'customers_count',
+            'created_at',
+            'updated_at',
+        ]
+        read_only_fields = ['id', 'last_stock_posted_date', 'created_at', 'updated_at']
+
+    def get_category_names(self, obj):
+        return list(obj.categories.values_list('name', flat=True))
+
+    def get_brand_names(self, obj):
+        return list(obj.brands.values_list('name', flat=True))
+
+    def get_customers_count(self, obj):
+        return obj.customer_links.filter(is_active=True).count()
+
+
+class CustomerWABAGroupSerializer(serializers.ModelSerializer):
+    customer_name = serializers.CharField(source='customer.name', read_only=True)
+    waba_group_name = serializers.CharField(source='waba_group.name', read_only=True)
+    group_link = serializers.CharField(source='waba_group.group_link', read_only=True)
+    group_jid = serializers.CharField(source='waba_group.group_jid', read_only=True)
+    group_primary_tag = serializers.CharField(source='waba_group.tag', read_only=True)
+
+    class Meta:
+        model = CustomerWABAGroup
+        fields = [
+            'id',
+            'customer',
+            'customer_name',
+            'waba_group',
+            'waba_group_name',
+            'group_link',
+            'group_jid',
+            'group_primary_tag',
+            'tag',
+            'notify_on_checkin',
+            'notify_on_invoice',
+            'notify_on_reminder',
+            'is_active',
+            'created_at',
+            'updated_at',
+        ]
+        read_only_fields = ['id', 'created_at', 'updated_at']
+
+
+class WABADispatchLogSerializer(serializers.ModelSerializer):
+    waba_group_name = serializers.CharField(source='waba_group.name', read_only=True, allow_null=True)
+    customer_name = serializers.CharField(source='customer.name', read_only=True, allow_null=True)
+    employee_name = serializers.CharField(source='employee.name', read_only=True, allow_null=True)
+    invoice_number = serializers.CharField(source='credit_invoice.invoice_number', read_only=True, allow_null=True)
+
+    class Meta:
+        model = WABADispatchLog
+        fields = [
+            'id',
+            'event_type',
+            'dedupe_key',
+            'waba_group',
+            'waba_group_name',
+            'customer',
+            'customer_name',
+            'employee',
+            'employee_name',
+            'credit_invoice',
+            'invoice_number',
+            'payment_reminder',
+            'recipient',
+            'message_text',
+            'has_image',
+            'status',
+            'provider_response',
+            'created_at',
+        ]

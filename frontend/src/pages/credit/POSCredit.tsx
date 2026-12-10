@@ -43,6 +43,7 @@ import {
   finishDocumentPartsAndQueueLedger,
   creditDocumentRowsPerPage,
 } from './creditDocumentClipboard';
+import { sendInvoicePhotoToGroups } from './wabaInvoicePhoto';
 import { useInvoiceExportSplit } from '../invoices/invoiceExportSettings';
 import Button from '../../components/ui/Button';
 import Input from '../../components/ui/Input';
@@ -1209,6 +1210,20 @@ export default function POSCredit() {
       };
 
       const iframe = draftSnapshotFrameRef.current;
+
+      // WhatsApp group: post the same "Photo" image(s) the clipboard flow uses. Runs before the
+      // clipboard copy because both render through the same snapshot iframe.
+      if (iframe && Number(invoice.waba_photo_targets || 0) > 0 && invoice.id) {
+        try {
+          const sent = await sendInvoicePhotoToGroups(iframe, invoice.id, documentInput);
+          if (sent.dispatched > 0) {
+            showToast(`Invoice ${invoice.invoice_number} photo sent to WhatsApp group`, 'success');
+          }
+        } catch (waErr) {
+          console.error('Invoice WhatsApp group send failed:', waErr);
+          showToast('Invoice saved, but sending the photo to the WhatsApp group failed', 'error');
+        }
+      }
       let clipboardCopied = false;
       let remainingDocParts: Blob[] = [];
       let documentPartCount = 1;

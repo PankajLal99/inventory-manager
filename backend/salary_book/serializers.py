@@ -194,6 +194,7 @@ class EmployeeSerializer(serializers.ModelSerializer):
     mtshop_customer_phone = serializers.CharField(
         source='mtshop_customer.phone', read_only=True, allow_null=True
     )
+    waba_group_links = serializers.SerializerMethodField()
 
     class Meta:
         model = Employee
@@ -228,6 +229,7 @@ class EmployeeSerializer(serializers.ModelSerializer):
             'mtshop_customer',
             'mtshop_customer_name',
             'mtshop_customer_phone',
+            'waba_group_links',
             'status',
             'notes',
             'created_at',
@@ -259,6 +261,22 @@ class EmployeeSerializer(serializers.ModelSerializer):
             cached = SalaryBookSettings.get_solo()
             self.context['_settings'] = cached
         return cached
+
+    def get_waba_group_links(self, obj):
+        cust = getattr(obj, 'mtshop_customer', None)
+        if not cust:
+            return []
+        return [
+            {
+                'id': lnk.id,
+                'waba_group_id': lnk.waba_group_id,
+                'name': lnk.waba_group.name,
+                'group_link': lnk.waba_group.group_link,
+                'tag': lnk.tag,
+                'notify_on_checkin': lnk.notify_on_checkin,
+            }
+            for lnk in cust.waba_group_links.select_related('waba_group').filter(is_active=True, waba_group__is_active=True)
+        ]
 
     def get_profile_photo_url(self, obj):
         if not obj.profile_photo:

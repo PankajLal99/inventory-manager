@@ -1,0 +1,146 @@
+"""Signals keeping MT Group Customers <-> Salary Book Employees synced and dispatching check-in alerts."""
+
+from __future__ import annotations
+
+import logging
+from decimal import Decimal
+from django.db import transaction
+from django.db.models.signals import post_save, pre_save
+from django.dispatch import receiver
+from django.utils import timezone
+
+from backend.parties.models import Customer, CustomerGroup
+from backend.salary_book.models import Attendance, Employee
+from .services import normalize_indian_phone, normalize_person_name, notify_attendance_event
+
+logger = logging.getLogger('backend.waba.signals')
+
+
+@receiver(post_save, sender=Employee)
+def auto_link_mtshop_customer_on_employee_save(sender, instance: Employee, **kwargs):
+    """Ensure every Salary Book Employee has a linked Customer in the MTSHOP group."""
+    if getattr(instance, '_skip_waba_sync', False):
+        return
+    if instance.mtshop_customer_id:
+        return
+    try:
+        mt_group, _ = CustomerGroup.objects.get_or_create(
+            name='MTSHOP',
+            defaults={'description': 'MT Shop / Salary Book Employees'},
+        )
+        phone = normalize_indian_phone(instance.mobile)
+        norm_name = normalize_person_name(instance.name)
+        matched = None
+        for c in Customer.objects.filter(customer_group=mt_group, is_active=True):
+            if hasattr(c, 'salary_book_employee'):
+                continue
+            if (phone and normalize_indian_phone(c.phone) == phone) or (
+                norm_name and normalize_person_name(c.name) == norm_name
+            ):
+                matched = c
+                break
+        if matched is None:
+            cname = f'{instance.name.strip().upper()} MT SHOP'
+            phone_val = phone if (phone and not Customer.objects.filter(phone=phone).exists()) else None
+            matched = Customer(name=cname, phone=phone_val, customer_group=mt_group, is_active=True)
+            matched._skip_waba_sync = True
+            matched.save()
+        elif phone and not matched.phone and not Customer.objects.filter(phone=phone).exists():
+            matched.phone = phone
+            matched._skip_waba_sync = True
+            matched.save(update_fields=['phone', 'updated_at'])
+        Employee.objects.filter(pk=instance.pk).update(mtshop_customer=matched)
+        instance.mtshop_customer = matched
+    except Exception:
+        logger.exception('Failed auto-linking MTSHOP customer for employee=%s', instance.pk)
+
+
+@receiver(post_save, sender=Customer)
+def auto_link_employee_on_mtshop_customer_save(sender, instance: Customer, **kwargs):
+    """Ensure every active Customer in MTSHOP group has a linked Salary Book Employee."""
+    if getattr(instance, '_skip_waba_sync', False):
+        return
+    if not instance.is_active or not instance.customer_group_id:
+        return
+    try:
+        if (instance.customer_group.name or '').strip().upper() != 'MTSHOP':
+            return
+        if Employee.objects.filter(mtshop_customer=instance).exists():
+            return
+        phone = normalize_indian_phone(instance.phone)
+        norm_name = normalize_person_name(instance.name)
+        matched_emp = None
+        for emp in Employee.objects.filter(mtshop_customer__isnull=True):
+            if (phone and normalize_indian_phone(emp.mobile) == phone) or (
+                norm_name and normalize_person_name(emp.name) == norm_name
+            ):
+                matched_emp = emp
+                break
+        if matched_emp is not None:
+            Employee.objects.filter(pk=matched_emp.pk).update(mtshop_customer=instance)
+        elif phone:
+            emp = Employee(
+                name=norm_name or instance.name.strip(),
+                mobile=phone,
+                date_of_joining=timezone.localdate(),
+                monthly_salary=Decimal('0.00'),
+                mtshop_customer=instance,
+                status=Employee.STATUS_ACTIVE,
+                notes='Auto-linked from MTSHOP Customer Group',
+            )
+            emp._skip_waba_sync = True
+            emp.save()
+    except Exception:
+        logger.exception('Failed auto-linking Salary Book employee for customer=%s', instance.pk)
+
+
+@receiver(pre_save, sender=Attendance)
+def capture_previous_attendance_times(sender, instance: Attendance, **kwargs):
+    if not instance.pk:
+        instance._prev_check_in_time = None
+        instance._prev_check_out_time = None
+        instance._prev_status = None
+        return
+    prev = Attendance.objects.filter(pk=instance.pk).values('check_in_time', 'check_out_time', 'status').first()
+    instance._prev_check_in_time = prev['check_in_time'] if prev else None
+    instance._prev_check_out_time = prev['check_out_time'] if prev else None
+    instance._prev_status = prev['status'] if prev else None
+
+
+@receiver(post_save, sender=Attendance)
+def dispatch_waba_on_attendance_save(sender, instance: Attendance, created: bool, **kwargs):
+    """Send check-in / check-out notification to tagged WABA group when employee punches in/out."""
+    if getattr(instance, '_skip_waba_notify', False):
+        return
+    if instance.status not in {Attendance.STATUS_PRESENT, Attendance.STATUS_HALF_DAY}:
+        return
+
+    prev_in = getattr(instance, '_prev_check_in_time', None)
+    prev_out = getattr(instance, '_prev_check_out_time', None)
+    prev_status = getattr(instance, '_prev_status', None)
+
+    checked_in_now = (
+        (prev_in is None and instance.check_in_time is not None)
+        or (created and instance.check_in_time is None and instance.status in {Attendance.STATUS_PRESENT, Attendance.STATUS_HALF_DAY})
+        or (prev_status not in {Attendance.STATUS_PRESENT, Attendance.STATUS_HALF_DAY} and instance.check_in_time is None and not created)
+    )
+    checked_out_now = prev_out is None and instance.check_out_time is not None
+
+    if not checked_in_now and not checked_out_now:
+        return
+
+    att_pk = instance.pk
+
+    def _fire():
+        try:
+            fresh = Attendance.objects.select_related('employee', 'employee__mtshop_customer').filter(pk=att_pk).first()
+            if not fresh:
+                return
+            if checked_in_now:
+                notify_attendance_event(fresh, event_type='checkin')
+            if checked_out_now:
+                notify_attendance_event(fresh, event_type='checkout')
+        except Exception:
+            logger.exception('WABA attendance dispatch failed for attendance_id=%s', att_pk)
+
+    transaction.on_commit(_fire)

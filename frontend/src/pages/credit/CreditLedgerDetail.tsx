@@ -1293,9 +1293,11 @@ export default function CreditLedgerDetail() {
         return;
       }
 
+      const lastMeta = picturePageMeta[lastIdx];
+      const prevMeta = lastIdx > 0 ? picturePageMeta[lastIdx - 1] : null;
       toast(
         blobs.length > 1
-          ? `Image ${blobs.length} of ${blobs.length} copied (latest first). Use Copy ${blobs.length - 1} … Copy 1 for earlier pages.`
+          ? `Image ${blobs.length} of ${blobs.length} (${lastMeta?.lineLabel || 'latest'}) copied. ${prevMeta ? `Page ${lastIdx} has ${prevMeta.lineLabel} — click Copy ${lastIdx} if needed.` : ''}`
           : 'Ledger picture copied — paste in WhatsApp',
         'success'
       );
@@ -1309,14 +1311,38 @@ export default function CreditLedgerDetail() {
     }
   };
 
+  const picturePageMeta = useMemo(() => {
+    const chunks = chunkLedgerRowsForExport(rows, exportSplit);
+    let start = 1;
+    return chunks.map((chunk) => {
+      const end = start + Math.max(chunk.length, 1) - 1;
+      const lineLabel = start === end ? `L${start}` : `L${start}–${end}`;
+      const longLineLabel = start === end ? `Line ${start}` : `Lines ${start}–${end}`;
+      const firstDate = chunk[0] ? formatCreditDate(chunk[0].event_at || chunk[0].created_at) : '';
+      const lastDate = chunk[chunk.length - 1]
+        ? formatCreditDate(chunk[chunk.length - 1].event_at || chunk[chunk.length - 1].created_at)
+        : '';
+      const dateLabel =
+        firstDate && lastDate
+          ? firstDate === lastDate
+            ? firstDate
+            : `${firstDate} – ${lastDate}`
+          : '';
+      start += chunk.length;
+      return { lineLabel, longLineLabel, dateLabel, count: chunk.length };
+    });
+  }, [rows, exportSplit]);
+
   const copiedPictureCount = pictureCopied.filter(Boolean).length;
   const nextPicturePart = nextUncopiedPictureIndex();
+  const lastPageMeta = picturePageMeta[pictureCopied.length - 1];
+  const prevPageMeta = pictureCopied.length > 1 ? picturePageMeta[pictureCopied.length - 2] : undefined;
   const picturePageButtons =
     pictureCopied.length > 1 ? (
       <div className="w-full rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5">
-        <div className="flex items-start justify-between gap-2 mb-2">
+        <div className="flex items-start justify-between gap-2 mb-1.5">
           <div className="text-sm text-amber-950 font-medium">
-            {copiedPictureCount}/{pictureCopied.length} images copied. Each button copies a new
+            {copiedPictureCount}/{pictureCopied.length} images copied. Each button copies a separate
             WhatsApp image.
           </div>
           <button
@@ -1327,23 +1353,45 @@ export default function CreditLedgerDetail() {
             Change split
           </button>
         </div>
+        {lastPageMeta && prevPageMeta ? (
+          <div className="text-xs text-amber-900 mb-2">
+            Latest page ({pictureCopied.length}) has <strong>{lastPageMeta.longLineLabel}</strong>
+            {lastPageMeta.dateLabel ? ` (${lastPageMeta.dateLabel})` : ''}. Earlier entries are on{' '}
+            <strong>
+              Page {pictureCopied.length - 1} ({prevPageMeta.longLineLabel}
+              {prevPageMeta.dateLabel ? `, ${prevPageMeta.dateLabel}` : ''})
+            </strong>
+            .
+          </div>
+        ) : null}
         <div className="flex flex-wrap gap-1.5">
-          {pictureCopied.map((done, i) => (
-            <button
-              key={i}
-              type="button"
-              disabled={copyingLedgerImage}
-              onClick={() => void copyPreparedPicturePage(i)}
-              className={`min-w-[2.75rem] rounded-md border px-2 py-1.5 text-xs font-semibold ${
-                done
-                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                  : 'border-amber-800 bg-amber-800 text-white hover:bg-amber-900'
-              }`}
-              title={done ? `Copy image ${i + 1} again` : `Copy image ${i + 1} of ${pictureCopied.length}`}
-            >
-              {done ? `✓ ${i + 1}` : `Copy ${i + 1}`}
-            </button>
-          ))}
+          {pictureCopied.map((done, i) => {
+            const meta = picturePageMeta[i];
+            const rangeText = meta?.lineLabel ? ` · ${meta.lineLabel}` : '';
+            const titleText = [
+              done ? `Copy image ${i + 1} again` : `Copy image ${i + 1} of ${pictureCopied.length}`,
+              meta?.longLineLabel,
+              meta?.dateLabel,
+            ]
+              .filter(Boolean)
+              .join(' · ');
+            return (
+              <button
+                key={i}
+                type="button"
+                disabled={copyingLedgerImage}
+                onClick={() => void copyPreparedPicturePage(i)}
+                className={`min-w-[2.75rem] rounded-md border px-2 py-1.5 text-xs font-semibold ${
+                  done
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                    : 'border-amber-800 bg-amber-800 text-white hover:bg-amber-900'
+                }`}
+                title={titleText}
+              >
+                {done ? `✓ ${i + 1}${rangeText}` : `Copy ${i + 1}${rangeText}`}
+              </button>
+            );
+          })}
         </div>
       </div>
     ) : null;

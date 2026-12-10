@@ -76,6 +76,7 @@ INSTALLED_APPS = [
     'backend.reports',
     'backend.salary_book',
     'backend.attendance.apps.AttendanceConfig',
+    'backend.waba.apps.WabaConfig',
 ]
 
 MIDDLEWARE = [

@@ -28,6 +28,12 @@ class Customer(models.Model):
     customer_group = models.ForeignKey(CustomerGroup, on_delete=models.SET_NULL, null=True, blank=True, related_name='customers')
     credit_limit = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'))
     credit_balance = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'))
+    waba_groups = models.ManyToManyField(
+        'waba.WABAGroup',
+        through='waba.CustomerWABAGroup',
+        related_name='customers',
+        blank=True,
+    )
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

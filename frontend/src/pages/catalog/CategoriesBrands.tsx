@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { catalogApi, customersApi } from '../../lib/api';
+import { catalogApi, customersApi, wabaApi } from '../../lib/api';
 import { toast } from '../../lib/toast';
 import Table, { TableRow, TableCell } from '../../components/ui/Table';
 import Button from '../../components/ui/Button';
@@ -12,7 +12,7 @@ import LoadingState from '../../components/ui/LoadingState';
 import EmptyState from '../../components/ui/EmptyState';
 import ErrorState from '../../components/ui/ErrorState';
 import Badge from '../../components/ui/Badge';
-import { Tags, Plus, Pencil, Trash2, Search, Package, Users } from 'lucide-react';
+import { Tags, Plus, Pencil, Trash2, Search, Package, Users, MessageSquare, Send } from 'lucide-react';
 
 type EntityType = 'category' | 'brand' | 'customer_group';
 
@@ -21,6 +21,7 @@ interface FormState {
   description: string;
   is_active: boolean;
   discount_percentage: string;
+  waba_group_ids: number[];
 }
 
 const emptyForm: FormState = {
@@ -28,6 +29,7 @@ const emptyForm: FormState = {
   description: '',
   is_active: true,
   discount_percentage: '0',
+  waba_group_ids: [],
 };
 
 function entityLabel(type: EntityType, plural = false): string {
@@ -67,6 +69,15 @@ export default function CategoriesBrands() {
   const [formData, setFormData] = useState<FormState>(emptyForm);
 
   const [deleteTarget, setDeleteTarget] = useState<{ type: EntityType; id: number; name: string } | null>(null);
+  const [showWabaModal, setShowWabaModal] = useState(false);
+  const [newWabaGroup, setNewWabaGroup] = useState({
+    name: '',
+    group_link: '',
+    group_jid: '',
+    tag: 'stock_update',
+    auto_post_stock_morning: true,
+    daily_stock_time: '10:00',
+  });
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedSearch(searchQuery), 250);
@@ -112,6 +123,43 @@ export default function CategoriesBrands() {
     retry: false,
   });
 
+  const { data: wabaGroupsData } = useQuery({
+    queryKey: ['waba-groups'],
+    queryFn: async () => (await wabaApi.groups.list()).data,
+    retry: false,
+  });
+  const wabaGroups = useMemo(
+    () => (Array.isArray(wabaGroupsData?.results) ? wabaGroupsData.results : []),
+    [wabaGroupsData],
+  );
+
+  const createWabaGroupMutation = useMutation({
+    mutationFn: () => wabaApi.groups.create(newWabaGroup),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['waba-groups'] });
+      setShowWabaModal(false);
+      setNewWabaGroup({
+        name: '',
+        group_link: '',
+        group_jid: '',
+        tag: 'stock_update',
+        auto_post_stock_morning: true,
+        daily_stock_time: '10:00',
+      });
+      toast('WhatsApp stock group saved', 'success');
+    },
+    onError: (err: any) => toast(err?.response?.data?.detail || 'Failed to save WABA group', 'error'),
+  });
+
+  const dispatchStockMutation = useMutation({
+    mutationFn: (wabaGroupId: number) => wabaApi.dispatchStock({ waba_group_id: wabaGroupId }),
+    onSuccess: (res: any) => {
+      const first = res.data?.results?.[0];
+      toast(`Stock update ${first?.status || 'dispatched'} (${first?.items_count ?? 0} items)`, 'success');
+    },
+    onError: () => toast('Failed sending stock update', 'error'),
+  });
+
   const categories = normalizeList(categoriesData);
   const brands = normalizeList(brandsData);
   const customerGroups = normalizeList(customerGroupsData);
@@ -152,10 +200,13 @@ export default function CategoriesBrands() {
     name: data.name,
     description: data.description,
     is_active: data.is_active,
+    waba_group_ids: data.waba_group_ids,
   });
 
   const groupPayload = (data: FormState) => ({
-    ...catalogPayload(data),
+    name: data.name,
+    description: data.description,
+    is_active: data.is_active,
     discount_percentage: parseFloat(data.discount_percentage) || 0,
   });
 
@@ -257,6 +308,7 @@ export default function CategoriesBrands() {
         item.discount_percentage != null && item.discount_percentage !== ''
           ? String(item.discount_percentage)
           : '0',
+      waba_group_ids: Array.isArray(item.waba_group_ids) ? item.waba_group_ids : [],
     });
     setFormOpen(true);
   };
@@ -279,6 +331,7 @@ export default function CategoriesBrands() {
       description: formData.description.trim(),
       is_active: formData.is_active,
       discount_percentage: formData.discount_percentage,
+      waba_group_ids: formData.waba_group_ids,
     };
     if (editingId != null) {
       updateMutation.mutate({ type: formType, id: editingId, data: payload });
@@ -347,6 +400,18 @@ export default function CategoriesBrands() {
                   <div className="font-medium text-gray-900">{item.name}</div>
                   {item.description && (
                     <div className="text-sm text-gray-500 mt-0.5 line-clamp-1">{item.description}</div>
+                  )}
+                  {type !== 'customer_group' && Array.isArray(item.waba_groups_info) && item.waba_groups_info.length > 0 && (
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {item.waba_groups_info.map((g: any) => (
+                        <span
+                          key={g.id}
+                          className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 border border-emerald-200"
+                        >
+                          10AM: {g.name}
+                        </span>
+                      ))}
+                    </div>
                   )}
                 </TableCell>
                 {showDiscount && (
@@ -502,6 +567,59 @@ export default function CategoriesBrands() {
         </div>
       </Card>
 
+      <Card>
+        <div className="p-4 border-b border-gray-100 flex items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
+              <MessageSquare className="h-5 w-5 text-emerald-600" />
+              WhatsApp Stock Broadcast Groups (10:00 AM Daily)
+            </h2>
+            <p className="text-sm text-gray-500">
+              Link categories and brands above to any group below to automatically send stock updates every morning at 10:00 AM IST.
+            </p>
+          </div>
+          <Button onClick={() => setShowWabaModal(true)} className="gap-2">
+            <Plus className="h-4 w-4" />
+            Add WABA Group
+          </Button>
+        </div>
+        <div className="p-4">
+          {wabaGroups.length === 0 ? (
+            <p className="text-sm text-gray-500">No WhatsApp groups registered yet.</p>
+          ) : (
+            <div className="divide-y divide-gray-100 rounded-lg border border-gray-200">
+              {wabaGroups.map((grp: any) => (
+                <div key={grp.id} className="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-gray-900">{grp.name}</span>
+                      <Badge variant="info">{grp.tag}</Badge>
+                      {grp.auto_post_stock_morning && (
+                        <Badge variant="success">Daily {grp.daily_stock_time || '10:00'} IST</Badge>
+                      )}
+                    </div>
+                    <p className="text-xs text-gray-500">
+                      Categories: {(grp.category_names || []).join(', ') || 'None'} · Brands: {(grp.brand_names || []).join(', ') || 'None'}
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => dispatchStockMutation.mutate(grp.id)}
+                    disabled={dispatchStockMutation.isPending}
+                    className="gap-1.5"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    Send Stock Now
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </Card>
+
       {formOpen && (
         <Modal
           isOpen={formOpen}
@@ -538,6 +656,39 @@ export default function CategoriesBrands() {
                 onChange={(e) => setFormData({ ...formData, discount_percentage: e.target.value })}
                 placeholder="0.00"
               />
+            )}
+            {formType !== 'customer_group' && (
+              <div className="space-y-2">
+                <label className="block text-sm font-medium text-gray-700">
+                  Link WhatsApp Groups (for 10:00 AM daily stock updates)
+                </label>
+                {wabaGroups.length === 0 ? (
+                  <p className="text-xs text-gray-500">Create a WABA group in the section below first.</p>
+                ) : (
+                  <div className="max-h-36 overflow-y-auto rounded-lg border border-gray-200 p-2.5 space-y-1.5">
+                    {wabaGroups.map((grp: any) => {
+                      const checked = formData.waba_group_ids.includes(grp.id);
+                      return (
+                        <label key={grp.id} className="flex items-center gap-2 text-xs text-gray-800 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              const next = e.target.checked
+                                ? [...formData.waba_group_ids, grp.id]
+                                : formData.waba_group_ids.filter((id) => id !== grp.id);
+                              setFormData({ ...formData, waba_group_ids: next });
+                            }}
+                            className="rounded border-gray-300"
+                          />
+                          <span className="font-medium">{grp.name}</span>
+                          <span className="text-gray-400">[{grp.tag}]</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             )}
             <label className="flex items-center gap-2 text-sm text-gray-700">
               <input
@@ -604,6 +755,63 @@ export default function CategoriesBrands() {
                 className="bg-red-600 hover:bg-red-700 text-white"
               >
                 {deleteMutation.isPending ? 'Deleting...' : 'Delete'}
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+      {showWabaModal && (
+        <Modal
+          isOpen={showWabaModal}
+          onClose={() => setShowWabaModal(false)}
+          title="Add WhatsApp Stock Broadcast Group"
+          size="md"
+        >
+          <div className="space-y-4">
+            <Input
+              label="Group Name *"
+              value={newWabaGroup.name}
+              onChange={(e) => setNewWabaGroup({ ...newWabaGroup, name: e.target.value })}
+              placeholder="e.g. iPhone OLED Stock Buyers"
+              required
+            />
+            <Input
+              label="WhatsApp Group Link"
+              value={newWabaGroup.group_link}
+              onChange={(e) => setNewWabaGroup({ ...newWabaGroup, group_link: e.target.value })}
+              placeholder="https://chat.whatsapp.com/..."
+            />
+            <Input
+              label="Group JID / Meta Group ID (optional)"
+              value={newWabaGroup.group_jid}
+              onChange={(e) => setNewWabaGroup({ ...newWabaGroup, group_jid: e.target.value })}
+              placeholder="120363...@g.us"
+            />
+            <Input
+              label="Daily Broadcast Time (IST)"
+              value={newWabaGroup.daily_stock_time}
+              onChange={(e) => setNewWabaGroup({ ...newWabaGroup, daily_stock_time: e.target.value })}
+              placeholder="10:00"
+            />
+            <label className="flex items-center gap-2 text-sm text-gray-700">
+              <input
+                type="checkbox"
+                checked={newWabaGroup.auto_post_stock_morning}
+                onChange={(e) => setNewWabaGroup({ ...newWabaGroup, auto_post_stock_morning: e.target.checked })}
+                className="rounded border-gray-300"
+              />
+              Auto-post 10:00 AM daily stock updates
+            </label>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" variant="outline" onClick={() => setShowWabaModal(false)}>
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                disabled={!newWabaGroup.name.trim() || createWabaGroupMutation.isPending}
+                onClick={() => createWabaGroupMutation.mutate()}
+              >
+                {createWabaGroupMutation.isPending ? 'Saving...' : 'Save WABA Group'}
               </Button>
             </div>
           </div>
