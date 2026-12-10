@@ -312,63 +312,61 @@ function App() {
                   }
                 />
                 <Route path="salary-book/reports" element={<ReportsPage />} />
+                <Route path="salary-book/devices" element={<DeviceMappingsPage />} />
                 <Route path="salary-book/settings" element={<SettingsPage />} />
                 <Route path="salary-book/profile" element={<ProfilePage />} />
-                <Route path="salary-book/device-mappings" element={<DeviceMappingsPage />} />
 
-                {/* Main routes with LAZY LOADING for heavy components */}
-                <Route path="" element={<Suspense fallback={<PageLoader />}><Dashboard /></Suspense>} />
-                <Route path="products" element={<Suspense fallback={<PageLoader />}><Products /></Suspense>} />
-                <Route path="products/:id" element={<ProductDetail />} />
+                {/* Full inventory app */}
+                <Route index element={<FullAppOnly><Suspense fallback={<PageLoader />}><POS /></Suspense></FullAppOnly>} />
+                <Route path="dashboard" element={<FullAppOnly><Suspense fallback={<PageLoader />}><Dashboard /></Suspense></FullAppOnly>} />
+                <Route path="dashboard/overall-profit-billing-details" element={<FullAppOnly><OverallProfitBillingDetails /></FullAppOnly>} />
+                <Route path="dashboard/overall-pending-invoice-details" element={<FullAppOnly><OverallPendingInvoiceDetails /></FullAppOnly>} />
+                <Route path="dashboard/wholesale-pending-cleared-details" element={<FullAppOnly><WholesalePendingClearedDetails /></FullAppOnly>} />
+                <Route path="dashboard/metric-details" element={<FullAppOnly><DashboardMetricDetails /></FullAppOnly>} />
+                <Route path="products" element={<FullAppOnly><Suspense fallback={<PageLoader />}><Products /></Suspense></FullAppOnly>} />
+                <Route path="products/:id" element={<FullAppOnly><ProductDetail /></FullAppOnly>} />
                 <Route path="pos" element={<FullAppOnly><Suspense fallback={<PageLoader />}><POS /></Suspense></FullAppOnly>} />
+                <Route path="active-carts" element={<FullAppOnly><ActiveCartsOverview /></FullAppOnly>} />
                 <Route path="pos-repair" element={<FullAppOnly><Suspense fallback={<PageLoader />}><POSRepair /></Suspense></FullAppOnly>} />
-                <Route path="pos-repair/register" element={<RepairRegistration />} />
-                <Route path="pos-overview" element={<ActiveCartsOverview />} />
-                <Route path="customers" element={<Suspense fallback={<PageLoader />}><Customers /></Suspense>} />
-                <Route path="customers/personal" element={<PersonalCustomers />} />
-                <Route path="purchases" element={<Suspense fallback={<PageLoader />}><Purchases /></Suspense>} />
-                <Route path="purchases/:id" element={<PurchaseDetail />} />
-                <Route path="pricing" element={<Pricing />} />
-                <Route path="history" element={<History />} />
-                <Route path="invoices" element={<Suspense fallback={<PageLoader />}><Invoices /></Suspense>} />
-                <Route path="invoices/:id" element={<Suspense fallback={<PageLoader />}><InvoiceDetail /></Suspense>} />
-                <Route path="invoices/:id/edit" element={<InvoiceEdit />} />
-                <Route path="reports" element={<Suspense fallback={<PageLoader />}><Reports /></Suspense>} />
-                <Route path="search" element={<Suspense fallback={<PageLoader />}><Search /></Suspense>} />
-
-                {/* Additional routes */}
+                <Route path="pos-repair-new" element={<FullAppOnly><RepairRegistration /></FullAppOnly>} />
+                <Route path="customers" element={<FullAppOnly><Suspense fallback={<PageLoader />}><Customers /></Suspense></FullAppOnly>} />
+                <Route path="personal-customers" element={<FullAppOnly><PersonalCustomers /></FullAppOnly>} />
+                <Route path="purchases" element={<FullAppOnly><Suspense fallback={<PageLoader />}><Purchases /></Suspense></FullAppOnly>} />
+                <Route path="purchases/:id" element={<FullAppOnly><PurchaseDetail /></FullAppOnly>} />
+                <Route path="pricing" element={<FullAppOnly><Pricing /></FullAppOnly>} />
+                <Route path="invoices" element={<FullAppOnly><Suspense fallback={<PageLoader />}><Invoices /></Suspense></FullAppOnly>} />
+                <Route path="invoices/:id" element={<FullAppOnly><Suspense fallback={<PageLoader />}><InvoiceDetail /></Suspense></FullAppOnly>} />
+                <Route path="invoices/:id/edit" element={<FullAppOnly><InvoiceEdit /></FullAppOnly>} />
+                <Route path="credit-notes" element={<FullAppOnly><CreditNotes /></FullAppOnly>} />
+                <Route path="credit-notes/:id" element={<FullAppOnly><CreditNoteShowcase /></FullAppOnly>} />
+                <Route path="history" element={<FullAppOnly><History /></FullAppOnly>} />
+                <Route path="reports" element={<FullAppOnly><Suspense fallback={<PageLoader />}><Reports /></Suspense></FullAppOnly>} />
                 <Route path="replacement" element={<FullAppOnly><Replacement /></FullAppOnly>} />
-                <Route path="replacement-pos" element={<FullAppOnly><ReplacementPOS /></FullAppOnly>} />
-                <Route path="replace-product" element={<FullAppOnly><ReplaceProduct /></FullAppOnly>} />
-                <Route path="return-to-stock" element={<FullAppOnly><ReturnToStock /></FullAppOnly>} />
-                <Route path="credit-note-replacement" element={<FullAppOnly><CreditNoteReplacement /></FullAppOnly>} />
-                <Route path="credit-notes" element={<CreditNotes />} />
-                <Route path="credit-notes/:id" element={<CreditNoteShowcase />} />
-                <Route path="repairs" element={<HideWhenMaskActive><Repairs /></HideWhenMaskActive>} />
-                <Route path="ledger" element={<Ledger />} />
-                <Route path="ledger/:id" element={<LedgerDetail />} />
-                <Route path="personal-ledger" element={<PersonalLedgerLayout />} />
-                <Route path="personal-ledger/:id" element={<PersonalLedger />} />
-                <Route path="personal-ledger/:id/:transactionId" element={<PersonalLedgerDetail />} />
-                <Route path="internal-ledger" element={<InternalLedger />} />
-                <Route path="internal-ledger/:id" element={<InternalLedgerDetail />} />
-                <Route path="stores" element={<Stores />} />
-                <Route path="vendors" element={<Vendors />} />
-                <Route path="catalog" element={<CategoriesBrands />} />
-                <Route path="admin/nav-links" element={<CustomNavLinks />} />
-                <Route path="defective" element={<DefectiveMoveOuts />} />
-                <Route path="defective-adjusted-invoices" element={<DefectiveAdjustedInvoices />} />
-                <Route path="payment-reminders" element={<PaymentReminders />} />
-                <Route path="expenses" element={<Expenses />} />
-                <Route path="payments" element={<Payments />} />
-                <Route path="stock" element={<StockOverview />} />
-                <Route path="stock-alerts" element={<StockAlerts />} />
-                <Route path="dashboard/overall-profit" element={<OverallProfitBillingDetails />} />
-                <Route path="dashboard/pending-invoices" element={<OverallPendingInvoiceDetails />} />
-                <Route path="dashboard/wholesale-pending" element={<WholesalePendingClearedDetails />} />
-                <Route path="dashboard/metric/:metricId" element={<DashboardMetricDetails />} />
-
-                <Route path="*" element={<Navigate to="/" replace />} />
+                <Route path="replacement/pos" element={<FullAppOnly><ReplacementPOS /></FullAppOnly>} />
+                <Route path="replacement/replace-product" element={<FullAppOnly><ReplaceProduct /></FullAppOnly>} />
+                <Route path="replacement/return-to-stock" element={<FullAppOnly><ReturnToStock /></FullAppOnly>} />
+                <Route path="replacement/credit-note" element={<FullAppOnly><CreditNoteReplacement /></FullAppOnly>} />
+                <Route path="repairs" element={<FullAppOnly><Repairs /></FullAppOnly>} />
+                <Route path="ledger" element={<FullAppOnly><Ledger /></FullAppOnly>} />
+                <Route path="ledger/:customerId" element={<FullAppOnly><LedgerDetail /></FullAppOnly>} />
+                <Route path="personal-ledger" element={<FullAppOnly><PersonalLedgerLayout /></FullAppOnly>}>
+                  <Route index element={<PersonalLedger />} />
+                  <Route path=":customerId" element={<PersonalLedgerDetail />} />
+                </Route>
+                <Route path="internal-ledger" element={<FullAppOnly><HideWhenMaskActive><InternalLedger /></HideWhenMaskActive></FullAppOnly>} />
+                <Route path="internal-ledger/:customerId" element={<FullAppOnly><HideWhenMaskActive><InternalLedgerDetail /></HideWhenMaskActive></FullAppOnly>} />
+                <Route path="payment-reminders" element={<FullAppOnly><HideWhenMaskActive><PaymentReminders /></HideWhenMaskActive></FullAppOnly>} />
+                <Route path="expenses" element={<FullAppOnly><Expenses /></FullAppOnly>} />
+                <Route path="payments" element={<FullAppOnly><Payments /></FullAppOnly>} />
+                <Route path="stock" element={<FullAppOnly><StockOverview /></FullAppOnly>} />
+                <Route path="stock-alerts" element={<FullAppOnly><StockAlerts /></FullAppOnly>} />
+                <Route path="stores" element={<FullAppOnly><Stores /></FullAppOnly>} />
+                <Route path="search" element={<FullAppOnly><Suspense fallback={<PageLoader />}><Search /></Suspense></FullAppOnly>} />
+                <Route path="vendors" element={<FullAppOnly><Vendors /></FullAppOnly>} />
+                <Route path="categories-brands" element={<FullAppOnly><CategoriesBrands /></FullAppOnly>} />
+                <Route path="custom-nav-links" element={<FullAppOnly><CustomNavLinks /></FullAppOnly>} />
+                <Route path="defective-move-outs" element={<FullAppOnly><DefectiveMoveOuts /></FullAppOnly>} />
+                <Route path="defective-move-outs/adjusted" element={<FullAppOnly><DefectiveAdjustedInvoices /></FullAppOnly>} />
               </Route>
             </Routes>
           </BrowserRouter>
