@@ -1143,7 +1143,13 @@ export default function Products() {
           setTimeout(() => setBarcodeScanError(null), 3000);
         }
       } catch (error: any) {
-        setBarcodeScanError(`Code "${trimmedBarcode}" not found. Try barcode or short code, and ensure product is defective.`);
+        const statusCode = error?.response?.status;
+        const apiMessage = error?.response?.data?.message || error?.response?.data?.error;
+        if (statusCode && statusCode !== 404 && apiMessage) {
+          setBarcodeScanError(apiMessage);
+        } else {
+          setBarcodeScanError(`Code "${trimmedBarcode}" not found. Try barcode or short code, and ensure product is defective.`);
+        }
         setTimeout(() => setBarcodeScanError(null), 3000);
       }
     }

@@ -1386,6 +1386,37 @@ class BarcodeLookupPosScanTests(TransactionTestCase):
         self.assertIn("purchase_price", response.data)
         self.assertNotIn("variants", response.data)
 
+    def test_pos_scan_variant_defective_barcode_by_lowercase_short_code(self):
+        from backend.catalog.models import ProductVariant
+
+        variant = ProductVariant.objects.create(
+            product=self.product,
+            name="Variant A",
+            sku="VAR-A-001",
+            is_active=True,
+        )
+        variant_barcode = Barcode.objects.create(
+            product=None,
+            variant=variant,
+            barcode="FOL-20260318-27786",
+            short_code="FOL-27786",
+            tag="defective",
+        )
+
+        response = self.client.get(
+            "/api/v1/barcodes/by-barcode/",
+            {
+                "barcode": "fol-27786",
+                "barcode_only": "true",
+                "pos_scan": "true",
+                "no_cache": "true",
+            },
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data.get("barcode_id"), variant_barcode.id)
+        self.assertEqual(response.data.get("barcode_tag"), "defective")
+        self.assertEqual(response.data.get("matched_barcode"), "FOL-27786")
+
 
 class BarcodeLookupSlashAndSpaceTests(TransactionTestCase):
     """Barcodes with slashes must not 404; scanner-inserted spaces are stripped."""

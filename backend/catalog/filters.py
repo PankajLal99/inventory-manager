@@ -103,14 +103,19 @@ def find_barcode_by_search_value(search_value: str, logger=None, skip_cache=Fals
                 logger.warning(f"Cache lookup failed for '{barcode_clean}': {str(e)}")
 
     related_qs = Barcode.objects.select_related(
-        'product', 'product__category', 'product__brand'
+        'product', 'product__category', 'product__brand',
+        'variant', 'variant__product', 'variant__product__category', 'variant__product__brand'
     )
     try:
         barcode_obj = get_barcode_matching_printed_value(barcode_clean, queryset=related_qs)
     except Barcode.MultipleObjectsReturned:
         barcode_obj = None
 
-    if barcode_obj and barcode_obj.product and barcode_obj.product.is_active:
+    resolved_product = None
+    if barcode_obj:
+        resolved_product = barcode_obj.product or (barcode_obj.variant.product if barcode_obj.variant else None)
+
+    if barcode_obj and resolved_product and resolved_product.is_active:
         if not skip_cache:
             try:
                 from .barcode_cache import cache_barcode_data
