@@ -38,15 +38,29 @@ const getApiUrl = () => {
 
 const API_URL = getApiUrl();
 
-app.use(express.static(staticRoot));
+app.use(
+  "/assets",
+  express.static(path.join(staticRoot, "assets"), {
+    maxAge: "1y",
+    immutable: true,
+  })
+);
+app.use(express.static(staticRoot, { maxAge: "1h" }));
+
+let cachedIndexHtml = null;
 
 // Inject API URL into HTML as a script tag
 app.get("*", (req, res) => {
+  if (cachedIndexHtml !== null) {
+    res.setHeader("Cache-Control", "no-cache");
+    return res.send(cachedIndexHtml);
+  }
+
   const indexPath = path.join(staticRoot, "index.html");
-  
+
   if (fs.existsSync(indexPath)) {
     let html = fs.readFileSync(indexPath, "utf8");
-    
+
     // Inject API URL as a script before closing head tag
     const scriptTag = `
     <script>
@@ -55,15 +69,17 @@ app.get("*", (req, res) => {
       };
     </script>
     `;
-    
+
     // Insert before closing </head> tag, or at the beginning if no head tag
     if (html.includes("</head>")) {
       html = html.replace("</head>", `${scriptTag}</head>`);
     } else {
       html = scriptTag + html;
     }
-    
-    res.send(html);
+
+    cachedIndexHtml = html;
+    res.setHeader("Cache-Control", "no-cache");
+    res.send(cachedIndexHtml);
   } else {
     res.status(404).send("index.html not found");
   }

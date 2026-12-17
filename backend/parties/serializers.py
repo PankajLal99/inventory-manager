@@ -12,11 +12,13 @@ class CustomerGroupSerializer(serializers.ModelSerializer):
 
 class CustomerSerializer(serializers.ModelSerializer):
     customer_group_name = serializers.CharField(source='customer_group.name', read_only=True)
+    store_name = serializers.CharField(source='store.name', read_only=True)
 
     class Meta:
         model = Customer
         fields = [
-            'id', 'retailer', 'name', 'phone', 'email', 'address', 'customer_group', 'customer_group_name',
+            'id', 'retailer', 'store', 'store_name', 'is_common',
+            'name', 'phone', 'email', 'address', 'customer_group', 'customer_group_name',
             'credit_limit', 'credit_balance', 'is_active', 'created_at', 'updated_at'
         ]
 
@@ -44,12 +46,13 @@ class LedgerEntrySerializer(serializers.ModelSerializer):
     customer_group_name = serializers.CharField(source='customer.customer_group.name', read_only=True)
     invoice_number = serializers.CharField(source='invoice.invoice_number', read_only=True)
     created_by_username = serializers.CharField(source='created_by.username', read_only=True)
+    store_name = serializers.CharField(source='store.name', read_only=True)
     created_at = serializers.DateTimeField(required=False, allow_null=True)  # Allow custom dates
 
     class Meta:
         model = LedgerEntry
         fields = [
-            'id', 'retailer', 'customer', 'customer_name', 'customer_group_name', 'invoice', 'invoice_number',
+            'id', 'retailer', 'store', 'store_name', 'customer', 'customer_name', 'customer_group_name', 'invoice', 'invoice_number',
             'entry_type', 'payment_mode', 'cash_amount', 'upi_amount', 'amount', 'quantity', 'description', 'is_sent', 'created_by', 'created_by_username', 'created_at'
         ]
 
@@ -79,10 +82,12 @@ class LedgerEntrySerializer(serializers.ModelSerializer):
 
 
 class PersonalCustomerSerializer(serializers.ModelSerializer):
+    store_name = serializers.CharField(source='store.name', read_only=True)
+
     class Meta:
         model = PersonalCustomer
         fields = [
-            'id', 'retailer', 'name', 'phone', 'email', 'address',
+            'id', 'retailer', 'store', 'store_name', 'name', 'phone', 'email', 'address',
             'credit_balance', 'is_active', 'created_at', 'updated_at'
         ]
 

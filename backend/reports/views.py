@@ -383,29 +383,60 @@ def customer_summary(request):
     else:
         date_to = datetime.strptime(date_to, '%Y-%m-%d').date()
     
+    allowed_store_ids = get_user_allowed_store_ids(request.user, retailer)
+    raw_store = (request.query_params.get('store') or '').strip()
+    if raw_store and raw_store.lower() not in {'0', 'all'}:
+        try:
+            sid = int(raw_store)
+        except (TypeError, ValueError):
+            return Response({'detail': 'Invalid store filter.'}, status=400)
+        if sid not in allowed_store_ids:
+            return Response({'detail': 'Store access denied.'}, status=403)
+        target_store_ids = [sid]
+    else:
+        target_store_ids = allowed_store_ids
+
     # Exclude Manish Traders Loss customer (internal shop usage, not actual sales)
     invoices = Invoice.objects.filter(
         retailer_id=retailer.id,
+        store_id__in=target_store_ids,
         created_at__date__gte=date_from,
         created_at__date__lte=date_to,
         status__in=['paid', 'partial'],
         customer__isnull=False
     ).exclude(customer__name__iexact='Manish Traders Loss')
-    
-    # Top customers
-    top_customers = invoices.values(
-        'customer__id',
-        'customer__name',
-        'customer__email',
-        'customer__phone'
-    ).annotate(
-        total_spent=Sum('total', output_field=DecimalField()),
-        order_count=Count('id'),
-        avg_order_value=Avg('total', output_field=DecimalField())
-    ).order_by('-total_spent')[:10]
-    
-    # Total customers
-    total_customers = Customer.objects.filter(retailer_id=retailer.id).count()
+
+    group_by = (request.query_params.get('group_by') or '').strip().lower()
+    if group_by in {'name', 'customer_name'}:
+        # Cross-shop reporting: aggregate same-named customers (or common customers) across shops
+        top_customers = invoices.values(
+            'customer__name',
+        ).annotate(
+            total_spent=Sum('total', output_field=DecimalField()),
+            order_count=Count('id'),
+            avg_order_value=Avg('total', output_field=DecimalField()),
+            store_count=Count('store_id', distinct=True),
+        ).order_by('-total_spent')[:10]
+    else:
+        top_customers = invoices.values(
+            'customer__id',
+            'customer__name',
+            'customer__email',
+            'customer__phone',
+            'customer__store_id',
+            'customer__store__name',
+        ).annotate(
+            total_spent=Sum('total', output_field=DecimalField()),
+            order_count=Count('id'),
+            avg_order_value=Avg('total', output_field=DecimalField())
+        ).order_by('-total_spent')[:10]
+
+    # Total customers in scoped stores
+    total_customers = Customer.objects.filter(
+        retailer_id=retailer.id,
+        is_common=False,
+        store_id__in=target_store_ids,
+    ).count()
     active_customers = invoices.values('customer').distinct().count()
     
     return Response({

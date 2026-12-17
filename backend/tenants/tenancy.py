@@ -18,6 +18,9 @@ def is_platform_user(user) -> bool:
         return False
     if getattr(user, 'is_superuser', False):
         return True
+    prefetched = getattr(user, '_prefetched_objects_cache', None)
+    if prefetched and 'groups' in prefetched:
+        return any(g.name == PLATFORM_ADMIN_GROUP for g in user.groups.all())
     return user.groups.filter(name=PLATFORM_ADMIN_GROUP).exists()
 
 

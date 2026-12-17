@@ -212,10 +212,22 @@ class ProductSerializer(serializers.ModelSerializer):
     supplier_breakdown = serializers.SerializerMethodField()
     gst_inclusive = serializers.SerializerMethodField()
 
+    def _get_primary_barcode(self, obj):
+        """Get and cache primary barcode on obj to avoid repeated queries across price/gst getters."""
+        if hasattr(obj, '_cached_primary_barcode'):
+            return obj._cached_primary_barcode
+        precomputed = self.context.get('precomputed_primary_barcodes')
+        if precomputed is not None:
+            bc = precomputed.get(obj.id)
+        else:
+            from backend.catalog.barcode_resolution import single_barcode_for_untracked_product
+            bc = single_barcode_for_untracked_product(obj)
+        obj._cached_primary_barcode = bc
+        return bc
+
     def get_gst_inclusive(self, obj):
         """Get gst_inclusive from product's primary barcode or first barcode"""
-        from backend.catalog.barcode_resolution import single_barcode_for_untracked_product
-        product_barcode = single_barcode_for_untracked_product(obj)
+        product_barcode = self._get_primary_barcode(obj)
         if product_barcode and product_barcode.purchase_item:
             return bool(product_barcode.purchase_item.gst_inclusive)
         return False
@@ -377,36 +389,8 @@ class ProductSerializer(serializers.ModelSerializer):
         ]
 
 
-def _get_supplier_breakdown_for_product(obj, exclude_fully_zero_rows=False):
-    """
-    One row per purchase batch (PurchaseItem). Warehouse/Shop from that item; Shop Qty = available
-    (shop_quantity - sold - in-cart) for that batch. Ordered by purchase date (newest first), then supplier name.
-    If exclude_fully_zero_rows=True, omit rows where both shop and warehouse available qty are <= 0.
-    """
-    from backend.purchasing.models import PurchaseItem
-    from django.db.models import Count
-
-    items = (
-        PurchaseItem.objects.filter(
-            product=obj,
-            purchase__status='finalized',
-            purchase__deleted_at__isnull=True,
-        )
-        .select_related('purchase__supplier')
-        .order_by('-purchase__purchase_date', 'purchase__supplier__name')
-    )
-    # Old behavior: derive shop availability from allocation math.
-    # "used" means sold, defective, or currently in-cart from that purchase item.
-    used_per_item = dict(
-        obj.barcodes.filter(
-            tag__in=['sold', 'defective', 'in-cart'],
-            purchase_item_id__isnull=False
-        )
-        .values('purchase_item')
-        .annotate(count=Count('id'))
-        .values_list('purchase_item', 'count')
-    )
-
+def _build_supplier_breakdown_from_items(items, used_per_item, exclude_fully_zero_rows=False):
+    """Build supplier breakdown rows from pre-fetched PurchaseItems and used barcode counts."""
     breakdown = []
     for item in items:
         whse_allocated = float(item.warehouse_quantity)
@@ -442,6 +426,41 @@ def _get_supplier_breakdown_for_product(obj, exclude_fully_zero_rows=False):
     return breakdown
 
 
+def _get_supplier_breakdown_for_product(obj, exclude_fully_zero_rows=False):
+    """
+    One row per purchase batch (PurchaseItem). Warehouse/Shop from that item; Shop Qty = available
+    (shop_quantity - sold - in-cart) for that batch. Ordered by purchase date (newest first), then supplier name.
+    If exclude_fully_zero_rows=True, omit rows where both shop and warehouse available qty are <= 0.
+    """
+    from backend.purchasing.models import PurchaseItem
+    from django.db.models import Count
+
+    items = (
+        PurchaseItem.objects.filter(
+            product=obj,
+            purchase__status='finalized',
+            purchase__deleted_at__isnull=True,
+        )
+        .select_related('purchase__supplier')
+        .order_by('-purchase__purchase_date', 'purchase__supplier__name')
+    )
+    # Old behavior: derive shop availability from allocation math.
+    # "used" means sold, defective, or currently in-cart from that purchase item.
+    used_per_item = dict(
+        obj.barcodes.filter(
+            tag__in=['sold', 'defective', 'in-cart'],
+            purchase_item_id__isnull=False
+        )
+        .values('purchase_item')
+        .annotate(count=Count('id'))
+        .values_list('purchase_item', 'count')
+    )
+
+    return _build_supplier_breakdown_from_items(
+        items, used_per_item, exclude_fully_zero_rows=exclude_fully_zero_rows
+    )
+
+
 class ProductListSerializer(serializers.ModelSerializer):
     category_name = serializers.CharField(source='category.name', read_only=True)
     brand_name = serializers.CharField(source='brand.name', read_only=True)
@@ -458,10 +477,22 @@ class ProductListSerializer(serializers.ModelSerializer):
     selling_price = serializers.SerializerMethodField()
     gst_inclusive = serializers.SerializerMethodField()
 
+    def _get_primary_barcode(self, obj):
+        """Get and cache primary barcode on obj to avoid repeated queries across price/gst getters."""
+        if hasattr(obj, '_cached_primary_barcode'):
+            return obj._cached_primary_barcode
+        precomputed = self.context.get('precomputed_primary_barcodes')
+        if precomputed is not None:
+            bc = precomputed.get(obj.id)
+        else:
+            from backend.catalog.barcode_resolution import single_barcode_for_untracked_product
+            bc = single_barcode_for_untracked_product(obj)
+        obj._cached_primary_barcode = bc
+        return bc
+
     def get_gst_inclusive(self, obj):
         """Get gst_inclusive from product's primary barcode or first barcode"""
-        from backend.catalog.barcode_resolution import single_barcode_for_untracked_product
-        product_barcode = single_barcode_for_untracked_product(obj)
+        product_barcode = self._get_primary_barcode(obj)
         if product_barcode and product_barcode.purchase_item:
             return bool(product_barcode.purchase_item.gst_inclusive)
         return False
@@ -595,6 +626,9 @@ class ProductListSerializer(serializers.ModelSerializer):
 
     def _get_new_returned_count(self, obj):
         """Count of barcodes with tag 'new' or 'returned' (available to sell)."""
+        precomputed = self.context.get('precomputed_nr_counts')
+        if precomputed is not None:
+            return float(precomputed.get(obj.id, 0))
         return float(self._barcode_qs(obj).filter(tag__in=['new', 'returned']).count())
 
     def _get_shop_from_purchase(self, obj):
@@ -609,6 +643,9 @@ class ProductListSerializer(serializers.ModelSerializer):
 
     def _get_warehouse_from_purchase(self, obj):
         """Warehouse qty from purchase only: sum of PurchaseItem.warehouse_quantity (no addition/subtraction)."""
+        precomputed = self.context.get('precomputed_wh_totals')
+        if precomputed is not None:
+            return float(precomputed.get(obj.id, 0))
         from backend.purchasing.models import PurchaseItem
         total = PurchaseItem.objects.filter(
             product=obj,
@@ -616,6 +653,24 @@ class ProductListSerializer(serializers.ModelSerializer):
             purchase__deleted_at__isnull=True,
         ).aggregate(s=Sum('warehouse_quantity'))['s']
         return float(total or 0)
+
+    def _get_supplier_breakdown(self, obj, exclude_fully_zero_rows=False):
+        cache_attr = '_cached_supplier_breakdown_nz' if exclude_fully_zero_rows else '_cached_supplier_breakdown_all'
+        if hasattr(obj, cache_attr):
+            return getattr(obj, cache_attr)
+
+        precomputed_items = self.context.get('precomputed_purchase_items')
+        precomputed_used = self.context.get('precomputed_used_per_item')
+        if precomputed_items is not None and precomputed_used is not None:
+            result = _build_supplier_breakdown_from_items(
+                precomputed_items.get(obj.id, ()),
+                precomputed_used.get(obj.id, {}),
+                exclude_fully_zero_rows=exclude_fully_zero_rows,
+            )
+        else:
+            result = _get_supplier_breakdown_for_product(obj, exclude_fully_zero_rows=exclude_fully_zero_rows)
+        setattr(obj, cache_attr, result)
+        return result
 
     def get_available_quantity(self, obj):
         """Available in shop view: (new+returned barcodes) minus warehouse qty from finalized purchases (floored at 0)."""
@@ -625,12 +680,12 @@ class ProductListSerializer(serializers.ModelSerializer):
 
     def get_shop_stock(self, obj):
         """Shop available = sum of shop_barcode_count from supplier breakdown (accounts for sales)."""
-        breakdown = _get_supplier_breakdown_for_product(obj, exclude_fully_zero_rows=False)
+        breakdown = self._get_supplier_breakdown(obj, exclude_fully_zero_rows=False)
         return float(sum(b['shop_barcode_count'] for b in breakdown))
 
     def get_warehouse_stock(self, obj):
         """Warehouse available = sum of warehouse_available from supplier breakdown (accounts for sales)."""
-        breakdown = _get_supplier_breakdown_for_product(obj, exclude_fully_zero_rows=False)
+        breakdown = self._get_supplier_breakdown(obj, exclude_fully_zero_rows=False)
         return float(sum(b.get('warehouse_available', b['warehouse_stock']) for b in breakdown))
 
     def get_stock_quantity(self, obj):
@@ -659,6 +714,9 @@ class ProductListSerializer(serializers.ModelSerializer):
         
         # For non-tracked inventory products, sum quantities from InvoiceItems
         if not obj.track_inventory:
+            precomputed_nontracked = self.context.get('precomputed_nontracked_sold')
+            if precomputed_nontracked is not None:
+                return float(precomputed_nontracked.get(obj.id, 0))
             # Sum quantities from all InvoiceItems for this product in completed invoices
             invoice_items = InvoiceItem.objects.filter(
                 product=obj,
@@ -672,6 +730,9 @@ class ProductListSerializer(serializers.ModelSerializer):
             return float(total_sold)
         
         # For tracked inventory products, count barcodes with 'sold' tag
+        precomputed_sold = self.context.get('precomputed_sold_counts')
+        if precomputed_sold is not None:
+            return precomputed_sold.get(obj.id, 0)
         sold_barcodes = self._barcode_qs(obj).filter(tag='sold')
         return sold_barcodes.count()
 
@@ -679,9 +740,7 @@ class ProductListSerializer(serializers.ModelSerializer):
         """Get purchase price from product's primary barcode or first barcode"""
         if self._get_tag_filter() == 'sold':
             return None
-        from backend.catalog.barcode_resolution import single_barcode_for_untracked_product
-
-        product_barcode = single_barcode_for_untracked_product(obj)
+        product_barcode = self._get_primary_barcode(obj)
         if product_barcode:
             purchase_price = product_barcode.get_purchase_price()
             return float(purchase_price) if purchase_price else None
@@ -692,9 +751,7 @@ class ProductListSerializer(serializers.ModelSerializer):
         Returns None if selling_price is 0 or null, indicating fallback to purchase price."""
         if self._get_tag_filter() == 'sold':
             return None
-        from backend.catalog.barcode_resolution import single_barcode_for_untracked_product
-
-        product_barcode = single_barcode_for_untracked_product(obj)
+        product_barcode = self._get_primary_barcode(obj)
         if product_barcode:
             selling_price = product_barcode.get_selling_price()
             return float(selling_price) if selling_price else None
@@ -766,7 +823,7 @@ class ProductListSerializer(serializers.ModelSerializer):
         include_zero = False
         if request:
             include_zero = str(request.query_params.get('include_zero_shop_rows', '')).lower() in ('1', 'true', 'yes', 'y')
-        return _get_supplier_breakdown_for_product(obj, exclude_fully_zero_rows=not include_zero)
+        return self._get_supplier_breakdown(obj, exclude_fully_zero_rows=not include_zero)
 
     class Meta:
         model = Product

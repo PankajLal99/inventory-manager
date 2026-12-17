@@ -2056,11 +2056,17 @@ def cart_list_create(request):
         # If active parameter is provided, return active carts for current user
         if request.query_params.get('active') == 'true':
             # Return all active carts for the user, excluding invoice-edit carts (EDIT-* / edit-*)
-            active_carts = Cart.objects.filter(
-                created_by=request.user,
-                status='active',
-                retailer_id=retailer.id,
-            ).exclude(cart_number__istartswith='edit-').order_by('-updated_at')
+            active_carts = (
+                Cart.objects.select_related('customer', 'store', 'created_by')
+                .prefetch_related('items__product', 'items__variant')
+                .filter(
+                    created_by=request.user,
+                    status='active',
+                    retailer_id=retailer.id,
+                )
+                .exclude(cart_number__istartswith='edit-')
+                .order_by('-updated_at')
+            )
             
             # If 'single' parameter is true, return only the most recent one (backward compatibility)
             if request.query_params.get('single') == 'true':
@@ -2074,7 +2080,11 @@ def cart_list_create(request):
             serializer = CartSerializer(active_carts, many=True)
             return Response(serializer.data)
         
-        carts = Cart.objects.filter(retailer_id=retailer.id)
+        carts = (
+            Cart.objects.select_related('customer', 'store', 'created_by')
+            .prefetch_related('items__product', 'items__variant')
+            .filter(retailer_id=retailer.id)
+        )
         serializer = CartSerializer(carts, many=True)
         return Response(serializer.data)
     else:  # POST

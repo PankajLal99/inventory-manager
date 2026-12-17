@@ -39,7 +39,7 @@ def purchase_list_create(request):
     if tenant_err:
         return tenant_err
     if request.method == 'GET':
-        queryset = Purchase.objects.prefetch_related('items', 'items__product').all()
+        queryset = Purchase.objects.select_related('supplier', 'store', 'created_by').all()
         if retailer:
             queryset = queryset.filter(retailer_id=retailer.id)
         allowed_store_ids = get_user_allowed_store_ids(request.user, retailer)
@@ -90,8 +90,32 @@ def purchase_list_create(request):
         
         paginator = Paginator(queryset, limit)
         page_obj = paginator.get_page(page)
-        
-        serializer = PurchaseSerializer(page_obj, many=True)
+        page_purchases = list(page_obj.object_list)
+
+        from django.db.models import Count, prefetch_related_objects
+        from backend.catalog.models import Barcode
+        prefetch_related_objects(
+            page_purchases,
+            'items',
+            'items__product',
+            'items__variant',
+            'items__tax_rate',
+        )
+        item_ids = [item.id for p in page_purchases for item in p.items.all()]
+        sold_counts_by_item = {}
+        if item_ids:
+            sold_counts_by_item = dict(
+                Barcode.objects.filter(purchase_item_id__in=item_ids, tag='sold')
+                .values('purchase_item_id')
+                .annotate(c=Count('id'))
+                .values_list('purchase_item_id', 'c')
+            )
+
+        serializer = PurchaseSerializer(
+            page_purchases,
+            many=True,
+            context={'sold_counts_by_item': sold_counts_by_item},
+        )
         response = Response({
             'results': serializer.data,
             'count': paginator.count,

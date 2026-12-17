@@ -9,11 +9,76 @@ from django.core.cache import cache
 from datetime import date, datetime
 from calendar import monthrange
 from decimal import Decimal
+from hashlib import sha256
+import json
+import re
 from .models import Customer, CustomerGroup, Supplier, LedgerEntry, PersonalCustomer, PersonalLedgerEntry, InternalCustomer, InternalLedgerEntry, PaymentReminder
 from .serializers import CustomerSerializer, CustomerGroupSerializer, SupplierSerializer, LedgerEntrySerializer, PersonalCustomerSerializer, PersonalLedgerEntrySerializer, InternalCustomerSerializer, InternalLedgerEntrySerializer, PaymentReminderSerializer
-from backend.core.tenant_api import require_active_retailer
+from backend.core.tenant_api import require_active_retailer, get_user_allowed_store_ids
 
 INTERNAL_LEDGER_GROUP_NAME = 'MTSHOP'
+
+
+def _resolve_party_store_scope(request, retailer):
+    """
+    Resolve shop-level store scoping for Customer / Ledger / PersonalCustomer endpoints.
+
+    Returns (scoped_store_ids, selected_store_id, error_response).
+    - Non-admin / store-assigned users are strictly scoped to their allowed stores.
+    - Admin/staff users can filter to a single store via ?store=<id> or view across their allowed stores.
+    """
+    allowed_store_ids = get_user_allowed_store_ids(request.user, retailer)
+    raw_store = (request.query_params.get('store') or '').strip()
+    if raw_store and raw_store.lower() not in {'0', 'all'}:
+        try:
+            sid = int(raw_store)
+        except (TypeError, ValueError):
+            return [], None, Response({'detail': 'Invalid store filter.'}, status=status.HTTP_400_BAD_REQUEST)
+        if sid not in allowed_store_ids:
+            return [], None, Response({'detail': 'Store access denied.'}, status=status.HTTP_403_FORBIDDEN)
+        return [sid], sid, None
+
+    is_admin_or_staff = bool(getattr(request.user, 'is_superuser', False) or getattr(request.user, 'is_staff', False))
+    if not is_admin_or_staff:
+        return allowed_store_ids, (allowed_store_ids[0] if len(allowed_store_ids) == 1 else None), None
+    return allowed_store_ids, None, None
+
+
+def _resolve_party_write_store_id(request, retailer):
+    """Resolve and validate the target store_id when creating a shop-scoped customer/ledger record."""
+    allowed_store_ids = get_user_allowed_store_ids(request.user, retailer)
+    raw_store = request.data.get('store')
+    if raw_store not in (None, '', '0', 0):
+        try:
+            sid = int(raw_store)
+        except (TypeError, ValueError):
+            return None, Response({'store': ['Invalid store id.']}, status=status.HTTP_400_BAD_REQUEST)
+        if sid not in allowed_store_ids:
+            return None, Response({'detail': 'Store access denied.'}, status=status.HTTP_403_FORBIDDEN)
+        return sid, None
+    default_sid = getattr(request.user, 'default_store_id', None)
+    if default_sid and default_sid in allowed_store_ids:
+        return default_sid, None
+    if allowed_store_ids:
+        return allowed_store_ids[0], None
+    return getattr(retailer, 'primary_store_id', None), None
+
+
+def _apply_ledger_store_filter(queryset, store_ids, explicit_store=False):
+    """Scope LedgerEntry queryset by store (invoice.store -> entry.store -> customer.store)."""
+    if not store_ids:
+        return queryset.none()
+    if explicit_store:
+        return queryset.filter(
+            Q(invoice__store_id__in=store_ids)
+            | Q(invoice__isnull=True, store_id__in=store_ids)
+            | Q(invoice__isnull=True, store__isnull=True, customer__store_id__in=store_ids)
+        )
+    return queryset.filter(
+        Q(invoice__store_id__in=store_ids)
+        | Q(invoice__isnull=True, store_id__in=store_ids)
+        | Q(invoice__isnull=True, store__isnull=True, customer__store_id__in=store_ids)
+    )
 
 
 def _has_access_permission(user, codename: str) -> bool:
@@ -137,33 +202,57 @@ def _set_no_cache_headers(response):
 @api_view(['GET', 'POST'])
 @permission_classes([IsAuthenticated])
 def customer_list_create(request):
-    """List all customers or create a new customer"""
+    """List all customers or create a new customer (shop-isolated by default)."""
     retailer, tenant_err = require_active_retailer(request)
     if tenant_err:
         return tenant_err
     if request.method == 'GET':
+        scoped_store_ids, _selected_store_id, store_err = _resolve_party_store_scope(request, retailer)
+        if store_err:
+            return store_err
+
         search = request.query_params.get('search', None)
         exact_name = request.query_params.get('exact_name', None)
         customer_group = request.query_params.get('customer_group', None)
         exclude_group = request.query_params.get('exclude_group', None)
         exclude_group_name = request.query_params.get('exclude_group_name', None)
         exclude_repair_and_ungrouped = (request.query_params.get('exclude_repair_and_ungrouped') or '').strip().lower() in {'1', 'true', 'yes'}
+        include_common = (request.query_params.get('include_common') or '').strip().lower() in {'1', 'true', 'yes'}
+        is_active = (request.query_params.get('is_active') or '').strip().lower()
+        if is_active not in {'', 'true', 'false'}:
+            return Response({'is_active': ['Must be true or false.']}, status=status.HTTP_400_BAD_REQUEST)
         
         # Try cache first
         from backend.core.model_cache import get_customer_list_cache_key, CUSTOMER_LIST_CACHE_TTL
-        # Incorporate exclude_group into cache key
-        cache_key = (
-            f"{get_customer_list_cache_key(search or '', customer_group or '', retailer_id=retailer.id)}"
-            f"_excl_{exclude_group or ''}_excl_name_{(exclude_group_name or '').strip().lower()}"
+        filters = (
+            search or '',
+            customer_group or '',
+            exclude_group or '',
+            (exclude_group_name or '').strip().lower(),
+            is_active,
+            (exact_name or '').strip(),
+            exclude_repair_and_ungrouped,
+            tuple(sorted(scoped_store_ids)),
+            include_common,
         )
+        filter_hash = sha256(json.dumps(filters, ensure_ascii=True).encode()).hexdigest()
+        cache_key = f"{get_customer_list_cache_key(retailer_id=retailer.id)}_filters_{filter_hash}"
         cached_data = cache.get(cache_key)
         if cached_data:
             response = Response(cached_data)
             _set_no_cache_headers(response)
             return response
         
-        # Cache miss - fetch from database
-        queryset = Customer.objects.filter(retailer_id=retailer.id).order_by('-created_at')
+        # Cache miss - fetch from database with select_related to prevent N+1 queries
+        queryset = (
+            Customer.objects.select_related('customer_group', 'store')
+            .filter(retailer_id=retailer.id)
+            .order_by('-created_at')
+        )
+        if include_common:
+            queryset = queryset.filter(Q(store_id__in=scoped_store_ids) | Q(is_common=True))
+        else:
+            queryset = queryset.filter(is_common=False, store_id__in=scoped_store_ids)
         if exact_name:
             queryset = queryset.filter(name__iexact=exact_name.strip())
         if search:
@@ -176,10 +265,13 @@ def customer_list_create(request):
             )
         if customer_group:
             queryset = queryset.filter(customer_group_id=customer_group)
+        if is_active:
+            queryset = queryset.filter(is_active=(is_active == 'true'))
         if exclude_group:
             queryset = queryset.exclude(customer_group_id=exclude_group)
         if exclude_group_name:
-            queryset = queryset.exclude(customer_group__name__iexact=exclude_group_name.strip())
+            group_pattern = rf'^\s*{re.escape(exclude_group_name.strip())}\s*$'
+            queryset = queryset.exclude(customer_group__name__iregex=group_pattern)
         if exclude_repair_and_ungrouped:
             queryset = queryset.exclude(customer_group__name__iexact='REPAIR').exclude(
                 Q(customer_group__isnull=True) | Q(customer_group__name__isnull=True) | Q(customer_group__name__exact='')
@@ -195,9 +287,21 @@ def customer_list_create(request):
         _set_no_cache_headers(response)
         return response
     else:
+        is_common_req = bool(request.data.get('is_common'))
+        is_admin_or_staff = bool(getattr(request.user, 'is_superuser', False) or getattr(request.user, 'is_staff', False))
+        if is_common_req and is_admin_or_staff:
+            store_id = None
+        else:
+            store_id, store_err = _resolve_party_write_store_id(request, retailer)
+            if store_err:
+                return store_err
         serializer = CustomerSerializer(data=request.data)
         if serializer.is_valid():
-            customer = serializer.save(retailer_id=retailer.id)
+            customer = serializer.save(
+                retailer_id=retailer.id,
+                store_id=store_id,
+                is_common=bool(is_common_req and is_admin_or_staff),
+            )
             from backend.core.model_cache import invalidate_customer_cache
             invalidate_customer_cache(customer)  # clears list cache so new customer appears
             # Ledger account is auto-created implicitly through the model relationship
@@ -212,7 +316,12 @@ def customer_detail(request, pk):
     retailer, tenant_err = require_active_retailer(request)
     if tenant_err:
         return tenant_err
-    customer = get_object_or_404(Customer, pk=pk, retailer_id=retailer.id)
+    allowed_store_ids = get_user_allowed_store_ids(request.user, retailer)
+    customer = get_object_or_404(
+        Customer.objects.filter(Q(store_id__in=allowed_store_ids) | Q(is_common=True)),
+        pk=pk,
+        retailer_id=retailer.id,
+    )
     
     if request.method == 'GET':
         # Try cache first
@@ -620,8 +729,13 @@ def supplier_detail(request, pk):
 def _ledger_entries_base_queryset(request):
     """Build base LedgerEntry queryset from request query params (same filters as list view)."""
     retailer, tenant_err = require_active_retailer(request)
+    if tenant_err:
+        return tenant_err, None
+    scoped_store_ids, selected_store_id, store_err = _resolve_party_store_scope(request, retailer)
+    if store_err:
+        return None, store_err
     queryset = _exclude_standard_ledger_group_entries(LedgerEntry.objects.all())
-    if not tenant_err and retailer:
+    if retailer:
         queryset = queryset.filter(customer__retailer_id=retailer.id)
     customer_id = request.query_params.get('customer', None)
     customer_group_id = request.query_params.get('customer_group', None)
@@ -630,7 +744,6 @@ def _ledger_entries_base_queryset(request):
     entry_type = request.query_params.get('entry_type', None)
     payment_mode = request.query_params.get('payment_mode', None)
     search = request.query_params.get('search', None)
-    store_id = request.query_params.get('store', None)
     invoice_status = request.query_params.get('invoice_status', None)
     manual_only = (request.query_params.get('manual_only') or '').strip().lower() in {'1', 'true', 'yes'}
 
@@ -648,9 +761,7 @@ def _ledger_entries_base_queryset(request):
             queryset = queryset.filter(_credit_invoice_plus_manual_payment_filter())
         else:
             queryset = queryset.filter(invoice__status=invoice_status)
-    if store_id:
-        # Store-specific views must be strict: only invoice-linked entries from that store.
-        queryset = queryset.filter(invoice__store_id=store_id)
+    queryset = _apply_ledger_store_filter(queryset, scoped_store_ids, explicit_store=bool(selected_store_id))
     if customer_id:
         queryset = queryset.filter(customer_id=customer_id)
     if customer_group_id:
@@ -738,10 +849,15 @@ def ledger_entry_list_create(request):
 
     if request.method == 'GET':
         retailer, tenant_err = require_active_retailer(request)
+        if tenant_err:
+            return tenant_err
+        scoped_store_ids, selected_store_id, store_err = _resolve_party_store_scope(request, retailer)
+        if store_err:
+            return store_err
         queryset = _exclude_standard_ledger_group_entries(
-            LedgerEntry.objects.select_related('customer', 'customer__customer_group', 'invoice', 'created_by').all()
+            LedgerEntry.objects.select_related('customer', 'customer__customer_group', 'invoice', 'store', 'created_by').all()
         )
-        if not tenant_err and retailer:
+        if retailer:
             queryset = queryset.filter(customer__retailer_id=retailer.id)
         customer_id = request.query_params.get('customer', None)
         customer_group_id = request.query_params.get('customer_group', None)
@@ -750,7 +866,6 @@ def ledger_entry_list_create(request):
         entry_type = request.query_params.get('entry_type', None)
         payment_mode = request.query_params.get('payment_mode', None)
         search = request.query_params.get('search', None)
-        store_id = request.query_params.get('store', None)
         invoice_status = request.query_params.get('invoice_status', None)
         manual_only = (request.query_params.get('manual_only') or '').strip().lower() in {'1', 'true', 'yes'}
 
@@ -767,10 +882,7 @@ def ledger_entry_list_create(request):
             else:
                 queryset = queryset.filter(invoice__status=invoice_status)
         
-        # Filter by store if provided (through invoice relationship)
-        if store_id:
-            # Store-specific views must be strict: only invoice-linked entries from that store.
-            queryset = queryset.filter(invoice__store_id=store_id)
+        queryset = _apply_ledger_store_filter(queryset, scoped_store_ids, explicit_store=bool(selected_store_id))
         
         if customer_id:
             queryset = queryset.filter(customer_id=customer_id)
@@ -818,7 +930,15 @@ def ledger_entry_list_create(request):
                 )
             # Handle custom date if provided, otherwise use current time
             from django.utils import timezone
-            entry = serializer.save(created_by=request.user)
+            retailer, tenant_err = require_active_retailer(request)
+            if tenant_err:
+                return tenant_err
+            entry_store_id = customer.store_id if customer and customer.store_id else None
+            if not entry_store_id:
+                entry_store_id, store_err = _resolve_party_write_store_id(request, retailer)
+                if store_err:
+                    return store_err
+            entry = serializer.save(created_by=request.user, retailer_id=retailer.id, store_id=entry_store_id)
             # Set created_at if not provided (defaults to now)
             if not entry.created_at:
                 entry.created_at = timezone.now()
@@ -935,12 +1055,11 @@ def ledger_summary(request):
     retailer, tenant_err = require_active_retailer(request)
     if tenant_err:
         return tenant_err
-    store_id = request.query_params.get('store', None)
+    scoped_store_ids, selected_store_id, store_err = _resolve_party_store_scope(request, retailer)
+    if store_err:
+        return store_err
     invoice_status = request.query_params.get('invoice_status', None)
     
-    # Base queryset - filter by store if provided (through invoice relationship)
-    # Note: LedgerEntry doesn't have direct store field, but can filter via invoice__store
-    # Include manual entries (without invoices) OR entries with invoices from the selected store
     base_queryset = _exclude_standard_ledger_group_entries(LedgerEntry.objects.all()).filter(
         Q(invoice__isnull=False) | Q(invoice__isnull=True, is_sent=True)
     )
@@ -953,9 +1072,7 @@ def ledger_summary(request):
         else:
             base_queryset = base_queryset.filter(invoice__status=invoice_status)
     
-    if store_id:
-        # Store-specific views must be strict: only invoice-linked entries from that store.
-        base_queryset = base_queryset.filter(invoice__store_id=store_id)
+    base_queryset = _apply_ledger_store_filter(base_queryset, scoped_store_ids, explicit_store=bool(selected_store_id))
     
     total_credit = base_queryset.filter(entry_type='credit').aggregate(
         total=Sum('amount')
@@ -992,11 +1109,16 @@ def ledger_customer_detail(request, customer_id):
     retailer, tenant_err = require_active_retailer(request)
     if tenant_err:
         return tenant_err
+    scoped_store_ids, selected_store_id, store_err = _resolve_party_store_scope(request, retailer)
+    if store_err:
+        return store_err
     customer = get_object_or_404(
-        Customer.objects.exclude(customer_group__name__iexact=INTERNAL_LEDGER_GROUP_NAME).filter(retailer_id=retailer.id),
+        Customer.objects.exclude(customer_group__name__iexact=INTERNAL_LEDGER_GROUP_NAME).filter(
+            Q(store_id__in=scoped_store_ids) | Q(is_common=True),
+            retailer_id=retailer.id,
+        ),
         pk=customer_id
     )
-    store_id = request.query_params.get('store', None)
     date_from = request.query_params.get('date_from', None)
     date_to = request.query_params.get('date_to', None)
     entry_type = request.query_params.get('entry_type', None)
@@ -1006,7 +1128,7 @@ def ledger_customer_detail(request, customer_id):
     # Base queryset for this customer
     entries = LedgerEntry.objects.filter(customer=customer).filter(
         Q(invoice__isnull=False) | Q(invoice__isnull=True, is_sent=True)
-    ).select_related('customer', 'customer__customer_group', 'invoice', 'created_by')
+    ).select_related('customer', 'customer__customer_group', 'invoice', 'store', 'created_by')
     
     # Filter by invoice status if provided (e.g. only entries from invoices with status='credit')
     if invoice_status:
@@ -1015,10 +1137,7 @@ def ledger_customer_detail(request, customer_id):
         else:
             entries = entries.filter(invoice__status=invoice_status)
     
-    # Filter by store if provided (through invoice relationship)
-    if store_id:
-        # Store-specific detail should only include invoice-linked entries from that store.
-        entries = entries.filter(invoice__store_id=store_id)
+    entries = _apply_ledger_store_filter(entries, scoped_store_ids, explicit_store=bool(selected_store_id))
     if date_from or date_to:
         date_filter = Q()
         if date_from and date_to:
@@ -1178,17 +1297,27 @@ def personal_customer_list_create(request):
     retailer, tenant_err = require_active_retailer(request)
     if tenant_err:
         return tenant_err
+    scoped_store_ids, _selected_store_id, store_err = _resolve_party_store_scope(request, retailer)
+    if store_err:
+        return store_err
     if request.method == 'GET':
-        queryset = PersonalCustomer.objects.filter(retailer_id=retailer.id).order_by('name')
+        queryset = (
+            PersonalCustomer.objects.select_related('store')
+            .filter(retailer_id=retailer.id, store_id__in=scoped_store_ids)
+            .order_by('name')
+        )
         search = request.query_params.get('search', None)
         if search:
             queryset = queryset.filter(Q(name__icontains=search) | Q(phone__icontains=search) | Q(email__icontains=search))
         serializer = PersonalCustomerSerializer(queryset, many=True)
         return Response(serializer.data)
     else:
+        store_id, store_err = _resolve_party_write_store_id(request, retailer)
+        if store_err:
+            return store_err
         serializer = PersonalCustomerSerializer(data=request.data)
         if serializer.is_valid():
-            serializer.save(retailer_id=retailer.id)
+            serializer.save(retailer_id=retailer.id, store_id=store_id)
             return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
@@ -1200,7 +1329,8 @@ def personal_customer_detail(request, pk):
     retailer, tenant_err = require_active_retailer(request)
     if tenant_err:
         return tenant_err
-    customer = get_object_or_404(PersonalCustomer, pk=pk, retailer_id=retailer.id)
+    allowed_store_ids = get_user_allowed_store_ids(request.user, retailer)
+    customer = get_object_or_404(PersonalCustomer, pk=pk, retailer_id=retailer.id, store_id__in=allowed_store_ids)
     
     if request.method == 'GET':
         serializer = PersonalCustomerSerializer(customer)
@@ -1286,7 +1416,15 @@ def personal_ledger_entry_list_create(request):
                 return Response({'error': 'Customer does not belong to your retailer.'}, status=status.HTTP_400_BAD_REQUEST)
             # Handle custom date if provided, otherwise use current time
             from django.utils import timezone
-            entry = serializer.save(created_by=request.user)
+            retailer, tenant_err = require_active_retailer(request)
+            if tenant_err:
+                return tenant_err
+            entry_store_id = customer.store_id if customer and customer.store_id else None
+            if not entry_store_id:
+                entry_store_id, store_err = _resolve_party_write_store_id(request, retailer)
+                if store_err:
+                    return store_err
+            entry = serializer.save(created_by=request.user, retailer_id=retailer.id, store_id=entry_store_id)
             # Set created_at if not provided (defaults to now)
             if not entry.created_at:
                 entry.created_at = timezone.now()

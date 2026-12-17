@@ -13,8 +13,11 @@ python manage.py migrate --noinput --fake-initial || {
 echo "Starting Gunicorn..."
 exec gunicorn backend.config.wsgi:application \
     --bind 0.0.0.0:8000 \
-    --workers 1 \
-    --threads 2 \
-    --timeout 120 \
+    --workers "${GUNICORN_WORKERS:-3}" \
+    --threads "${GUNICORN_THREADS:-4}" \
+    --worker-class gthread \
+    --timeout "${GUNICORN_TIMEOUT:-120}" \
+    --max-requests "${GUNICORN_MAX_REQUESTS:-1000}" \
+    --max-requests-jitter "${GUNICORN_MAX_REQUESTS_JITTER:-100}" \
     --access-logfile - \
     --error-logfile -

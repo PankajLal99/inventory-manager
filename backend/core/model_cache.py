@@ -226,9 +226,10 @@ def get_product_cache_key(product_id: int) -> str:
     return f"{PRODUCT_KEY_PREFIX}{product_id}"
 
 
-def get_product_sku_cache_key(sku: str) -> str:
-    """Get cache key for product by SKU"""
-    return f"{PRODUCT_SKU_KEY_PREFIX}{sku}"
+def get_product_sku_cache_key(sku: str, retailer_id: int | None = None) -> str:
+    """Get cache key for product by SKU (tenant-scoped when retailer_id is provided)."""
+    r = retailer_id if retailer_id is not None else 'na'
+    return f"{PRODUCT_SKU_KEY_PREFIX}r{r}:{sku}"
 
 
 def get_product_list_cache_key(cache_key_suffix: str = '', retailer_id: int | None = None) -> str:
@@ -273,7 +274,7 @@ def cache_product_data(product_obj, ttl: int = None):
     
     # Cache by SKU if available
     if product_obj.sku:
-        sku_key = get_product_sku_cache_key(product_obj.sku)
+        sku_key = get_product_sku_cache_key(product_obj.sku, retailer_id=getattr(product_obj, 'retailer_id', None))
         cache.set(sku_key, cached_data, ttl)
     
     logger.debug(f"Cached product data: {product_obj.name} (ID: {product_obj.id})")
@@ -288,12 +289,12 @@ def get_cached_product(product_id: int):
     return cached_data
 
 
-def get_cached_product_by_sku(sku: str):
+def get_cached_product_by_sku(sku: str, retailer_id: int | None = None):
     """Get cached product data by SKU"""
     if not sku:
         return None
     
-    cache_key = get_product_sku_cache_key(sku)
+    cache_key = get_product_sku_cache_key(sku, retailer_id=retailer_id)
     cached_data = cache.get(cache_key)
     if cached_data:
         logger.debug(f"Cache hit for product SKU: {sku}")
@@ -313,7 +314,7 @@ def invalidate_product_cache(product_obj):
     
     # Invalidate by SKU
     if old_sku:
-        sku_key = get_product_sku_cache_key(old_sku)
+        sku_key = get_product_sku_cache_key(old_sku, retailer_id=getattr(product_obj, 'retailer_id', None))
         cache.delete(sku_key)
     
     # Invalidate product lists

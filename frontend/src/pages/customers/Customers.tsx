@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
-import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { customersApi } from '../../lib/api';
+import { customersApi, catalogApi } from '../../lib/api';
 import { formatNumber } from '../../lib/utils';
 import Table, { TableRow, TableCell } from '../../components/ui/Table';
 import Button from '../../components/ui/Button';
@@ -25,6 +25,7 @@ export default function Customers() {
   const [search, setSearch] = useState(searchParams.get('search') || '');
   const [statusFilter, setStatusFilter] = useState(searchParams.get('is_active') || '');
   const [customerGroupFilter, setCustomerGroupFilter] = useState(searchParams.get('customer_group') || '');
+  const [storeFilter, setStoreFilter] = useState(searchParams.get('store') || '');
   const [showForm, setShowForm] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<number | null>(null);
   const [showCreateGroup, setShowCreateGroup] = useState(false);
@@ -59,10 +60,12 @@ export default function Customers() {
     const urlSearch = searchParams.get('search') || '';
     const urlStatus = searchParams.get('is_active') || '';
     const urlGroup = searchParams.get('customer_group') || '';
+    const urlStore = searchParams.get('store') || '';
 
     if (urlSearch !== search) setSearch(urlSearch);
     if (urlStatus !== statusFilter) setStatusFilter(urlStatus);
     if (urlGroup !== customerGroupFilter) setCustomerGroupFilter(urlGroup);
+    if (urlStore !== storeFilter) setStoreFilter(urlStore);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -72,11 +75,29 @@ export default function Customers() {
     if (search) params.set('search', search);
     if (statusFilter) params.set('is_active', statusFilter);
     if (customerGroupFilter) params.set('customer_group', customerGroupFilter);
+    if (storeFilter) params.set('store', storeFilter);
     setSearchParams(params, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search, statusFilter, customerGroupFilter]);
+  }, [search, statusFilter, customerGroupFilter, storeFilter]);
 
-  // Fetch customer groups for dropdown (and to get REPAIR group id for exclusion)
+  const { data: storesData } = useQuery({
+    queryKey: ['stores'],
+    queryFn: async () => {
+      const response = await catalogApi.stores.list();
+      return response.data;
+    },
+    retry: false,
+  });
+
+  const stores = useMemo(() => {
+    if (!storesData) return [];
+    if (Array.isArray(storesData.results)) return storesData.results;
+    if (Array.isArray(storesData.data)) return storesData.data;
+    if (Array.isArray(storesData)) return storesData;
+    return [];
+  }, [storesData]);
+
+  // Fetch customer groups for dropdown
   const { data: customerGroupsData } = useQuery({
     queryKey: ['customer-groups'],
     queryFn: async () => {
@@ -86,53 +107,29 @@ export default function Customers() {
     retry: false,
   });
 
-  const repairGroupId = useMemo(() => {
-    const groups = (() => {
-      if (!customerGroupsData) return [];
-      if (Array.isArray(customerGroupsData.results)) return customerGroupsData.results;
-      if (Array.isArray(customerGroupsData.data)) return customerGroupsData.data;
-      if (Array.isArray(customerGroupsData)) return customerGroupsData;
-      return [];
-    })();
-    const repair = groups.find((g: any) => (g.name || '').toUpperCase() === 'REPAIR');
-    return repair?.id ?? null;
-  }, [customerGroupsData]);
-
   const { data, isLoading, error } = useQuery({
-    queryKey: ['customers', search, repairGroupId],
+    queryKey: ['customers', search, statusFilter, customerGroupFilter, storeFilter],
     queryFn: async () => {
-      const params: Record<string, string | number> = { search };
-      if (repairGroupId != null) params.exclude_group = repairGroupId;
+      const params: Record<string, string | number> = { search, exclude_group_name: 'REPAIR' };
+      if (statusFilter) params.is_active = statusFilter;
+      if (customerGroupFilter) params.customer_group = customerGroupFilter;
+      if (storeFilter) params.store = storeFilter;
       const response = await customersApi.list(params);
       return response.data;
     },
     retry: false,
-    placeholderData: keepPreviousData,
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey[2] === statusFilter &&
+      previousQuery?.queryKey[3] === customerGroupFilter &&
+      previousQuery?.queryKey[4] === storeFilter
+        ? previousData
+        : undefined,
   });
 
-  // Client-side filtering (also exclude REPAIR group customers)
-  const filteredCustomers = useMemo(() => {
-    if (!data) return [];
-    let allCustomers = Array.isArray(data) ? data : (data.results || data.data || []);
-
-    // Never show customers in the REPAIR group on this page
-    const groupName = (c: any) => (c.customer_group_name || c.customer_group?.name || '').trim().toUpperCase();
-    allCustomers = allCustomers.filter((c: any) => groupName(c) !== 'REPAIR');
-
-    if (statusFilter) {
-      const isActive = statusFilter === 'true';
-      allCustomers = allCustomers.filter((c: any) => c.is_active === isActive);
-    }
-
-    if (customerGroupFilter) {
-      allCustomers = allCustomers.filter((c: any) =>
-        c.customer_group?.toString() === customerGroupFilter ||
-        c.customer_group === parseInt(customerGroupFilter)
-      );
-    }
-
-    return allCustomers;
-  }, [data, statusFilter, customerGroupFilter]);
+  const filteredCustomers = useMemo(
+    () => (!data ? [] : Array.isArray(data) ? data : data.results || data.data || []),
+    [data]
+  );
 
   // Fetch existing customers for name search in modal
   const { data: existingCustomersData } = useQuery({
@@ -274,6 +271,9 @@ export default function Customers() {
     if (formData.credit_limit) submitData.credit_limit = parseFloat(formData.credit_limit);
     if (formData.gst_number?.trim()) submitData.gst_number = formData.gst_number.trim();
     else submitData.gst_number = '';
+    if (!editingCustomer && storeFilter) {
+      submitData.store = parseInt(storeFilter);
+    }
 
     if (editingCustomer) {
       updateMutation.mutate({ id: editingCustomer, data: submitData });
@@ -395,11 +395,6 @@ export default function Customers() {
               <p className="text-2xl font-bold text-gray-900 mt-1">
                 {totals.totalCustomers}
               </p>
-              {filteredCustomers.length !== (data ? (Array.isArray(data) ? data : (data.results || data.data || [])).length : 0) && (
-                <p className="text-xs text-gray-500 mt-1">
-                  ({filteredCustomers.length} filtered)
-                </p>
-              )}
             </div>
             <div className="p-3 bg-purple-100 rounded-lg">
               <Users className="h-8 w-8 text-purple-600" />
@@ -410,7 +405,7 @@ export default function Customers() {
 
       {/* Filters */}
       <Card>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className={`grid grid-cols-1 ${stores.length > 1 ? 'md:grid-cols-4' : 'md:grid-cols-3'} gap-4`}>
           <div className="relative">
             <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
             <Input
@@ -420,6 +415,20 @@ export default function Customers() {
               className="pl-10"
             />
           </div>
+          {stores.length > 1 && (
+            <Select
+              value={storeFilter}
+              onChange={(e) => setStoreFilter(e.target.value)}
+              icon={<Filter className="h-4 w-4" />}
+            >
+              <option value="">All My Shops</option>
+              {stores.map((s: any) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </Select>
+          )}
           <Select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}

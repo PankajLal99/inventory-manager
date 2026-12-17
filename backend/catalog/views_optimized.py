@@ -8,7 +8,7 @@ Key optimizations:
 4. Batch processing where possible
 5. Early filtering to reduce dataset size
 """
-from django.db.models import Q, Count, Prefetch
+from django.db.models import Q, Count, Sum, Prefetch, prefetch_related_objects
 from django.core.cache import cache
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
@@ -148,39 +148,13 @@ def _optimized_product_list_internal(request):
         include_barcodes.lower() == 'true'
     )
 
-    # Always annotate the count (cheap aggregate, used for Quantity columns)
-    queryset = queryset.annotate(
-        annotated_barcode_count=Count(
-            'barcodes',
-            filter=(
-                barcode_location_filter
-                &
-                Q(barcodes__tag__in=barcode_tags)
-                & ~Q(barcodes__purchase__status='draft')
-                & Q(barcodes__purchase__deleted_at__isnull=True)
-            ),
-            distinct=True
-        )
-    )
-
+    # NOTE: Do NOT annotate Count('barcodes', distinct=True) or prefetch barcodes before pagination.
+    # Doing that on the full Product table forces Postgres to join/group every product before LIMIT.
+    # Instead we paginate first, then bulk-load counts, barcodes, and supplier breakdown for the page_ids only.
     if needs_barcode_prefetch:
-        queryset = queryset.prefetch_related(
-            Prefetch(
-                'barcodes',
-                queryset=Barcode.objects.filter(
-                    tag__in=barcode_tags,
-                    retailer_id=retailer.id,
-                    **({'current_store_id': effective_store_id} if effective_store_id is not None else {}),
-                ).exclude(
-                    purchase__status='draft'
-                ).filter(
-                    purchase__deleted_at__isnull=True
-                ).select_related('purchase', 'purchase__supplier')
-            )
-        )
-        logger.info(f"Fetching barcodes with tags {barcode_tags} (tag filter requires them)")
+        logger.info(f"Will bulk-fetch barcodes with tags {barcode_tags} for current page only")
     else:
-        logger.info(f"Using annotate-only for tag '{tag}' (no barcode prefetch needed)")
+        logger.info(f"Using page-scoped bulk counts for tag '{tag}' (no full-table barcode prefetch)")
     
     # OPTIMIZATION 3: Apply filters using django-filter early to reduce dataset
     filterset = ProductFilter(request.query_params, queryset=queryset)
@@ -398,6 +372,129 @@ def _optimized_product_list_internal(request):
             estimated_count = page * limit + 1
         else:
             estimated_count = offset + len(page_results)
+
+    # Bulk-load counts, barcodes, and supplier breakdown ONLY for the current page (<=50 products)
+    page_ids = [p.id for p in page_results]
+    if page_ids:
+        from collections import defaultdict
+        from backend.purchasing.models import PurchaseItem
+
+        store_bc_kw = {'current_store_id': effective_store_id} if effective_store_id is not None else {}
+
+        # 1. Bulk annotated_barcode_count for the page
+        page_counts = dict(
+            Barcode.objects.filter(
+                product_id__in=page_ids,
+                retailer_id=retailer.id,
+                tag__in=barcode_tags,
+                purchase__deleted_at__isnull=True,
+                **store_bc_kw,
+            )
+            .exclude(purchase__status='draft')
+            .values('product_id')
+            .annotate(c=Count('id'))
+            .values_list('product_id', 'c')
+        )
+        for p in page_results:
+            p.annotated_barcode_count = page_counts.get(p.id, 0)
+
+        # 2. Prefetch barcodes for the page (needed for barcode list, price/gst, bifurcation)
+        if needs_barcode_prefetch:
+            prefetch_related_objects(
+                page_results,
+                Prefetch(
+                    'barcodes',
+                    queryset=Barcode.objects.filter(
+                        tag__in=barcode_tags,
+                        retailer_id=retailer.id,
+                        purchase__deleted_at__isnull=True,
+                        **store_bc_kw,
+                    )
+                    .exclude(purchase__status='draft')
+                    .select_related('purchase', 'purchase__supplier', 'purchase_item'),
+                ),
+            )
+
+        # 3. Bulk new/returned and sold barcode counts for the page
+        tag_counts_rows = (
+            Barcode.objects.filter(
+                product_id__in=page_ids,
+                retailer_id=retailer.id,
+                tag__in=['new', 'returned', 'sold'],
+                **store_bc_kw,
+            )
+            .values('product_id', 'tag')
+            .annotate(c=Count('id'))
+        )
+        precomputed_nr_counts = defaultdict(int)
+        precomputed_sold_counts = defaultdict(int)
+        for row in tag_counts_rows:
+            if row['tag'] in ('new', 'returned'):
+                precomputed_nr_counts[row['product_id']] += row['c']
+            elif row['tag'] == 'sold':
+                precomputed_sold_counts[row['product_id']] += row['c']
+
+        # 4. Bulk non-tracked sold quantities if any product on page has track_inventory=False
+        nontracked_ids = [p.id for p in page_results if not p.track_inventory]
+        precomputed_nontracked_sold = {}
+        if nontracked_ids:
+            precomputed_nontracked_sold = {
+                row['product_id']: float(row['s'] or 0)
+                for row in InvoiceItem.objects.filter(
+                    product_id__in=nontracked_ids,
+                    invoice__status__in=['paid', 'credit', 'partial'],
+                    invoice__invoice_type__in=['sale', 'credit'],
+                )
+                .exclude(invoice__status='void')
+                .values('product_id')
+                .annotate(s=Sum('quantity'))
+            }
+
+        # 5. Bulk finalized PurchaseItems + used barcode counts for supplier breakdown & warehouse qty
+        precomputed_purchase_items = defaultdict(list)
+        precomputed_wh_totals = defaultdict(float)
+        for item in (
+            PurchaseItem.objects.filter(
+                product_id__in=page_ids,
+                purchase__status='finalized',
+                purchase__deleted_at__isnull=True,
+            )
+            .select_related('purchase__supplier')
+            .order_by('-purchase__purchase_date', 'purchase__supplier__name')
+        ):
+            precomputed_purchase_items[item.product_id].append(item)
+            precomputed_wh_totals[item.product_id] += float(item.warehouse_quantity or 0)
+
+        precomputed_used_per_item = defaultdict(dict)
+        for row in (
+            Barcode.objects.filter(
+                product_id__in=page_ids,
+                tag__in=['sold', 'defective', 'in-cart'],
+                purchase_item_id__isnull=False,
+            )
+            .values('product_id', 'purchase_item_id')
+            .annotate(c=Count('id'))
+        ):
+            precomputed_used_per_item[row['product_id']][row['purchase_item_id']] = row['c']
+
+        # 6. Bulk primary barcode per product (for purchase_price, selling_price, gst_inclusive)
+        precomputed_primary_barcodes = {}
+        if tag != 'sold':
+            for bc in (
+                Barcode.objects.filter(product_id__in=page_ids, retailer_id=retailer.id)
+                .select_related('purchase_item')
+                .order_by('product_id', '-is_primary', 'id')
+            ):
+                if bc.product_id not in precomputed_primary_barcodes:
+                    precomputed_primary_barcodes[bc.product_id] = bc
+
+        context['precomputed_nr_counts'] = precomputed_nr_counts
+        context['precomputed_sold_counts'] = precomputed_sold_counts
+        context['precomputed_nontracked_sold'] = precomputed_nontracked_sold
+        context['precomputed_purchase_items'] = precomputed_purchase_items
+        context['precomputed_used_per_item'] = precomputed_used_per_item
+        context['precomputed_wh_totals'] = precomputed_wh_totals
+        context['precomputed_primary_barcodes'] = precomputed_primary_barcodes
 
     # Serialize only the current page
     serializer = ProductListSerializer(page_results, many=True, context=context)

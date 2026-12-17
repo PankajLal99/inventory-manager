@@ -442,18 +442,17 @@ class PurchaseItemSerializer(serializers.ModelSerializer):
     
     def get_sold_count(self, obj):
         """Get count of sold barcodes for this purchase item"""
-        from backend.catalog.models import Barcode
         if not obj or not hasattr(obj, 'product') or not obj.product:
             return 0
-        if obj.product.track_inventory:
-            # For tracked products, count barcodes with 'sold' tag
-            # Use try-except to handle cases where purchase_item might not exist yet
-            try:
-                return Barcode.objects.filter(purchase_item=obj, tag='sold').count()
-            except Exception:
-                return 0
-        else:
-            # For non-tracked products, sold count is 0 (they don't have individual barcodes)
+        if not obj.product.track_inventory:
+            return 0
+        sold_counts_by_item = self.context.get('sold_counts_by_item')
+        if sold_counts_by_item is not None:
+            return sold_counts_by_item.get(obj.id, 0)
+        from backend.catalog.models import Barcode
+        try:
+            return Barcode.objects.filter(purchase_item=obj, tag='sold').count()
+        except Exception:
             return 0
 
 

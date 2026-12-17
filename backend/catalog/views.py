@@ -1666,10 +1666,49 @@ def check_barcode_sold_status(barcode_obj):
     return False, None
 
 
+def _attach_defective_metadata(response_data, barcode_obj):
+    """Attach supplier and move-out metadata for defective barcodes."""
+    if barcode_obj.tag != 'defective':
+        return
+
+    supplier = None
+    if barcode_obj.purchase and barcode_obj.purchase.supplier:
+        supplier = barcode_obj.purchase.supplier
+    elif (
+        hasattr(barcode_obj, 'purchase_item')
+        and barcode_obj.purchase_item
+        and barcode_obj.purchase_item.purchase
+        and barcode_obj.purchase_item.purchase.supplier
+    ):
+        supplier = barcode_obj.purchase_item.purchase.supplier
+    if supplier:
+        response_data['supplier_id'] = supplier.id
+        response_data['supplier_name'] = supplier.name
+
+    try:
+        move_out_item = (
+            DefectiveProductItem.objects.select_related('move_out')
+            .filter(barcode=barcode_obj)
+            .first()
+        )
+        if move_out_item:
+            move_out = move_out_item.move_out
+            response_data['defective_moved_out'] = True
+            response_data['defective_move_out_number'] = move_out.move_out_number
+            response_data['defective_move_out_reason'] = move_out.get_reason_display()
+            response_data['defective_move_out_notes'] = move_out.notes or ''
+    except Exception:
+        pass
+
+
 # Helper function to build response for barcode lookup
 def build_barcode_response(barcode_obj, product, logger, match_type='exact'):
     """Build standardized response for barcode lookup"""
-    is_sold, sold_invoice = check_barcode_sold_status(barcode_obj)
+    # Fast-path: only query InvoiceItem when barcode tag is 'sold'.
+    if barcode_obj.tag == 'sold':
+        is_sold, sold_invoice = check_barcode_sold_status(barcode_obj)
+    else:
+        is_sold, sold_invoice = False, None
     
     logger.info(f"Found product by barcode ({match_type}): {product.name} (Barcode: {barcode_obj.barcode}, Tag: {barcode_obj.tag})")
     serializer = ProductSerializer(product)
@@ -1700,7 +1739,71 @@ def build_barcode_response(barcode_obj, product, logger, match_type='exact'):
     
     if is_sold and sold_invoice:
         response_data['sold_invoice'] = sold_invoice
+
+    _attach_defective_metadata(response_data, barcode_obj)
     
+    return response_data
+
+
+def build_barcode_response_lightweight(barcode_obj, product, logger, match_type='exact'):
+    """Build minimal response for high-frequency POS / defective barcode scans."""
+    logger.info(f"Found product by barcode ({match_type}, lightweight): {product.name} (Barcode: {barcode_obj.barcode}, Tag: {barcode_obj.tag})")
+
+    stock_counts = product.barcodes.aggregate(
+        stock_quantity=Count('id', filter=~Q(tag='sold')),
+        available_quantity=Count('id', filter=Q(tag__in=['new', 'returned']))
+    )
+
+    purchase_price = barcode_obj.get_purchase_price()
+    selling_price = barcode_obj.get_selling_price() or purchase_price or Decimal('0')
+
+    purchase_item = getattr(barcode_obj, 'purchase_item', None)
+    if purchase_item is not None:
+        gst_percent = float(getattr(purchase_item, 'gst_percent', 0) or 0)
+        gst_inclusive = bool(getattr(purchase_item, 'gst_inclusive', False))
+    else:
+        gst_percent = float(getattr(getattr(product, 'tax_rate', None), 'rate', 0) or 0)
+        gst_inclusive = False
+
+    response_data = {
+        'id': product.id,
+        'name': product.name,
+        'sku': getattr(product, 'sku', ''),
+        'brand_name': product.brand.name if getattr(product, 'brand', None) else None,
+        'category_name': product.category.name if getattr(product, 'category', None) else None,
+        'product_type': getattr(product, 'product_type', 'standard'),
+        'track_inventory': getattr(product, 'track_inventory', True),
+        'low_stock_threshold': getattr(product, 'low_stock_threshold', 0),
+        'can_go_below_purchase_price': getattr(product, 'can_go_below_purchase_price', False),
+        'tax_rate': getattr(product, 'tax_rate_id', None),
+        'gst_percent': gst_percent,
+        'gst_inclusive': gst_inclusive,
+        'purchase_price': float(purchase_price) if purchase_price is not None else 0.0,
+        'selling_price': float(selling_price),
+        'barcodes': [],
+        'stock_quantity': float(stock_counts.get('stock_quantity') or 0),
+        'available_quantity': float(stock_counts.get('available_quantity') or 0),
+        'matched_barcode': barcode_obj.short_code or barcode_obj.barcode,
+        'canonical_barcode': barcode_obj.barcode,
+        'barcode_id': barcode_obj.id,
+        'barcode_tag': barcode_obj.tag,
+        'barcode_available': barcode_obj.tag in ['new', 'returned'],
+    }
+
+    if barcode_obj.tag == 'sold':
+        is_sold, sold_invoice = check_barcode_sold_status(barcode_obj)
+    else:
+        is_sold, sold_invoice = False, None
+
+    status_message, barcode_status = get_barcode_status_message(barcode_obj, sold_invoice)
+    response_data['barcode_status'] = barcode_status
+    response_data['barcode_status_message'] = status_message
+
+    if is_sold and sold_invoice:
+        response_data['sold_invoice'] = sold_invoice
+
+    _attach_defective_metadata(response_data, barcode_obj)
+
     return response_data
 
 
@@ -1788,6 +1891,8 @@ def barcode_by_barcode(request, barcode=None):
 
         # Check if we should only search barcodes (skip SKU fallback)
         barcode_only = request.query_params.get('barcode_only', 'false').lower() == 'true'
+        # POS scanner optimization flag: return lightweight payload for high-frequency scans.
+        pos_scan = request.query_params.get('pos_scan', 'false').lower() == 'true'
         # Skip all cache (API response + barcode cache) when no_cache=true — use for invoice add to avoid stale matches
         no_cache = request.query_params.get('no_cache', 'false').lower() == 'true'
 
@@ -1806,7 +1911,7 @@ def barcode_by_barcode(request, barcode=None):
         logger.info(f"Looking up barcode/SKU: '{barcode_clean}'")
         
         # Check cache first (5 minute TTL for barcode lookups) — skip when no_cache=true (e.g. invoice creation)
-        cache_key = f'barcode_lookup:{retailer.id}:{barcode_clean}'
+        cache_key = f'barcode_lookup:v3:{retailer.id}:{barcode_clean}:bo:{1 if barcode_only else 0}:ps:{1 if pos_scan else 0}'
         if not no_cache:
             cached_response = cache.get(cache_key)
             if cached_response:
@@ -1829,7 +1934,10 @@ def barcode_by_barcode(request, barcode=None):
             product = barcode_obj.product or (barcode_obj.variant.product if barcode_obj.variant else None)
             if product and product.is_active:
                 logger.info(f"Found barcode match: '{barcode_clean}' -> '{barcode_obj.short_code or barcode_obj.barcode}'")
-                response_data = build_barcode_response(barcode_obj, product, logger, 'flexible_match')
+                if pos_scan:
+                    response_data = build_barcode_response_lightweight(barcode_obj, product, logger, 'flexible_match')
+                else:
+                    response_data = build_barcode_response(barcode_obj, product, logger, 'flexible_match')
                 # Cache the API response for 5 minutes (separate from barcode data cache) — skip when no_cache
                 if not no_cache:
                     cache.set(cache_key, response_data, 300)
@@ -1851,7 +1959,7 @@ def barcode_by_barcode(request, barcode=None):
         if not barcode_only:
             # Try cache first
             from backend.core.model_cache import get_cached_product_by_sku, cache_product_data
-            cached_product = get_cached_product_by_sku(barcode_clean)
+            cached_product = get_cached_product_by_sku(barcode_clean, retailer_id=retailer.id)
             
             product = None
             if cached_product:

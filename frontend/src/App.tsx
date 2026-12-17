@@ -1,68 +1,79 @@
+import { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToastProvider } from './lib/toast';
 import { auth } from './lib/auth';
 import Login from './pages/auth/Login';
-import Dashboard from './pages/dashboard/Dashboard';
-import Products from './pages/products/Products';
-import ProductDetail from './pages/products/ProductDetail';
-import POS from './pages/pos/POS';
-import POSRepair from './pages/pos/POSRepair';
-import RepairRegistration from './pages/pos/RepairRegistration';
-import ActiveCartsOverview from './pages/pos/ActiveCartsOverview';
-import Customers from './pages/customers/Customers';
-import PersonalCustomers from './pages/customers/PersonalCustomers';
-import Purchases from './pages/purchases/Purchases';
-import PurchaseDetail from './pages/purchases/PurchaseDetail';
-import Pricing from './pages/pricing/Pricing';
-import History from './pages/history/History';
-import Invoices from './pages/invoices/Invoices';
-import InvoiceDetail from './pages/invoices/InvoiceDetail';
-import InvoiceEdit from './pages/invoices/InvoiceEdit';
-import Reports from './pages/reports/Reports';
-import StockReport from './pages/reports/StockReport';
-import Replacement from './pages/replacement/Replacement';
-import ReplacementPOS from './pages/replacement/ReplacementPOS';
-import ReplaceProduct from './pages/replacement/ReplaceProduct';
-import ReturnToStock from './pages/replacement/ReturnToStock';
-import CreditNoteReplacement from './pages/replacement/CreditNoteReplacement';
-import CreditNotes from './pages/credit-notes/CreditNotes';
-import CreditNoteShowcase from './pages/credit-notes/CreditNoteShowcase';
-import Repairs from './pages/repair/Repairs';
-import Ledger from './pages/ledger/Ledger';
-import LedgerDetail from './pages/ledger/LedgerDetail';
-import PersonalLedger from './pages/ledger/PersonalLedger';
-import PersonalLedgerDetail from './pages/ledger/PersonalLedgerDetail';
-import InternalLedger from './pages/ledger/InternalLedger';
-import InternalLedgerDetail from './pages/ledger/InternalLedgerDetail';
-import Stores from './pages/stores/Stores';
-import Search from './pages/search/Search';
 import Layout from './components/layout/Layout';
-import VendorPurchases from './pages/purchases/VendorPurchases';
-import VendorPurchaseDetail from './pages/purchases/VendorPurchaseDetail';
-import Vendors from './pages/vendors/Vendors';
-import DefectiveMoveOuts from './pages/defective/DefectiveMoveOuts';
-import PaymentReminders from './pages/payment-reminders/PaymentReminders';
-import Expenses from './pages/expenses/Expenses';
-import Payments from './pages/payments/Payments';
-import StockOverview from './pages/stock/StockOverview';
-import OverallProfitBillingDetails from './pages/dashboard/OverallProfitBillingDetails';
-import OverallPendingInvoiceDetails from './pages/dashboard/OverallPendingInvoiceDetails';
-import WholesalePendingClearedDetails from './pages/dashboard/WholesalePendingClearedDetails';
-import StockTransfers from './pages/stock/StockTransfers';
-import RoleManagement from './pages/admin/RoleManagement';
-import OnboardingSetup from './pages/onboarding/OnboardingSetup';
-import SelfCheckout from './pages/checkout/SelfCheckout';
+
+// Lazy-load pages for code splitting and faster initial load
+const Dashboard = lazy(() => import('./pages/dashboard/Dashboard'));
+const Products = lazy(() => import('./pages/products/Products'));
+const ProductDetail = lazy(() => import('./pages/products/ProductDetail'));
+const POS = lazy(() => import('./pages/pos/POS'));
+const POSRepair = lazy(() => import('./pages/pos/POSRepair'));
+const RepairRegistration = lazy(() => import('./pages/pos/RepairRegistration'));
+const ActiveCartsOverview = lazy(() => import('./pages/pos/ActiveCartsOverview'));
+const Customers = lazy(() => import('./pages/customers/Customers'));
+const PersonalCustomers = lazy(() => import('./pages/customers/PersonalCustomers'));
+const Purchases = lazy(() => import('./pages/purchases/Purchases'));
+const PurchaseDetail = lazy(() => import('./pages/purchases/PurchaseDetail'));
+const Pricing = lazy(() => import('./pages/pricing/Pricing'));
+const History = lazy(() => import('./pages/history/History'));
+const Invoices = lazy(() => import('./pages/invoices/Invoices'));
+const InvoiceDetail = lazy(() => import('./pages/invoices/InvoiceDetail'));
+const InvoiceEdit = lazy(() => import('./pages/invoices/InvoiceEdit'));
+const Reports = lazy(() => import('./pages/reports/Reports'));
+const StockReport = lazy(() => import('./pages/reports/StockReport'));
+const Replacement = lazy(() => import('./pages/replacement/Replacement'));
+const ReplacementPOS = lazy(() => import('./pages/replacement/ReplacementPOS'));
+const ReplaceProduct = lazy(() => import('./pages/replacement/ReplaceProduct'));
+const ReturnToStock = lazy(() => import('./pages/replacement/ReturnToStock'));
+const CreditNoteReplacement = lazy(() => import('./pages/replacement/CreditNoteReplacement'));
+const CreditNotes = lazy(() => import('./pages/credit-notes/CreditNotes'));
+const CreditNoteShowcase = lazy(() => import('./pages/credit-notes/CreditNoteShowcase'));
+const Repairs = lazy(() => import('./pages/repair/Repairs'));
+const Ledger = lazy(() => import('./pages/ledger/Ledger'));
+const LedgerDetail = lazy(() => import('./pages/ledger/LedgerDetail'));
+const PersonalLedger = lazy(() => import('./pages/ledger/PersonalLedger'));
+const PersonalLedgerDetail = lazy(() => import('./pages/ledger/PersonalLedgerDetail'));
+const InternalLedger = lazy(() => import('./pages/ledger/InternalLedger'));
+const InternalLedgerDetail = lazy(() => import('./pages/ledger/InternalLedgerDetail'));
+const Stores = lazy(() => import('./pages/stores/Stores'));
+const Search = lazy(() => import('./pages/search/Search'));
+const VendorPurchases = lazy(() => import('./pages/purchases/VendorPurchases'));
+const VendorPurchaseDetail = lazy(() => import('./pages/purchases/VendorPurchaseDetail'));
+const Vendors = lazy(() => import('./pages/vendors/Vendors'));
+const DefectiveMoveOuts = lazy(() => import('./pages/defective/DefectiveMoveOuts'));
+const PaymentReminders = lazy(() => import('./pages/payment-reminders/PaymentReminders'));
+const Expenses = lazy(() => import('./pages/expenses/Expenses'));
+const Payments = lazy(() => import('./pages/payments/Payments'));
+const StockOverview = lazy(() => import('./pages/stock/StockOverview'));
+const OverallProfitBillingDetails = lazy(() => import('./pages/dashboard/OverallProfitBillingDetails'));
+const OverallPendingInvoiceDetails = lazy(() => import('./pages/dashboard/OverallPendingInvoiceDetails'));
+const WholesalePendingClearedDetails = lazy(() => import('./pages/dashboard/WholesalePendingClearedDetails'));
+const StockTransfers = lazy(() => import('./pages/stock/StockTransfers'));
+const RoleManagement = lazy(() => import('./pages/admin/RoleManagement'));
+const OnboardingSetup = lazy(() => import('./pages/onboarding/OnboardingSetup'));
+const SelfCheckout = lazy(() => import('./pages/checkout/SelfCheckout'));
+
+function PageLoader() {
+  return (
+    <div className="flex items-center justify-center min-h-[200px]">
+      <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-gray-900" />
+    </div>
+  );
+}
 
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       refetchOnWindowFocus: false,
       retry: 1,
-      // No caching: Always fetch fresh data on navigation
+      // Always revalidate on mount, while keeping recent cache in memory for instant back/navigation
       staleTime: 0,
-      gcTime: 0,
+      gcTime: 5 * 60 * 1000,
     },
   },
 });
@@ -110,6 +121,7 @@ function App() {
       <QueryClientProvider client={queryClient}>
         <ToastProvider>
           <BrowserRouter>
+            <Suspense fallback={<PageLoader />}>
             <Routes>
               <Route path="/login" element={<Login />} />
               <Route path="/register" element={<Navigate to="/login" replace />} />
@@ -183,6 +195,7 @@ function App() {
                 <Route path="role-management" element={<PermissionRoute permission="nav.role_management" fallbackAllowed={(g) => ['Admin', 'RetailAdmin', 'WholesaleAdmin'].some((x) => g.includes(x))}><RoleManagement /></PermissionRoute>} />
               </Route>
             </Routes>
+            </Suspense>
           </BrowserRouter>
         </ToastProvider>
       </QueryClientProvider>

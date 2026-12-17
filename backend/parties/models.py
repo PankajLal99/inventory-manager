@@ -39,6 +39,19 @@ class Customer(models.Model):
         blank=True,
         related_name='customers',
     )
+    store = models.ForeignKey(
+        'locations.Store',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='customers',
+        db_index=True,
+    )
+    is_common = models.BooleanField(
+        default=False,
+        db_index=True,
+        help_text='Shared customer across shops (used for cross-shop reporting; excluded from shop-isolated listings by default)',
+    )
     name = models.CharField(max_length=200, db_index=True)
     phone = models.CharField(max_length=20, blank=True, null=True, db_index=True)
     email = models.EmailField(blank=True)
@@ -58,11 +71,25 @@ class Customer(models.Model):
     class Meta:
         db_table = 'customers'
         constraints = [
-            models.UniqueConstraint(fields=['retailer', 'name'], name='uniq_customer_retailer_name'),
+            models.UniqueConstraint(
+                fields=['retailer', 'store', 'name'],
+                condition=Q(store__isnull=False),
+                name='uniq_customer_retailer_store_name',
+            ),
+            models.UniqueConstraint(
+                fields=['retailer', 'name'],
+                condition=Q(store__isnull=True),
+                name='uniq_customer_retailer_common_name',
+            ),
+            models.UniqueConstraint(
+                fields=['retailer', 'store', 'phone'],
+                condition=Q(store__isnull=False, phone__isnull=False) & ~Q(phone=''),
+                name='uniq_customer_retailer_store_phone_nonnull',
+            ),
             models.UniqueConstraint(
                 fields=['retailer', 'phone'],
-                condition=Q(phone__isnull=False) & ~Q(phone=''),
-                name='uniq_customer_retailer_phone_nonnull',
+                condition=Q(store__isnull=True, phone__isnull=False) & ~Q(phone=''),
+                name='uniq_customer_retailer_common_phone_nonnull',
             ),
         ]
 
@@ -158,6 +185,14 @@ class LedgerEntry(models.Model):
         blank=True,
         related_name='ledger_entries',
     )
+    store = models.ForeignKey(
+        'locations.Store',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='ledger_entries',
+        db_index=True,
+    )
     customer = models.ForeignKey(
         Customer,
         on_delete=models.SET_NULL,
@@ -183,6 +218,11 @@ class LedgerEntry(models.Model):
                 self.retailer = self.customer.retailer
             elif self.invoice_id:
                 self.retailer = self.invoice.retailer
+        if not self.store_id:
+            if self.invoice_id and getattr(self.invoice, 'store_id', None):
+                self.store_id = self.invoice.store_id
+            elif self.customer_id and getattr(self.customer, 'store_id', None):
+                self.store_id = self.customer.store_id
         super().save(*args, **kwargs)
 
     def __str__(self):
@@ -202,6 +242,14 @@ class PersonalCustomer(models.Model):
         null=True,
         blank=True,
         related_name='personal_customers',
+    )
+    store = models.ForeignKey(
+        'locations.Store',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='personal_customers',
+        db_index=True,
     )
     name = models.CharField(max_length=200)
     phone = models.CharField(max_length=20, blank=True, null=True)
