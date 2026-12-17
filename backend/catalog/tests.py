@@ -1417,6 +1417,33 @@ class BarcodeLookupPosScanTests(TransactionTestCase):
         self.assertEqual(response.data.get("barcode_tag"), "defective")
         self.assertEqual(response.data.get("matched_barcode"), "FOL-27786")
 
+    def test_pos_scan_inactive_product_defective_barcode_succeeds(self):
+        inactive_product = TestDataFactory.create_product(
+            name="Inactive Defective Folder",
+            track_inventory=True,
+        )
+        inactive_product.is_active = False
+        inactive_product.save(update_fields=["is_active"])
+        defective_barcode = Barcode.objects.create(
+            product=inactive_product,
+            barcode="FOLD-20260318-0030-3",
+            short_code="FOL-27786-INACTIVE",
+            tag="defective",
+        )
+
+        response = self.client.get(
+            "/api/v1/barcodes/by-barcode/",
+            {
+                "barcode": "fol-27786-inactive",
+                "barcode_only": "true",
+                "pos_scan": "true",
+                "no_cache": "true",
+            },
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data.get("barcode_id"), defective_barcode.id)
+        self.assertEqual(response.data.get("barcode_tag"), "defective")
+
 
 class BarcodeLookupSlashAndSpaceTests(TransactionTestCase):
     """Barcodes with slashes must not 404; scanner-inserted spaces are stripped."""

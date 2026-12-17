@@ -79,7 +79,8 @@ def find_barcode_by_search_value(search_value: str, logger=None, skip_cache=Fals
                     barcode_obj = Barcode.objects.select_related(
                         'product', 'product__category', 'product__brand'
                     ).get(id=cached_data['id'])
-                    if barcode_obj.product and barcode_obj.product.is_active:
+                    resolved_product = barcode_obj.product or (barcode_obj.variant.product if barcode_obj.variant else None)
+                    if resolved_product and (resolved_product.is_active or barcode_obj.tag == 'defective'):
                         if logger:
                             logger.debug(f"Cache hit for barcode: '{barcode_clean}' -> ID: {barcode_obj.id}")
                         return barcode_obj
@@ -92,7 +93,8 @@ def find_barcode_by_search_value(search_value: str, logger=None, skip_cache=Fals
                     barcode_obj = Barcode.objects.select_related(
                         'product', 'product__category', 'product__brand'
                     ).get(id=cached_data['id'])
-                    if barcode_obj.product and barcode_obj.product.is_active:
+                    resolved_product = barcode_obj.product or (barcode_obj.variant.product if barcode_obj.variant else None)
+                    if resolved_product and (resolved_product.is_active or barcode_obj.tag == 'defective'):
                         if logger:
                             logger.debug(f"Cache hit for short_code: '{barcode_clean}' -> ID: {barcode_obj.id}")
                         return barcode_obj
@@ -115,7 +117,7 @@ def find_barcode_by_search_value(search_value: str, logger=None, skip_cache=Fals
     if barcode_obj:
         resolved_product = barcode_obj.product or (barcode_obj.variant.product if barcode_obj.variant else None)
 
-    if barcode_obj and resolved_product and resolved_product.is_active:
+    if barcode_obj and resolved_product and (resolved_product.is_active or barcode_obj.tag == 'defective'):
         if not skip_cache:
             try:
                 from .barcode_cache import cache_barcode_data
