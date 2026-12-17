@@ -1856,7 +1856,7 @@ def barcode_by_barcode(request, barcode=None):
         barcode_obj = find_barcode_by_search_value(barcode_clean, logger, skip_cache=no_cache)
         if barcode_obj:
             product = barcode_obj.product or (barcode_obj.variant.product if barcode_obj.variant else None)
-            if product and product.is_active:
+            if product and (product.is_active or barcode_obj.tag == 'defective'):
                 logger.info(f"Found barcode match: '{barcode_clean}' -> '{barcode_obj.short_code or barcode_obj.barcode}'")
                 if pos_scan:
                     response_data = build_barcode_response_lightweight(barcode_obj, product, logger, 'flexible_match')
