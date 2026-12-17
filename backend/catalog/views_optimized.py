@@ -141,10 +141,10 @@ def _optimized_product_list_internal(request):
     }
     barcode_tags = tag_to_barcode_tags.get(tag, ['new', 'returned'])
 
-    # Tags that need individual barcode objects in the list response
+    # Tags that need individual barcode objects in the list response (or bifurcation when tag is None/'new')
     # 'sold' excluded: list only needs aggregate count; View SKU modal fetches details
     needs_barcode_prefetch = (
-        tag in ['new', 'defective', 'returned', 'in-cart', 'unknown'] or
+        tag in [None, 'new', 'defective', 'returned', 'in-cart', 'unknown'] or
         include_barcodes.lower() == 'true'
     )
 

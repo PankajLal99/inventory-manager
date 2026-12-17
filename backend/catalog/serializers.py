@@ -521,8 +521,14 @@ class ProductListSerializer(serializers.ModelSerializer):
             return None
 
     def _barcode_qs(self, obj):
-        qs = obj.barcodes.all()
+        prefetched = getattr(obj, '_prefetched_objects_cache', None)
         selected_store_id = self._get_selected_store_id()
+        if prefetched and 'barcodes' in prefetched:
+            barcodes = list(obj.barcodes.all())
+            if selected_store_id is not None:
+                return [b for b in barcodes if b.current_store_id == selected_store_id]
+            return barcodes
+        qs = obj.barcodes.all()
         if selected_store_id is not None:
             qs = qs.filter(current_store_id=selected_store_id)
         return qs
