@@ -1084,7 +1084,7 @@ export default function Products() {
       // Not found in locally loaded products — fall back to API lookup.
       // This handles barcodes on pages that haven't been loaded yet (pagination).
       try {
-        const response = await productsApi.byBarcode(trimmedBarcode, false, true);
+        const response = await productsApi.byBarcodePos(trimmedBarcode, true);
         const data = response.data;
 
         if (data && data.barcode_tag === 'defective') {

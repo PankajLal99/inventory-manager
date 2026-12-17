@@ -1624,6 +1624,34 @@ def check_barcode_sold_status(barcode_obj):
     return False, None
 
 
+def _attach_defective_metadata(response_data, barcode_obj):
+    """Attach supplier and move-out metadata for defective barcodes."""
+    if barcode_obj.tag != 'defective':
+        return
+
+    supplier = None
+    if barcode_obj.purchase and barcode_obj.purchase.supplier:
+        supplier = barcode_obj.purchase.supplier
+    elif hasattr(barcode_obj, 'purchase_item') and barcode_obj.purchase_item and barcode_obj.purchase_item.purchase and barcode_obj.purchase_item.purchase.supplier:
+        supplier = barcode_obj.purchase_item.purchase.supplier
+    if supplier:
+        response_data['supplier_id'] = supplier.id
+        response_data['supplier_name'] = supplier.name
+
+    try:
+        move_out_item = DefectiveProductItem.objects.select_related('move_out').filter(
+            barcode=barcode_obj
+        ).first()
+        if move_out_item:
+            move_out = move_out_item.move_out
+            response_data['defective_moved_out'] = True
+            response_data['defective_move_out_number'] = move_out.move_out_number
+            response_data['defective_move_out_reason'] = move_out.get_reason_display()
+            response_data['defective_move_out_notes'] = move_out.notes or ''
+    except Exception:
+        pass
+
+
 # Helper function to build response for barcode lookup
 def build_barcode_response(barcode_obj, product, logger, match_type='exact'):
     """Build standardized response for barcode lookup"""
@@ -1657,29 +1685,7 @@ def build_barcode_response(barcode_obj, product, logger, match_type='exact'):
         response_data['sold_invoice'] = sold_invoice
 
     # Check if defective barcode has already been moved out
-    if barcode_obj.tag == 'defective':
-        # Include supplier info for defective barcodes
-        supplier = None
-        if barcode_obj.purchase and barcode_obj.purchase.supplier:
-            supplier = barcode_obj.purchase.supplier
-        elif hasattr(barcode_obj, 'purchase_item') and barcode_obj.purchase_item and barcode_obj.purchase_item.purchase and barcode_obj.purchase_item.purchase.supplier:
-            supplier = barcode_obj.purchase_item.purchase.supplier
-        if supplier:
-            response_data['supplier_id'] = supplier.id
-            response_data['supplier_name'] = supplier.name
-
-        try:
-            move_out_item = DefectiveProductItem.objects.select_related('move_out').filter(
-                barcode=barcode_obj
-            ).first()
-            if move_out_item:
-                move_out = move_out_item.move_out
-                response_data['defective_moved_out'] = True
-                response_data['defective_move_out_number'] = move_out.move_out_number
-                response_data['defective_move_out_reason'] = move_out.get_reason_display()
-                response_data['defective_move_out_notes'] = move_out.notes or ''
-        except Exception:
-            pass
+    _attach_defective_metadata(response_data, barcode_obj)
     
     return response_data
 
@@ -1693,7 +1699,8 @@ def build_barcode_response_lightweight(barcode_obj, product, logger, match_type=
         available_quantity=Count('id', filter=Q(tag__in=['new', 'returned']))
     )
 
-    selling_price = barcode_obj.get_selling_price() or barcode_obj.get_purchase_price() or Decimal('0')
+    purchase_price = barcode_obj.get_purchase_price()
+    selling_price = barcode_obj.get_selling_price() or purchase_price or Decimal('0')
 
     response_data = {
         'id': product.id,
@@ -1707,6 +1714,7 @@ def build_barcode_response_lightweight(barcode_obj, product, logger, match_type=
         # Be defensive for mixed/legacy product schemas in lightweight scan path.
         'can_go_below_purchase_price': getattr(product, 'can_go_below_purchase_price', False),
         'tax_rate': getattr(product, 'tax_rate', 0),
+        'purchase_price': float(purchase_price) if purchase_price is not None else 0.0,
         'selling_price': float(selling_price),
         # Keep shape close to ProductSerializer to avoid frontend regressions.
         'barcodes': [],
@@ -1727,6 +1735,8 @@ def build_barcode_response_lightweight(barcode_obj, product, logger, match_type=
         is_sold, sold_invoice = check_barcode_sold_status(barcode_obj)
         if is_sold and sold_invoice:
             response_data['sold_invoice'] = sold_invoice
+
+    _attach_defective_metadata(response_data, barcode_obj)
 
     return response_data
 
