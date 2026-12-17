@@ -1349,6 +1349,43 @@ class BarcodeLookupPosScanTests(TransactionTestCase):
         self.assertEqual(response.data.get("barcode_available"), False)
         self.assertEqual(response.data.get("sold_invoice"), invoice.invoice_number)
 
+    def test_pos_scan_defective_barcode_includes_supplier_and_move_out_metadata(self):
+        from backend.catalog.models import DefectiveProductMoveOut, DefectiveProductItem
+        from backend.parties.models import Supplier
+
+        store = TestDataFactory.create_store()
+        supplier = Supplier.objects.create(name="Delhi Supplier", code="DEL", is_active=True)
+        purchase = TestDataFactory.create_purchase(supplier=supplier, store=store, user=self.user)
+        self.barcode.tag = 'defective'
+        self.barcode.purchase = purchase
+        self.barcode.save(update_fields=['tag', 'purchase'])
+
+        move_out = DefectiveProductMoveOut.objects.create(
+            move_out_number="MO-DEL-001",
+            store=store,
+            reason='defective',
+            created_by=self.user,
+        )
+        DefectiveProductItem.objects.create(
+            move_out=move_out,
+            product=self.product,
+            barcode=self.barcode,
+            purchase_price=Decimal('100.00'),
+        )
+
+        response = self.client.get(
+            f"/api/v1/barcodes/by-barcode/{self.barcode.barcode}/",
+            {"barcode_only": "true", "pos_scan": "true", "no_cache": "true"},
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data.get("barcode_tag"), "defective")
+        self.assertEqual(response.data.get("supplier_id"), supplier.id)
+        self.assertEqual(response.data.get("supplier_name"), "Delhi Supplier")
+        self.assertEqual(response.data.get("defective_moved_out"), True)
+        self.assertEqual(response.data.get("defective_move_out_number"), "MO-DEL-001")
+        self.assertIn("purchase_price", response.data)
+        self.assertNotIn("variants", response.data)
+
 
 class BarcodeLookupSlashAndSpaceTests(TransactionTestCase):
     """Barcodes with slashes must not 404; scanner-inserted spaces are stripped."""
