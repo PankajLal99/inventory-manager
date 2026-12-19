@@ -1599,6 +1599,107 @@ def cart_list_create(request):
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 
+def _cart_discard_summary(cart) -> dict:
+    """Return concise item, quantity, barcode, and total summary for a POS cart."""
+    items = list(cart.items.select_related('product').all())
+    item_count = len(items)
+    total_qty = Decimal('0')
+    barcode_count = 0
+    total_amount = Decimal('0.00')
+    for it in items:
+        qty = Decimal(str(it.quantity or 0))
+        total_qty += qty
+        barcodes = [str(b).strip() for b in (it.scanned_barcodes or []) if str(b).strip()]
+        barcode_count += len(barcodes)
+        price = it.manual_unit_price if it.manual_unit_price is not None else it.unit_price
+        total_amount += Decimal(str(price or 0)) * qty
+    qty_display = int(total_qty) if total_qty == total_qty.to_integral_value() else float(round(total_qty, 3))
+    return {
+        'item_count': item_count,
+        'total_qty': qty_display,
+        'barcode_count': barcode_count,
+        'has_products': item_count > 0,
+        'has_barcodes': barcode_count > 0,
+        'total_amount': f"{total_amount:.2f}",
+    }
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def cart_discard_otp(request, pk):
+    """Generate a 6-digit OTP and send concise cart summary + counts to owner's WhatsApp (918305486161) via IntraFlow."""
+    import json as _json
+    import os as _os
+    import secrets as _secrets
+    import urllib.request as _urllib_request
+    from django.core.cache import cache
+    from backend.waba.services import _intraflow_config
+
+    cart = get_object_or_404(Cart, pk=pk)
+    is_super = request.user.groups.filter(name='Super').exists()
+    if cart.created_by != request.user and not is_super:
+        return Response(
+            {'error': 'Permission denied', 'detail': 'You can only delete your own carts'},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+    if getattr(cart, 'locked', False):
+        return Response(
+            {'error': 'Cart is locked.', 'detail': 'Unlock the cart before closing or discarding it.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    summary = _cart_discard_summary(cart)
+    otp = f"{_secrets.randbelow(900000) + 100000}"
+    cache_key = f"pos_cart_discard_otp:{cart.id}:{request.user.id}"
+    cache.set(cache_key, {'otp': otp, 'attempts': 0}, timeout=300)
+
+    target_phone = _os.environ.get('POS_CART_DELETE_OTP_PHONE', '918305486161').strip() or '918305486161'
+    msg = (
+        f"🔐 *Cart Delete OTP: {otp}*\n"
+        f"Cart: {cart.cart_number} | By: {request.user.username}\n"
+        f"Items: {summary['item_count']} (Qty {summary['total_qty']}) | Barcodes: {summary['barcode_count']} | Total: ₹{summary['total_amount']}\n"
+        f"Valid 5 min."
+    )
+
+    base_url, pat = _intraflow_config()
+    sent = False
+    send_error = ''
+    try:
+        headers = {'Content-Type': 'application/json', 'Accept': 'application/json'}
+        if pat:
+            headers['Authorization'] = f'Bearer {pat}'
+        req = _urllib_request.Request(
+            f'{base_url}/api/v1/whatsapp/openwa/send',
+            data=_json.dumps({
+                'to': target_phone,
+                'contact_name': 'Manish Personal',
+                'message': msg,
+            }).encode('utf-8'),
+            headers=headers,
+            method='POST',
+        )
+        with _urllib_request.urlopen(req, timeout=10) as resp:
+            sent = resp.status < 400
+    except Exception as exc:
+        send_error = str(exc)[:200]
+
+    if not sent:
+        return Response(
+            {'error': f'Could not send OTP to WhatsApp: {send_error or "IntraFlow unavailable"}'},
+            status=status.HTTP_502_BAD_GATEWAY,
+        )
+
+    masked = f"+{target_phone[:2]} ••••••{target_phone[-4:]}" if len(target_phone) >= 6 else target_phone
+    return Response({
+        'otp_sent': True,
+        'masked_phone': masked,
+        'expires_in_seconds': 300,
+        'cart_id': cart.id,
+        'cart_number': cart.cart_number,
+        **summary,
+    })
+
+
 @api_view(['GET', 'PUT', 'PATCH', 'DELETE'])
 @permission_classes([IsAuthenticated])
 def cart_detail(request, pk):
@@ -1624,6 +1725,53 @@ def cart_detail(request, pk):
                 {'error': 'Cart is locked.', 'detail': 'Unlock the cart before closing or discarding it.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        summary = _cart_discard_summary(cart)
+        is_edit_cart = (cart.cart_number or '').strip().lower().startswith('edit-')
+        if not is_edit_cart and (summary['has_barcodes'] or summary['has_products']):
+            from django.core.cache import cache
+            raw_otp = ''
+            if isinstance(getattr(request, 'data', None), dict):
+                raw_otp = str(request.data.get('otp') or '')
+            if not raw_otp:
+                raw_otp = str(request.query_params.get('otp') or request.headers.get('X-Cart-Delete-Otp') or '')
+            provided_otp = raw_otp.strip()
+            cache_key = f"pos_cart_discard_otp:{cart.id}:{request.user.id}"
+            cached = cache.get(cache_key)
+            if not provided_otp:
+                return Response(
+                    {
+                        'error': 'OTP is required to delete/close a cart containing products or barcodes.',
+                        'detail': 'OTP is required to delete/close a cart containing products or barcodes.',
+                        'otp_required': True,
+                        **summary,
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+            if not cached or not isinstance(cached, dict):
+                return Response(
+                    {
+                        'error': 'OTP expired or not requested. Click Resend OTP.',
+                        'detail': 'OTP expired or not requested. Click Resend OTP.',
+                        'otp_required': True,
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            attempts = int(cached.get('attempts') or 0) + 1
+            if attempts > 5:
+                cache.delete(cache_key)
+                return Response(
+                    {'error': 'Too many invalid OTP attempts. Request a new OTP.', 'otp_required': True},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if provided_otp != str(cached.get('otp') or ''):
+                cached['attempts'] = attempts
+                cache.set(cache_key, cached, timeout=300)
+                return Response(
+                    {'error': 'Invalid OTP. Please check WhatsApp and try again.', 'otp_required': True},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            cache.delete(cache_key)
+
         # Preserve barcodes on any non-void invoice; only release free in-cart reservations.
         discard_cart_safely(cart, request=request)
         return Response(status=status.HTTP_204_NO_CONTENT)

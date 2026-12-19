@@ -23,6 +23,8 @@ import PageHeader from '../../components/ui/PageHeader';
 import Card from '../../components/ui/Card';
 import Table, { TableRow, TableCell } from '../../components/ui/Table';
 import Select from '../../components/ui/Select';
+import Modal from '../../components/ui/Modal';
+import Button from '../../components/ui/Button';
 import LoadingState from '../../components/ui/LoadingState';
 import EmptyState from '../../components/ui/EmptyState';
 import ErrorState from '../../components/ui/ErrorState';
@@ -79,8 +81,44 @@ export default function ActiveCartsOverview() {
   const [barcodeSearch, setBarcodeSearch] = useState('');
   const [barcodeSearchApplied, setBarcodeSearchApplied] = useState('');
 
+  const [otpTarget, setOtpTarget] = useState<{
+    cartId: number;
+    cartNumber: string;
+    productIds: number[];
+    itemCount: number;
+    barcodeCount: number;
+  } | null>(null);
+  const [otpCode, setOtpCode] = useState('');
+  const [otpSending, setOtpSending] = useState(false);
+  const [otpMaskedPhone, setOtpMaskedPhone] = useState('+91 ••••••6161');
+  const [otpError, setOtpError] = useState('');
+
+  const openOtpDiscard = async (cart: CartOverview, productIds: number[]) => {
+    const items = cart.items || [];
+    const barcodeCount = items.reduce((acc, it) => acc + (Array.isArray(it.scanned_barcodes) ? it.scanned_barcodes.length : 0), 0);
+    setOtpCode('');
+    setOtpError('');
+    setOtpSending(true);
+    setOtpTarget({
+      cartId: cart.id,
+      cartNumber: cart.cart_number,
+      productIds,
+      itemCount: items.length,
+      barcodeCount,
+    });
+    try {
+      const res = await posApi.carts.requestDiscardOtp(cart.id);
+      if (res.data?.masked_phone) setOtpMaskedPhone(res.data.masked_phone);
+    } catch (err: any) {
+      setOtpError(err?.response?.data?.error || 'Could not send OTP to WhatsApp.');
+    } finally {
+      setOtpSending(false);
+    }
+  };
+
   const discardCartMutation = useMutation({
-    mutationFn: ({ cartId }: { cartId: number; productIds: number[] }) => posApi.carts.delete(cartId),
+    mutationFn: ({ cartId, otp }: { cartId: number; productIds: number[]; otp?: string }) =>
+      posApi.carts.delete(cartId, otp),
     onSuccess: (_data, { cartId, productIds }) => {
       productIds.forEach((productId) => {
         queryClient.invalidateQueries({ queryKey: ['product-barcodes', productId] });
@@ -546,11 +584,11 @@ export default function ActiveCartsOverview() {
                         onClick={(e) => {
                           e.stopPropagation();
                           if (!canDiscard) return;
-                          const message =
-                            itemCount > 0
-                              ? `Discard cart ${cart.cart_number}? All ${itemCount} item(s) will be removed and returned to inventory. Barcodes already on a paid/credit invoice are left unchanged.`
-                              : `Discard cart ${cart.cart_number}?`;
-                          if (!window.confirm(message)) return;
+                          if (itemCount > 0) {
+                            openOtpDiscard(cart, productIds);
+                            return;
+                          }
+                          if (!window.confirm(`Discard cart ${cart.cart_number}?`)) return;
                           discardCartMutation.mutate({
                             cartId: cart.id,
                             productIds,
@@ -674,6 +712,78 @@ export default function ActiveCartsOverview() {
           </>
         )}
       </Card>
+
+      <Modal
+        isOpen={!!otpTarget}
+        onClose={() => {
+          if (!discardCartMutation.isPending) {
+            setOtpTarget(null);
+            setOtpCode('');
+            setOtpError('');
+          }
+        }}
+        title="OTP required to delete cart"
+        size="sm"
+      >
+        <div className="space-y-4">
+          <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 space-y-1">
+            <p className="font-semibold">Cart: {otpTarget?.cartNumber}</p>
+            <p className="text-xs font-medium">
+              Items: {otpTarget?.itemCount ?? 0} · Barcodes: {otpTarget?.barcodeCount ?? 0}
+            </p>
+            <p className="text-xs text-amber-800">
+              {otpSending
+                ? `Sending OTP to ${otpMaskedPhone} on WhatsApp…`
+                : `Enter the 6-digit OTP sent to ${otpMaskedPhone} on WhatsApp.`}
+            </p>
+          </div>
+          <input
+            type="text"
+            inputMode="numeric"
+            maxLength={6}
+            value={otpCode}
+            onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+            placeholder="Enter 6-digit OTP"
+            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-center text-lg font-mono tracking-widest focus:border-red-500 focus:outline-none"
+          />
+          {otpError && <p className="text-xs font-medium text-red-600">{otpError}</p>}
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="outline"
+              onClick={() => {
+                setOtpTarget(null);
+                setOtpCode('');
+                setOtpError('');
+              }}
+              disabled={discardCartMutation.isPending}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              disabled={discardCartMutation.isPending || otpCode.trim().length < 6}
+              className="bg-red-600 hover:bg-red-700 border-red-600"
+              onClick={async () => {
+                if (!otpTarget) return;
+                setOtpError('');
+                try {
+                  await discardCartMutation.mutateAsync({
+                    cartId: otpTarget.cartId,
+                    productIds: otpTarget.productIds,
+                    otp: otpCode.trim(),
+                  });
+                  setOtpTarget(null);
+                  setOtpCode('');
+                } catch (err: any) {
+                  setOtpError(err?.response?.data?.error || err?.response?.data?.detail || 'Invalid OTP.');
+                }
+              }}
+            >
+              {discardCartMutation.isPending ? 'Verifying…' : 'Verify & Delete'}
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

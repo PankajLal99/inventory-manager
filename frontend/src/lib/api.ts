@@ -278,7 +278,9 @@ export const posApi = {
     getOverview: (params?: { store?: number }) => api.get('/pos/carts/overview/', { params }), // Active/held carts by user (read-only)
     resumeToMe: (id: number) => api.post(`/pos/carts/${id}/resume-to-me/`),
     update: (id: number, data: any) => api.patch(`/pos/carts/${id}/`, data),
-    delete: (id: number) => api.delete(`/pos/carts/${id}/`),
+    delete: (id: number, otp?: string) =>
+      api.delete(`/pos/carts/${id}/`, otp ? { data: { otp }, params: { otp } } : undefined),
+    requestDiscardOtp: (id: number) => api.post(`/pos/carts/${id}/discard-otp/`),
     addItem: (id: number, data: any) => api.post(`/pos/carts/${id}/items/`, data),
     bulkBarcodesCheck: (barcodes: string[]) => api.post('/pos/carts/bulk-barcodes-check/', { barcodes }),
     updateItem: (cartId: number, itemId: number, data: any) => api.patch(`/pos/carts/${cartId}/items/${itemId}/`, data),

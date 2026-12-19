@@ -437,7 +437,15 @@ export default function POS() {
     tabId: number;
     label: string;
     itemCount: number;
+    totalQty?: number;
+    barcodeCount?: number;
+    totalAmount?: string;
   } | null>(null);
+  const [discardOtp, setDiscardOtp] = useState('');
+  const [discardOtpSending, setDiscardOtpSending] = useState(false);
+  const [discardOtpMaskedPhone, setDiscardOtpMaskedPhone] = useState('+91 ••••••6161');
+  const [discardOtpError, setDiscardOtpError] = useState('');
+  const [discardOtpVerifying, setDiscardOtpVerifying] = useState(false);
   const [verifyingDiscardTabId, setVerifyingDiscardTabId] = useState<number | null>(null);
   const [tradeInLinesByCart, setTradeInLinesByCart] = useState<Record<number, PosTradeInLine[]>>({});
   const [tradeInsHydrated, setTradeInsHydrated] = useState(false);
@@ -2070,8 +2078,8 @@ export default function POS() {
     },
   });
 
-  // Optimistic cart deletion - immediate localStorage update, background backend sync
-  const deleteCartOptimistic = useCallback(async (cartIdToDelete: number, showNotification: boolean = false) => {
+  // Optimistic cart deletion - immediate localStorage update, background backend sync (or already deleted via OTP)
+  const deleteCartOptimistic = useCallback(async (cartIdToDelete: number, showNotification: boolean = false, alreadyDeletedOnServer: boolean = false) => {
     if (!username) return;
 
     // Get current tabs before deletion to check if this is the last one
@@ -2165,6 +2173,13 @@ export default function POS() {
     // Show notification ONLY if cart has items
     if (showNotification && hasItems) {
       showToast('Cart deleted', 'success');
+    }
+
+    if (alreadyDeletedOnServer) {
+      queryClient.invalidateQueries({ queryKey: ['pos/carts'] });
+      queryClient.invalidateQueries({ queryKey: ['products'] });
+      syncCartsWithBackend().catch(() => {});
+      return;
     }
 
     // BACKGROUND: Delete from backend (fire and forget, no blocking)
@@ -2409,16 +2424,82 @@ export default function POS() {
       return;
     }
 
-    setDiscardCartTarget({ tabId, label, itemCount });
+    const activeItems = isActiveCart ? (cart?.data?.items || []) : [];
+    const activeQty = activeItems.reduce((acc: number, it: any) => acc + Number(it?.quantity || 0), 0);
+    const activeBarcodes = activeItems.reduce((acc: number, it: any) => acc + (Array.isArray(it?.scanned_barcodes) ? it.scanned_barcodes.length : 0), 0);
+
+    setDiscardOtp('');
+    setDiscardOtpError('');
+    setDiscardOtpSending(true);
+    setDiscardCartTarget({
+      tabId,
+      label,
+      itemCount,
+      totalQty: activeQty || undefined,
+      barcodeCount: activeBarcodes || undefined,
+    });
+
+    try {
+      const otpRes = await posApi.carts.requestDiscardOtp(tabId);
+      const d = otpRes.data || {};
+      if (d.masked_phone) setDiscardOtpMaskedPhone(d.masked_phone);
+      setDiscardCartTarget((prev) =>
+        prev && prev.tabId === tabId
+          ? {
+              ...prev,
+              itemCount: typeof d.item_count === 'number' ? d.item_count : prev.itemCount,
+              totalQty: typeof d.total_qty === 'number' ? d.total_qty : prev.totalQty,
+              barcodeCount: typeof d.barcode_count === 'number' ? d.barcode_count : prev.barcodeCount,
+              totalAmount: d.total_amount ? String(d.total_amount) : prev.totalAmount,
+            }
+          : prev
+      );
+    } catch (err: any) {
+      setDiscardOtpError(err?.response?.data?.error || 'Could not send OTP to WhatsApp. Click Resend OTP.');
+    } finally {
+      setDiscardOtpSending(false);
+    }
   }, [username, cartTabs, cartId, cart?.data?.items, deleteCartOptimistic]);
 
-  const confirmDiscardCart = useCallback(() => {
+  const resendDiscardOtp = useCallback(async () => {
+    if (!discardCartTarget) return;
+    setDiscardOtpSending(true);
+    setDiscardOtpError('');
+    try {
+      const otpRes = await posApi.carts.requestDiscardOtp(discardCartTarget.tabId);
+      const d = otpRes.data || {};
+      if (d.masked_phone) setDiscardOtpMaskedPhone(d.masked_phone);
+      showToast('OTP resent to WhatsApp', 'success');
+    } catch (err: any) {
+      setDiscardOtpError(err?.response?.data?.error || 'Could not resend OTP.');
+    } finally {
+      setDiscardOtpSending(false);
+    }
+  }, [discardCartTarget]);
+
+  const confirmDiscardCart = useCallback(async () => {
     if (!discardCartTarget) return;
     const { tabId, itemCount } = discardCartTarget;
-    const hasItems = itemCount > 0;
-    setDiscardCartTarget(null);
-    deleteCartOptimistic(tabId, hasItems);
-  }, [discardCartTarget, deleteCartOptimistic]);
+    const code = discardOtp.trim();
+    if (!code) {
+      setDiscardOtpError('Enter the 6-digit OTP sent to WhatsApp.');
+      return;
+    }
+    setDiscardOtpVerifying(true);
+    setDiscardOtpError('');
+    try {
+      await posApi.carts.delete(tabId, code);
+      setDiscardCartTarget(null);
+      setDiscardOtp('');
+      deleteCartOptimistic(tabId, itemCount > 0, true);
+    } catch (err: any) {
+      setDiscardOtpError(
+        err?.response?.data?.error || err?.response?.data?.detail || 'Invalid OTP. Please check WhatsApp and try again.'
+      );
+    } finally {
+      setDiscardOtpVerifying(false);
+    }
+  }, [discardCartTarget, discardOtp, deleteCartOptimistic]);
 
   // Handle tab close - show confirmation before discarding
   const handleTabClose = (e: React.MouseEvent, tabId: number) => {
@@ -5989,42 +6070,102 @@ export default function POS() {
 
       <Modal
         isOpen={!!discardCartTarget}
-        onClose={() => setDiscardCartTarget(null)}
-        title="Discard cart?"
+        onClose={() => {
+          if (!discardOtpVerifying) {
+            setDiscardCartTarget(null);
+            setDiscardOtp('');
+            setDiscardOtpError('');
+          }
+        }}
+        title="OTP required to delete cart"
         size="sm"
-        closeOnBackdropClick={!isDeletingCart}
+        closeOnBackdropClick={!isDeletingCart && !discardOtpVerifying}
       >
         <div className="space-y-4">
           <div className="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
             <AlertTriangle className="h-5 w-5 text-amber-600 flex-shrink-0 mt-0.5" />
-            <div className="text-sm text-amber-900">
-              <p className="font-medium">This action cannot be undone.</p>
-              <p className="mt-1">
-                {discardCartTarget?.itemCount
-                  ? `Cart "${discardCartTarget.label}" has ${discardCartTarget.itemCount} item(s). All items will be removed and barcodes released back to inventory.`
-                  : `Cart "${discardCartTarget?.label}" will be permanently removed.`}
+            <div className="text-sm text-amber-900 space-y-1">
+              <p className="font-semibold">Cart: {discardCartTarget?.label}</p>
+              <div className="flex flex-wrap gap-2 text-xs font-medium">
+                <span className="rounded bg-white/80 px-2 py-0.5">
+                  Items: {discardCartTarget?.itemCount ?? 0}
+                </span>
+                {discardCartTarget?.totalQty !== undefined && (
+                  <span className="rounded bg-white/80 px-2 py-0.5">
+                    Qty: {discardCartTarget.totalQty}
+                  </span>
+                )}
+                <span className="rounded bg-white/80 px-2 py-0.5">
+                  Barcodes: {discardCartTarget?.barcodeCount ?? 0}
+                </span>
+                {discardCartTarget?.totalAmount && (
+                  <span className="rounded bg-white/80 px-2 py-0.5">
+                    Total: ₹{discardCartTarget.totalAmount}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-amber-800 pt-0.5">
+                {discardOtpSending
+                  ? `Sending OTP to ${discardOtpMaskedPhone} on WhatsApp…`
+                  : `Enter the 6-digit OTP sent to ${discardOtpMaskedPhone} on WhatsApp to delete this cart.`}
               </p>
             </div>
           </div>
-          <p className="text-sm text-gray-600">
-            Are you sure you want to discard this cart?
-          </p>
-          <div className="flex justify-end gap-2 pt-1">
-            <Button
-              variant="outline"
-              onClick={() => setDiscardCartTarget(null)}
-              disabled={isDeletingCart}
+
+          <div className="space-y-1.5">
+            <label className="block text-xs font-semibold uppercase tracking-wide text-gray-600">
+              6-Digit WhatsApp OTP
+            </label>
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={6}
+              autoFocus
+              value={discardOtp}
+              onChange={(e) => setDiscardOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && discardOtp.length === 6 && !discardOtpVerifying) {
+                  confirmDiscardCart();
+                }
+              }}
+              placeholder="Enter 6-digit OTP"
+              className="w-full rounded-lg border border-gray-300 px-3 py-2 text-center text-lg font-mono tracking-widest focus:border-red-500 focus:outline-none"
+            />
+            {discardOtpError && (
+              <p className="text-xs font-medium text-red-600">{discardOtpError}</p>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between gap-2 pt-1">
+            <button
+              type="button"
+              onClick={resendDiscardOtp}
+              disabled={discardOtpSending || discardOtpVerifying}
+              className="text-xs font-semibold text-blue-600 hover:underline disabled:opacity-50"
             >
-              Cancel
-            </Button>
-            <Button
-              variant="primary"
-              onClick={confirmDiscardCart}
-              disabled={isDeletingCart}
-              className="bg-red-600 hover:bg-red-700 border-red-600"
-            >
-              Discard cart
-            </Button>
+              {discardOtpSending ? 'Sending…' : 'Resend OTP'}
+            </button>
+            <div className="flex gap-2">
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setDiscardCartTarget(null);
+                  setDiscardOtp('');
+                  setDiscardOtpError('');
+                }}
+                disabled={isDeletingCart || discardOtpVerifying}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                onClick={confirmDiscardCart}
+                disabled={isDeletingCart || discardOtpVerifying || discardOtp.trim().length < 6}
+                className="bg-red-600 hover:bg-red-700 border-red-600"
+              >
+                {discardOtpVerifying ? 'Verifying…' : 'Verify & Delete Cart'}
+              </Button>
+            </div>
           </div>
         </div>
       </Modal>
