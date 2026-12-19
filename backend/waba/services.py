@@ -296,7 +296,7 @@ def dispatch_to_intraflow(
         method='POST',
     )
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with urllib.request.urlopen(req, timeout=45) as resp:
             resp_body = json.loads(resp.read().decode('utf-8') or '{}')
             log_row.status = str(resp_body.get('status') or 'sent')
             log_row.provider_response = resp_body
