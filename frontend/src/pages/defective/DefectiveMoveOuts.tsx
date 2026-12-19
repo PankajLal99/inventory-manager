@@ -68,9 +68,9 @@ export default function DefectiveMoveOuts() {
   const [brandFilter, setBrandFilter] = useState(persistedFilters?.brand || '');
   const [categoryFilter, setCategoryFilter] = useState(persistedFilters?.category || '');
   const [supplierFilter, setSupplierFilter] = useState(persistedFilters?.supplier || '');
-  const [selectedStoreId, setSelectedStoreId] = useState<number | null>(persistedFilters?.storeId ?? null);
-  const [viewAll, setViewAll] = useState(Boolean(persistedFilters?.viewAll));
-  const [scopeChosen, setScopeChosen] = useState(Boolean(persistedFilters?.scopeChosen));
+  const [selectedStoreId, setSelectedStoreId] = useState<number | null>(null);
+  const [viewAll, setViewAll] = useState(persistedFilters ? Boolean(persistedFilters.viewAll) : true);
+  const [scopeChosen, setScopeChosen] = useState(persistedFilters ? Boolean(persistedFilters.scopeChosen) : true);
   const [pendingSupplier, setPendingSupplier] = useState(persistedFilters?.supplier || '');
   const [user, setUser] = useState<any>(() => auth.getUser());
   const [showAdjustmentModal, setShowAdjustmentModal] = useState(false);
@@ -157,19 +157,6 @@ export default function DefectiveMoveOuts() {
     gcTime: REF_STALE_MS,
   });
 
-  // Update selectedStoreId when stores load and Admin hasn't selected one yet
-  useEffect(() => {
-    if (isAdmin && selectedStoreId == null && stores.length > 0) {
-      const persistedStore = persistedFilters?.storeId
-        ? stores.find((s: any) => s.id === persistedFilters.storeId)
-        : null;
-      const firstActiveStore = persistedStore || stores.find((s: any) => s.is_active) || stores[0];
-      if (firstActiveStore) {
-        setSelectedStoreId(firstActiveStore.id);
-      }
-    }
-  }, [isAdmin, selectedStoreId, stores, persistedFilters?.storeId]);
-
   useEffect(() => {
     if (!scopeChosen) return;
     writePersistedMoveOutFilters({
@@ -195,7 +182,7 @@ export default function DefectiveMoveOuts() {
     scopeChosen,
   ]);
 
-  const moveOutsQueryEnabled = Boolean(user) && scopeChosen && (!isAdmin || selectedStoreId != null);
+  const moveOutsQueryEnabled = Boolean(user) && scopeChosen;
 
   // Fetch move-outs without adjustment amounts
   const { data, isLoading, isPending, error } = useQuery({
@@ -418,19 +405,22 @@ export default function DefectiveMoveOuts() {
                     </div>
                     <div className="flex-1 min-w-0">
                       <span className="text-sm sm:text-base font-semibold text-gray-900 truncate block">
-                        {stores.find((s: any) => s.id === selectedStoreId)?.name || 'Select Store'}
+                        {selectedStoreId === null
+                          ? 'All Shops'
+                          : (stores.find((s: any) => s.id === selectedStoreId)?.name || 'Select Shop')}
                       </span>
                     </div>
                   </div>
                 </div>
                 <select
-                  value={selectedStoreId?.toString() || ''}
+                  value={selectedStoreId === null ? '' : selectedStoreId.toString()}
                   onChange={(e) => {
-                    const storeId = parseInt(e.target.value);
-                    setSelectedStoreId(storeId);
+                    const value = e.target.value;
+                    setSelectedStoreId(value === '' ? null : parseInt(value, 10));
                   }}
                   className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10 appearance-none"
                 >
+                  <option value="">All Shops</option>
                   {stores.map((store: any) => (
                     <option key={store.id} value={store.id.toString()}>
                       {store.name}

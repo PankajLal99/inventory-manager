@@ -271,7 +271,7 @@ export default function Invoices() {
   });
   const [selectedStoreId, setSelectedStoreId] = useState<number | null>(() => {
     const storeParam = searchParams.get('store');
-    if (!storeParam) return persistedListStateRef.current?.selectedStoreId ?? null;
+    if (!storeParam) return null;
     const parsed = parseInt(storeParam, 10);
     return Number.isNaN(parsed) ? null : parsed;
   });
@@ -539,7 +539,7 @@ export default function Invoices() {
           icon={FileText}
         />
         <div className="w-full sm:w-auto flex items-center gap-3">
-          {/* Store selector: Admin gets "All" + stores; non-Admin gets stores only */}
+          {/* Store selector always starts at all authorized shops. */}
           {stores.length > 0 && (
             <div className="w-full sm:w-auto">
               <div className="relative group">
@@ -550,7 +550,7 @@ export default function Invoices() {
                     </div>
                     <div className="flex-1 min-w-0">
                       <span className="text-sm sm:text-base font-semibold text-gray-900 truncate block">
-                        {selectedStoreId === null ? 'All' : (currentStore?.name || 'Select Store')}
+                        {selectedStoreId === null ? 'All Shops' : (currentStore?.name || 'Select Shop')}
                       </span>
                     </div>
                     <ChevronDown className="h-4 w-4 sm:h-5 sm:w-5 text-gray-400 group-hover:text-blue-600 transition-colors flex-shrink-0" />
@@ -565,7 +565,7 @@ export default function Invoices() {
                   }}
                   className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10 appearance-none"
                 >
-                  <option value="">All</option>
+                  <option value="">All Shops</option>
                   {stores.map((store: any) => (
                     <option key={store.id} value={store.id.toString()}>
                       {store.name}
