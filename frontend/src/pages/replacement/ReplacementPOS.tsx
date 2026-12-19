@@ -2,6 +2,11 @@ import { useMemo, useState, useRef, useCallback, useEffect } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { posApi, customersApi } from '../../lib/api';
+import {
+  clearReplacementDraft,
+  loadReplacementDraft,
+  saveReplacementDraft,
+} from '../../lib/replacementDraftStorage';
 import { formatAppDate, formatNumber } from '../../lib/utils';
 import ProductName from '../../components/ProductName';
 import Button from '../../components/ui/Button';
@@ -30,6 +35,10 @@ import {
 type LookupLine = {
   original_invoice_item_id: number;
   original_invoice_number: string;
+  product_purchase_date?: string | null;
+  original_sold_date?: string | null;
+  original_purchase_date?: string | null;
+  original_purchase_cost?: string | null;
   store_id?: number | null;
   store_name?: string | null;
   customer_id: number | null;
@@ -77,37 +86,62 @@ function normalizeReplacementBarcode(raw: string, strict: boolean): string {
   return v;
 }
 
-function codesDiffer(a: string | null | undefined, b: string | null | undefined): boolean {
-  const x = (a ?? '').trim().toUpperCase();
-  const y = (b ?? '').trim().toUpperCase();
-  return Boolean(x && y && x !== y);
-}
-
 function acceptedUnitForLine(row: BasketRow): number {
   const a = parseFloat(String(row.accepted_return_price ?? '').trim());
   return Number.isFinite(a) && a > 0 ? a : 0;
 }
 
+const REPLACEMENT_POS_DRAFT_KEY = 'replacement_pos_draft_v1';
+
+type ReplacementPosDraft = {
+  selectedCustomer?: SelectedCustomer | null;
+  mode?: 'instant' | 'pending';
+  replacementDate?: string;
+  settlementType?: 'cash' | 'upi' | 'mixed' | 'credit';
+  cashAmount?: string;
+  upiAmount?: string;
+  basket?: BasketRow[];
+};
+
 export default function ReplacementPOS() {
   const navigate = useNavigate();
-  const [selectedCustomer, setSelectedCustomer] = useState<SelectedCustomer | null>(null);
+  const initialDraft = useMemo(
+    () => loadReplacementDraft<ReplacementPosDraft>(REPLACEMENT_POS_DRAFT_KEY),
+    []
+  );
+  const [selectedCustomer, setSelectedCustomer] = useState<SelectedCustomer | null>(
+    () => initialDraft?.selectedCustomer ?? null
+  );
   const [customerSearch, setCustomerSearch] = useState('');
   const [customerSearchSelectedIndex, setCustomerSearchSelectedIndex] = useState(-1);
-  const [mode, setMode] = useState<'instant' | 'pending'>('pending');
-  const [replacementDate, setReplacementDate] = useState<string>(() => todayYmd());
-  const [settlementType, setSettlementType] = useState<'cash' | 'upi' | 'mixed' | 'credit'>('cash');
-  const [cashAmount, setCashAmount] = useState('');
-  const [upiAmount, setUpiAmount] = useState('');
+  const [mode, setMode] = useState<'instant' | 'pending'>(
+    () => (initialDraft?.mode === 'instant' || initialDraft?.mode === 'pending' ? initialDraft.mode : 'pending')
+  );
+  const [replacementDate, setReplacementDate] = useState<string>(
+    () => initialDraft?.replacementDate || todayYmd()
+  );
+  const [settlementType, setSettlementType] = useState<'cash' | 'upi' | 'mixed' | 'credit'>(
+    () =>
+      initialDraft?.settlementType && ['cash', 'upi', 'mixed', 'credit'].includes(initialDraft.settlementType)
+        ? initialDraft.settlementType
+        : 'cash'
+  );
+  const [cashAmount, setCashAmount] = useState(() => initialDraft?.cashAmount ?? '');
+  const [upiAmount, setUpiAmount] = useState(() => initialDraft?.upiAmount ?? '');
   const [barcodeInput, setBarcodeInput] = useState('');
   const [barcodeStatus, setBarcodeStatus] = useState<'idle' | 'success' | 'error'>('idle');
   const [barcodeMessage, setBarcodeMessage] = useState('');
   const [strictStickerMode, setStrictStickerMode] = useState(true);
   const [showScanner, setShowScanner] = useState(false);
-  const [basket, setBasket] = useState<BasketRow[]>([]);
+  const [basket, setBasket] = useState<BasketRow[]>(
+    () => (Array.isArray(initialDraft?.basket) ? initialDraft.basket : [])
+  );
   const [ambiguousMatches, setAmbiguousMatches] = useState<LookupLine[] | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [now, setNow] = useState(() => new Date());
   const barcodeInputRef = useRef<HTMLInputElement>(null);
+  const customerInputRef = useRef<HTMLInputElement>(null);
+  const customerManuallyChosenRef = useRef(false);
   /** Last barcode / short code sent to lookup (used when resolving ambiguous matches). */
   const lastLookupInputRef = useRef<string>('');
 
@@ -125,6 +159,22 @@ export default function ReplacementPOS() {
   useEffect(() => {
     barcodeInputRef.current?.focus();
   }, []);
+
+  useEffect(() => {
+    if (basket.length === 0 && !selectedCustomer) {
+      clearReplacementDraft(REPLACEMENT_POS_DRAFT_KEY);
+      return;
+    }
+    saveReplacementDraft<ReplacementPosDraft>(REPLACEMENT_POS_DRAFT_KEY, {
+      selectedCustomer,
+      mode,
+      replacementDate,
+      settlementType,
+      cashAmount,
+      upiAmount,
+      basket,
+    });
+  }, [basket, selectedCustomer, mode, replacementDate, settlementType, cashAmount, upiAmount]);
 
   const { data: customersResults } = useQuery({
     queryKey: ['customers-search', customerSearch],
@@ -163,10 +213,61 @@ export default function ReplacementPOS() {
 
   const totalQty = useMemo(() => basket.reduce((s, r) => s + basketLineQty(r), 0), [basket]);
 
+  const totalOriginalSold = useMemo(
+    () =>
+      basket.reduce((s, r) => {
+        const sold = parseFloat(r.sold_unit_price || '0') || 0;
+        return s + sold * basketLineQty(r);
+      }, 0),
+    [basket]
+  );
+
+  const totalOriginalCost = useMemo(
+    () =>
+      basket.reduce((s, r) => {
+        const cost = parseFloat(r.original_purchase_cost || '0');
+        return s + (Number.isFinite(cost) && cost > 0 ? cost * basketLineQty(r) : 0);
+      }, 0),
+    [basket]
+  );
+
+  const hasKnownOriginalCost = useMemo(
+    () => basket.some((r) => {
+      const cost = parseFloat(r.original_purchase_cost || '0');
+      return Number.isFinite(cost) && cost > 0;
+    }),
+    [basket]
+  );
+
   const totalAcceptedCredit = useMemo(
     () => basket.reduce((s, r) => s + acceptedUnitForLine(r) * basketLineQty(r), 0),
     [basket]
   );
+
+  const totalExtraMargin = useMemo(
+    () =>
+      basket.reduce((s, r) => {
+        const acc = acceptedUnitForLine(r);
+        if (acc <= 0) return s;
+        const sold = parseFloat(r.sold_unit_price || '0') || 0;
+        return s + Math.max(0, sold - acc) * basketLineQty(r);
+      }, 0),
+    [basket]
+  );
+
+  const originalBuyerNames = useMemo(() => {
+    const names = Array.from(
+      new Set(basket.map((r) => (r.customer_name || '').trim()).filter(Boolean))
+    );
+    return names;
+  }, [basket]);
+
+  const isCrossCustomerReturn = useMemo(() => {
+    if (!selectedCustomer || basket.length === 0) return false;
+    return basket.some(
+      (r) => r.customer_id != null && r.customer_id !== selectedCustomer.id
+    );
+  }, [basket, selectedCustomer]);
 
   const addLineFromLookup = useCallback((line: LookupLine, lookupInput?: string | null) => {
     if (!line?.original_invoice_item_id) {
@@ -198,12 +299,6 @@ export default function ReplacementPOS() {
         setBarcodeMessage('');
       }, 1500);
       return;
-    }
-    if (line.customer_id) {
-      setSelectedCustomer({
-        id: line.customer_id,
-        name: line.customer_name || `Customer #${line.customer_id}`,
-      });
     }
     setAmbiguousMatches(null);
     setBarcodeInput('');
@@ -247,6 +342,7 @@ export default function ReplacementPOS() {
     mutationFn: async (payload: Parameters<typeof posApi.replacement.replacementPos.create>[0]) =>
       (await posApi.replacement.replacementPos.create(payload)).data,
     onSuccess: (inv) => {
+      clearReplacementDraft(REPLACEMENT_POS_DRAFT_KEY);
       showToast(mode === 'instant' ? 'Return finalized' : 'Draft saved');
       navigate(`/invoices/${inv.id}`);
     },
@@ -278,6 +374,11 @@ export default function ReplacementPOS() {
     }
     if (!basket.length) {
       showToast('Add at least one line item', 'error');
+      return;
+    }
+    if (!selectedCustomer?.id) {
+      showToast('Please select a customer in "Brought By / Ledger to Reduce" before continuing.', 'error');
+      customerInputRef.current?.focus();
       return;
     }
     for (const row of basket) {
@@ -343,6 +444,8 @@ export default function ReplacementPOS() {
     if (!basket.length) return;
     if (window.confirm('Clear all return line items from this list?')) {
       setBasket([]);
+      setSelectedCustomer(null);
+      clearReplacementDraft(REPLACEMENT_POS_DRAFT_KEY);
     }
   };
 
@@ -402,12 +505,67 @@ export default function ReplacementPOS() {
         <div className="lg:col-span-2 space-y-3 sm:space-y-4">
           <div className="bg-white rounded-2xl shadow p-4 sm:p-5">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
-              <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2.5">
-                  <User className="h-4 w-4 inline mr-1.5" />
-                  Customer
-                  <span className="ml-2 text-xs font-normal text-gray-500">(optional override)</span>
-                </label>
+              <div className="space-y-3">
+                {/* Field 1: Bought By (Original Customer from scanned invoice) */}
+                <div>
+                  <label className="block text-xs font-semibold text-gray-600 uppercase tracking-wide mb-1.5">
+                    <User className="h-3.5 w-3.5 inline mr-1" />
+                    Bought By (Original Customer)
+                  </label>
+                  <div className="w-full min-h-[42px] px-3 py-2 rounded-lg border-2 border-gray-200 bg-gray-50 flex flex-wrap items-center gap-1.5 text-sm">
+                    {originalBuyerNames.length > 0 ? (
+                      originalBuyerNames.map((name) => (
+                        <span
+                          key={name}
+                          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-white border border-gray-300 text-gray-800 font-semibold text-xs"
+                        >
+                          <User className="h-3.5 w-3.5 text-gray-500" />
+                          {name}
+                        </span>
+                      ))
+                    ) : (
+                      <span className="text-gray-400 text-xs">Auto-filled when you scan a sold barcode</span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Field 2: Brought By / Returning Customer (Whose Ledger to Reduce) */}
+                <div>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide">
+                    <User className="h-3.5 w-3.5 inline mr-1 text-indigo-600" />
+                    Brought By / Ledger to Reduce <span className="text-red-500">*</span>
+                  </label>
+                  {selectedCustomer && !customerSearch ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        customerManuallyChosenRef.current = true;
+                        setSelectedCustomer(null);
+                        setCustomerSearch('');
+                        setTimeout(() => customerInputRef.current?.focus(), 0);
+                      }}
+                      className="text-xs font-semibold text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-2 py-0.5 rounded-md transition-colors shrink-0"
+                    >
+                      Change
+                    </button>
+                  ) : basket.length > 0 && basket[0]?.customer_id && !customerWarning ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        customerManuallyChosenRef.current = true;
+                        setSelectedCustomer({
+                          id: basket[0].customer_id!,
+                          name: basket[0].customer_name || `Customer #${basket[0].customer_id}`,
+                        });
+                        setCustomerSearch('');
+                      }}
+                      className="text-xs font-semibold text-blue-700 hover:text-blue-900 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2 py-0.5 rounded-md transition-colors shrink-0"
+                    >
+                      Same as Bought By
+                    </button>
+                  ) : null}
+                </div>
                 <div className="relative">
                   {selectedCustomer && !customerSearch && (
                     <div className="absolute left-3 top-1/2 -translate-y-1/2 z-10 flex items-center pointer-events-none">
@@ -421,10 +579,12 @@ export default function ReplacementPOS() {
                           onClick={(e) => {
                             e.stopPropagation();
                             e.preventDefault();
+                            customerManuallyChosenRef.current = true;
                             setSelectedCustomer(null);
+                            setTimeout(() => customerInputRef.current?.focus(), 0);
                           }}
                           className="ml-1 p-0.5 rounded hover:bg-blue-200 text-blue-700 hover:text-blue-900 transition-colors flex-shrink-0"
-                          title="Remove customer"
+                          title="Change customer whose ledger to reduce"
                         >
                           <X className="h-4 w-4" />
                         </button>
@@ -432,12 +592,18 @@ export default function ReplacementPOS() {
                     </div>
                   )}
                   <Input
-                    placeholder={selectedCustomer && !customerSearch ? '' : 'Search customer by name or phone...'}
+                    ref={customerInputRef}
+                    placeholder={
+                      selectedCustomer && !customerSearch
+                        ? ''
+                        : 'Type customer name (e.g. PANKAJ) whose ledger to reduce...'
+                    }
                     value={customerSearch}
                     onChange={(e) => {
                       setCustomerSearch(e.target.value);
                       setCustomerSearchSelectedIndex(-1);
                       if (e.target.value.trim() && selectedCustomer) {
+                        customerManuallyChosenRef.current = true;
                         setSelectedCustomer(null);
                       }
                     }}
@@ -446,6 +612,7 @@ export default function ReplacementPOS() {
                         e.preventDefault();
                         if (customersList.length > 0 && customerSearchSelectedIndex >= 0) {
                           const c = customersList[customerSearchSelectedIndex];
+                          customerManuallyChosenRef.current = true;
                           setSelectedCustomer({
                             id: c.id,
                             name: c.name,
@@ -479,6 +646,7 @@ export default function ReplacementPOS() {
                             key={customer.id}
                             type="button"
                             onClick={() => {
+                              customerManuallyChosenRef.current = true;
                               setSelectedCustomer({
                                 id: customer.id,
                                 name: customer.name,
@@ -507,8 +675,13 @@ export default function ReplacementPOS() {
                     </div>
                   )}
                 </div>
-                <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mt-3 mb-1.5">
-                  Replacement date
+                <p className="mt-1.5 text-[11px] text-gray-500">
+                  Required: select the customer whose ledger should be reduced (same as <strong>Bought By</strong> or another customer like PANKAJ).
+                </p>
+                </div>
+                <div>
+                <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1.5">
+                  Replacement Date (When is replacement of?)
                 </label>
                 <Input
                   type="date"
@@ -516,6 +689,14 @@ export default function ReplacementPOS() {
                   onChange={(e) => setReplacementDate(e.target.value)}
                   className="w-full h-11 text-sm font-semibold py-2.5 px-3 border-2 rounded-lg"
                 />
+                {isCrossCustomerReturn && originalBuyerNames.length > 0 && (
+                  <div className="mt-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs text-indigo-900">
+                    <strong>Cross-Customer Return:</strong> Bought by{' '}
+                    <span className="font-semibold">{originalBuyerNames.join(', ')}</span> &rarr; Brought by / Ledger reduced for{' '}
+                    <span className="font-semibold">{selectedCustomer?.name}</span>.
+                  </div>
+                )}
+                </div>
               </div>
 
               <div>
@@ -552,14 +733,10 @@ export default function ReplacementPOS() {
                       <option value="mixed">CASH + UPI</option>
                     </Select>
                     <p className="mt-2 text-xs text-gray-600 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
-                      Instant finalize writes one <span className="font-semibold">ledger credit</span> on the customer for
-                      the return total (store credit balance goes <span className="font-semibold">up</span>). The entry
-                      description states settlement as <span className="font-mono">CASH</span>, <span className="font-mono">UPI</span>,{' '}
-                      <span className="font-mono">MIXED</span> (cash and UPI amounts on the entry), or{' '}
-                      <span className="font-mono">CREDIT</span> (customer account). No new invoice payment rows are added
-                      for this settlement (ledger carries it). If a pending return had partial invoice payments, clearing
-                      it from the invoice removes those rows so totals stay aligned; you can log or backfill payments
-                      separately if needed.
+                      <strong>CASH:</strong> Deducted from Dashboard Cash on the chosen Replacement Date (not added to Ledger).{' '}
+                      <strong>UPI:</strong> Deducted from Dashboard UPI only.{' '}
+                      <strong>CASH + UPI:</strong> Deducted from Dashboard Cash &amp; UPI split amounts.{' '}
+                      <strong>CREDIT:</strong> Posted directly to the selected customer&apos;s Ledger Book.
                     </p>
                     {settlementType === 'mixed' && (
                       <div className="space-y-2 bg-blue-50 border border-blue-200 rounded-lg p-3">
@@ -757,10 +934,12 @@ export default function ReplacementPOS() {
                 <p className="text-sm text-gray-500">Scan sold barcodes to add return line items</p>
               </div>
             ) : (
-              <div className="space-y-3">
+              <div className="border rounded-xl divide-y divide-gray-200 overflow-hidden">
                 {basket.map((row) => {
                   const qty = basketLineQty(row);
                   const unitSold = parseFloat(row.sold_unit_price || '0') || 0;
+                  const unitCostRaw = parseFloat(row.original_purchase_cost || '');
+                  const hasUnitCost = Number.isFinite(unitCostRaw) && unitCostRaw > 0;
                   const acceptedRaw = String(row.accepted_return_price ?? '').trim();
                   const acceptedParsed = parseFloat(acceptedRaw);
                   const acceptedTooHigh =
@@ -769,70 +948,93 @@ export default function ReplacementPOS() {
                     acceptedParsed > 0 &&
                     unitSold > 0 &&
                     acceptedParsed > unitSold;
+                  const extraLine =
+                    Number.isFinite(acceptedParsed) && acceptedParsed > 0 && unitSold >= acceptedParsed
+                      ? (unitSold - acceptedParsed) * qty
+                      : null;
+
                   return (
                     <div
                       key={row.original_invoice_item_id}
-                      className="bg-white border border-gray-300 rounded-lg p-3 shadow-sm hover:shadow-md transition-all"
+                      className="p-4 bg-white hover:bg-blue-50/20 transition-colors"
                     >
-                      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                      <div className="flex flex-col xl:flex-row xl:items-start justify-between gap-3">
                         <div className="flex-1 min-w-0">
-                          <ProductName as="h3"
-                            className="font-semibold text-sm text-gray-900 break-words"
-                            
-                           name={row.product_name} />
-                          {(row.lookup_input ||
-                            row.sold_barcode_value ||
-                            row.barcode_short ||
-                            row.barcode_full) && (
-                            <div className="mt-1 space-y-0.5 text-xs text-gray-600">
-                              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                                <Barcode className="h-3.5 w-3.5 shrink-0 text-gray-400" />
-                                {row.lookup_input ? (
-                                  <>
-                                    <span className="text-gray-500">Searched</span>
-                                    <span className="font-mono font-semibold text-gray-900">{row.lookup_input}</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <span className="text-gray-500">Sticker</span>
-                                    <span className="font-mono font-semibold text-gray-900">
-                                      {row.sold_barcode_value || row.barcode_short || row.barcode_full || '—'}
-                                    </span>
-                                  </>
-                                )}
-                                {row.lookup_input &&
-                                  row.sold_barcode_value &&
-                                  codesDiffer(row.lookup_input, row.sold_barcode_value) && (
-                                    <>
-                                      <span className="text-gray-400">·</span>
-                                      <span className="text-gray-500">On invoice</span>
-                                      <span className="font-mono text-gray-800">{row.sold_barcode_value}</span>
-                                    </>
-                                  )}
-                              </div>
-                            </div>
-                          )}
-                          <p className="text-xs text-gray-500 mt-0.5">
-                            {row.store_name ? (
-                              <>
-                                <span className="inline-flex items-center gap-0.5 font-medium text-gray-600">
-                                  <Store className="h-3 w-3" />
-                                  {row.store_name}
-                                </span>
-                                <span> · </span>
-                              </>
-                            ) : null}
-                            Invoice {row.original_invoice_number} · Sold ₹{formatNumber(parseFloat(row.sold_unit_price || '0'))} · Qty{' '}
-                            {formatNumber(qty, 3)}
-                          </p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <ProductName
+                              as="div"
+                              className="font-bold text-sm text-gray-900 leading-snug"
+                              name={row.product_name}
+                            />
+                            {qty !== 1 && (
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                                Qty: {formatNumber(qty, 3)}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+                            <span className="inline-flex items-center gap-1 font-mono font-semibold bg-white text-gray-800 border border-gray-200 px-2 py-0.5 rounded-md shadow-2xs">
+                              <Barcode className="h-3 w-3 text-gray-400" />
+                              {row.lookup_input || row.sold_barcode_value || row.barcode_short || row.barcode_full || '—'}
+                            </span>
+                            <span className="font-mono text-gray-600 bg-white border border-gray-200 px-2 py-0.5 rounded-md">
+                              {row.original_invoice_number}
+                            </span>
+                            {row.product_purchase_date && (
+                              <span className="inline-flex items-center gap-1 bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md">
+                                <span className="text-slate-500">Purchased</span>
+                                <strong className="font-semibold text-slate-900">
+                                  {formatAppDate(row.product_purchase_date, { includeTime: false, empty: '' })}
+                                </strong>
+                              </span>
+                            )}
+                            {(row.original_sold_date || row.original_purchase_date) && (
+                              <span className="inline-flex items-center gap-1 bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md">
+                                <span className="text-slate-500">Sold</span>
+                                <strong className="font-semibold text-slate-900">
+                                  {formatAppDate(row.original_sold_date || row.original_purchase_date, { includeTime: false, empty: '' })}
+                                </strong>
+                              </span>
+                            )}
+                            {row.customer_name && (
+                              <span className="inline-flex items-center gap-1 bg-indigo-50 text-indigo-800 border border-indigo-100 px-2 py-0.5 rounded-md">
+                                <span className="text-indigo-500">Buyer</span>
+                                <strong className="font-semibold">{row.customer_name}</strong>
+                              </span>
+                            )}
+                          </div>
                         </div>
-                        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+
+                        <div className="flex flex-wrap items-stretch gap-2 shrink-0">
+                          <div className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-right min-w-[82px] flex flex-col justify-center">
+                            <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">Orig. Cost</span>
+                            <span className="text-sm font-bold text-gray-800">
+                              {hasUnitCost ? `₹${formatNumber(unitCostRaw)}` : '—'}
+                            </span>
+                          </div>
+
+                          <div className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-right min-w-[90px] flex flex-col justify-center">
+                            <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">Sold Price</span>
+                            <span className="text-sm font-bold text-gray-900">₹{formatNumber(unitSold)}</span>
+                            {hasUnitCost && unitSold > 0 && (
+                              <span className="text-[10px] font-medium text-emerald-700 leading-tight">
+                                Margin ₹{formatNumber(unitSold - unitCostRaw)}
+                              </span>
+                            )}
+                          </div>
+
                           <div
-                            className={`flex items-center gap-2 shrink-0 rounded-md px-1 py-0.5 -mx-1 ${
-                              row.return_tag == null ? 'ring-1 ring-amber-300/80 bg-amber-50/50' : ''
+                            className={`flex flex-col items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 min-w-[92px] ${
+                              row.return_tag == null
+                                ? 'ring-1 ring-amber-300 bg-amber-50'
+                                : row.return_tag === 'defective'
+                                ? 'border border-red-200 bg-red-50/70'
+                                : row.return_tag === 'returned'
+                                ? 'border border-emerald-200 bg-emerald-50/70'
+                                : 'border border-yellow-200 bg-yellow-50/70'
                             }`}
                           >
-                            <span className="text-[10px] font-semibold text-gray-500 uppercase whitespace-nowrap">Tag</span>
                             <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
@@ -888,33 +1090,40 @@ export default function ReplacementPOS() {
                                 }`}
                                 title="Unknown"
                               />
-                              <span
-                                className={`text-[10px] font-bold capitalize min-w-[3.75rem] ${
-                                  row.return_tag == null ? 'text-amber-800' : 'text-gray-600'
-                                }`}
-                              >
-                                {row.return_tag ?? 'select'}
-                              </span>
                             </div>
+                            <span
+                              className={`text-[10px] font-bold uppercase tracking-wide ${
+                                row.return_tag == null
+                                  ? 'text-amber-800'
+                                  : row.return_tag === 'defective'
+                                  ? 'text-red-700'
+                                  : row.return_tag === 'returned'
+                                  ? 'text-emerald-700'
+                                  : 'text-yellow-800'
+                              }`}
+                            >
+                              {row.return_tag ?? 'Select tag'}
+                            </span>
                           </div>
-                          <div className="flex-1 sm:w-32 min-w-[7rem]">
-                            <label className="block text-[10px] font-semibold text-gray-500 uppercase mb-0.5">
+
+                          <div className="rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 w-[132px] flex flex-col justify-center">
+                            <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-400 mb-0.5 text-right">
                               Accepted (₹)
-                            </label>
+                            </span>
                             <div className="relative">
-                              <span className="absolute left-2 top-1/2 -translate-y-1/2 text-gray-500 text-xs font-medium">₹</span>
+                              <span className="absolute left-2 top-1/2 -translate-y-1/2 text-gray-500 text-xs font-semibold">₹</span>
                               <Input
                                 type="number"
                                 step="0.01"
                                 min="0"
-                                placeholder=""
+                                placeholder="0"
                                 title={`Required per line: greater than 0, not above sold ₹${formatNumber(unitSold)}`}
-                                className={`w-full pl-6 pr-2 py-1.5 text-xs font-semibold border-2 rounded-md h-10 ${
+                                className={`w-full pl-5 pr-2 py-1 text-sm font-bold border rounded-md h-8 text-right ${
                                   acceptedTooHigh
                                     ? 'bg-red-50 border-red-400 ring-1 ring-red-200'
                                     : mode === 'pending'
-                                      ? 'bg-white'
-                                      : 'bg-amber-50/40 border-amber-200'
+                                      ? 'bg-white border-gray-300'
+                                      : 'bg-amber-50/40 border-amber-300'
                                 }`}
                                 value={row.accepted_return_price}
                                 onChange={(e) => {
@@ -929,34 +1138,31 @@ export default function ReplacementPOS() {
                                 }}
                               />
                             </div>
-                            {unitSold > 0 && (
-                              <p
-                                className={`text-[10px] mt-0.5 leading-tight ${
-                                  acceptedTooHigh ? 'text-red-600 font-medium' : 'text-gray-500'
-                                }`}
-                              >
-                                {acceptedTooHigh
-                                  ? `Cannot exceed sold ₹${formatNumber(unitSold)}`
-                                  : `≤ sold ₹${formatNumber(unitSold)} · required`}
-                              </p>
+                            {acceptedTooHigh ? (
+                              <span className="text-[10px] text-red-600 font-semibold mt-0.5 text-right">
+                                Max ₹{formatNumber(unitSold)}
+                              </span>
+                            ) : extraLine !== null ? (
+                              <span className="text-[10px] font-semibold text-emerald-700 mt-0.5 text-right">
+                                Extra: +₹{formatNumber(extraLine)}
+                              </span>
+                            ) : (
+                              <span className="text-[10px] text-gray-400 mt-0.5 text-right">
+                                ≤ ₹{formatNumber(unitSold)}
+                              </span>
                             )}
                           </div>
-                          <div className="flex items-end gap-2">
-                            <div className="px-2 py-1.5 bg-gray-50 border border-gray-200 rounded-md min-w-[4.5rem] text-center">
-                              <span className="text-[10px] font-semibold text-gray-500 uppercase block">Sold price</span>
-                              <span className="text-xs font-bold text-gray-900">₹{formatNumber(unitSold)}</span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setBasket((prev) => prev.filter((b) => b.original_invoice_item_id !== row.original_invoice_item_id))
-                              }
-                              className="p-1.5 rounded-md text-red-600 bg-red-50 border border-red-200 hover:bg-red-100 transition-all mb-0.5"
-                              title="Remove line"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setBasket((prev) => prev.filter((b) => b.original_invoice_item_id !== row.original_invoice_item_id))
+                            }
+                            className="px-2.5 rounded-lg text-red-600 bg-red-50 border border-red-200 hover:bg-red-100 transition-all flex items-center justify-center"
+                            title="Remove line"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
                         </div>
                       </div>
                     </div>
@@ -989,13 +1195,13 @@ export default function ReplacementPOS() {
           )}
 
           <div className="bg-white rounded-2xl shadow-lg border border-gray-100 p-6 lg:sticky lg:top-4">
-            <div className="flex items-center gap-2 mb-6 pb-4 border-b border-gray-200">
+            <div className="flex items-center gap-2 mb-5 pb-4 border-b border-gray-200">
               <FileText className="h-5 w-5 text-blue-600" />
-              <h2 className="text-xl font-bold text-gray-900">Return summary</h2>
+              <h2 className="text-xl font-bold text-gray-900">Return Summary &amp; Bifurcation</h2>
             </div>
-            <div className="space-y-3 mb-6">
+            <div className="space-y-2.5 mb-5">
               {derivedStoreLabel && (
-                <div className="flex justify-between items-start gap-2 py-2 border-b border-gray-100">
+                <div className="flex justify-between items-start gap-2 py-1.5 border-b border-gray-100">
                   <span className="text-sm font-medium text-gray-600 inline-flex items-center gap-1.5 shrink-0">
                     <Store className="h-4 w-4 text-blue-600" />
                     Store
@@ -1003,18 +1209,72 @@ export default function ReplacementPOS() {
                   <span className="text-sm font-semibold text-gray-900 text-right">{derivedStoreLabel}</span>
                 </div>
               )}
-              <div className="flex justify-between items-center py-2">
-                <span className="text-sm font-medium text-gray-600">Line items</span>
-                <span className="text-sm font-semibold text-gray-900">{basket.length}</span>
+              <div className="flex justify-between items-center py-1">
+                <span className="text-sm font-medium text-gray-600">Line items / Total Qty</span>
+                <span className="text-sm font-semibold text-gray-900">
+                  {basket.length} {basket.length === 1 ? 'line' : 'lines'} · {formatNumber(totalQty, 3)} Pcs
+                </span>
               </div>
-              <div className="flex justify-between items-center py-2">
-                <span className="text-sm font-medium text-gray-600">Total quantity</span>
-                <span className="text-sm font-semibold text-gray-900">{formatNumber(totalQty, 3)}</span>
+              <div className="flex justify-between items-center py-1">
+                <span className="text-sm font-medium text-gray-600">Replacement Date</span>
+                <span className="text-sm font-semibold text-gray-900">
+                  {replacementDate ? formatAppDate(replacementDate, { empty: replacementDate }) : '—'}
+                </span>
               </div>
-              <div className="flex justify-between items-center py-2 border-t border-gray-100 pt-3">
-                <span className="text-sm font-medium text-gray-600">Accepted credit total</span>
-                <span className="text-lg font-bold text-blue-700">₹{formatNumber(totalAcceptedCredit)}</span>
+              {originalBuyerNames.length > 0 && (
+                <div className="flex justify-between items-start gap-2 py-1">
+                  <span className="text-sm font-medium text-gray-600 shrink-0">Original Buyer</span>
+                  <span className="text-sm font-semibold text-gray-900 text-right">{originalBuyerNames.join(', ')}</span>
+                </div>
+              )}
+              {selectedCustomer && (
+                <div className="flex justify-between items-start gap-2 py-1">
+                  <span className="text-sm font-medium text-gray-600 shrink-0">Ledger Reduced For</span>
+                  <span className="text-sm font-semibold text-indigo-700 text-right">{selectedCustomer.name}</span>
+                </div>
+              )}
+
+              <div className="border-t border-gray-200 pt-3 mt-2 space-y-2">
+                <div className="flex justify-between items-center">
+                  <span className="text-sm font-medium text-gray-600">Original Price (Purchase Cost)</span>
+                  <span className="text-sm font-semibold text-gray-800">
+                    {hasKnownOriginalCost ? `₹${formatNumber(totalOriginalCost)}` : '—'}
+                  </span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-sm font-medium text-gray-600">Sold Price Total</span>
+                  <span className="text-sm font-semibold text-gray-900">₹{formatNumber(totalOriginalSold)}</span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-sm font-medium text-gray-600">Accepted Credit (Ledger)</span>
+                  <span className="text-lg font-bold text-blue-700">₹{formatNumber(totalAcceptedCredit)}</span>
+                </div>
+                <div className="flex justify-between items-center bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
+                  <span className="text-xs font-semibold text-emerald-900">Extra Kept (Replacement Profit)</span>
+                  <span className="text-base font-bold text-emerald-700">+₹{formatNumber(totalExtraMargin)}</span>
+                </div>
               </div>
+
+              {basket.length > 0 && totalAcceptedCredit > 0 && (
+                <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 text-xs text-slate-700 leading-relaxed">
+                  <div className="font-semibold text-slate-900 mb-1">How this is calculated:</div>
+                  <div>
+                    Sold <strong>₹{formatNumber(totalOriginalSold)}</strong> &minus; Accepted{' '}
+                    <strong>₹{formatNumber(totalAcceptedCredit)}</strong> ={' '}
+                    <strong className="text-emerald-700">₹{formatNumber(totalExtraMargin)} extra</strong> goes to Invoices &amp; Dashboard Replacement Profit.{' '}
+                    {selectedCustomer
+                      ? `₹${formatNumber(totalAcceptedCredit)} is reduced in ${selectedCustomer.name}'s ledger.`
+                      : ''}
+                  </div>
+                </div>
+              )}
+
+              {basket.length > 0 && !selectedCustomer && (
+                <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 font-medium">
+                  Select a customer in <strong>Brought By / Ledger to Reduce</strong> before finalizing.
+                </p>
+              )}
+
               {basket.length > 0 && !allLinesHaveReturnTag && (
                 <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
                   Choose a return tag for each line (green, red, or yellow) before you can complete this return.
@@ -1025,7 +1285,7 @@ export default function ReplacementPOS() {
               variant="primary"
               className="w-full h-11 text-sm font-semibold"
               onClick={submitCreate}
-              disabled={createMutation.isPending || !basket.length || storeWarning || !allLinesHaveReturnTag}
+              disabled={createMutation.isPending || !basket.length || !selectedCustomer || storeWarning || !allLinesHaveReturnTag}
             >
               {createMutation.isPending ? 'Working…' : mode === 'instant' ? 'Create & finalize' : 'Create draft'}
             </Button>

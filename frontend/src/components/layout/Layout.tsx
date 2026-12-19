@@ -661,7 +661,14 @@ export default function Layout() {
                     <p className="text-sm font-medium text-gray-900">
                       {auth.getUser()?.username || 'User'}
                     </p>
-                    <p className="text-xs text-gray-500">Admin</p>
+                    <p className="text-xs text-gray-500">
+                      {(() => {
+                        const u = auth.getUser();
+                        const groups = Array.isArray(u?.groups) ? u.groups.filter(Boolean) : [];
+                        if (groups.length > 0) return groups[0];
+                        return u?.is_superuser ? 'Admin' : 'Staff';
+                      })()}
+                    </p>
                   </div>
                   <ChevronDown
                     className={`h-4 w-4 text-gray-500 transition-transform duration-200 ${userMenuOpen ? 'rotate-180' : ''

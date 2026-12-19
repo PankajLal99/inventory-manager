@@ -489,6 +489,8 @@ export default function Invoices() {
     replacementProfitSummary?.non_overlapping_profit ?? replacementProfitSummary?.replacement_profit
   );
   const replacementItemsCount = Number(replacementProfitSummary?.items_count || 0);
+  const exchangeProfitTotal = parseAmount(replacementProfitSummary?.exchange_profit_total);
+  const exchangeItemsCount = Number(replacementProfitSummary?.exchange_items_count || 0);
   const combinedProfit = paidDifference + creditDifference + replacementNonOverlappingProfit;
 
   const buildInvoiceDetailPath = (invoiceId: number) => {
@@ -738,6 +740,62 @@ export default function Invoices() {
               }}
             />
           </div>
+          {(search.trim() || invoiceTypeFilter || showReplacement || emojiFilter || (dateFrom || dateTo)) && (
+            <div className="lg:col-span-4 flex flex-wrap items-center gap-2 pt-2 border-t border-gray-100 text-xs">
+              <span className="font-semibold text-gray-500 uppercase tracking-wide">Active:</span>
+              {search.trim() && (
+                <button
+                  type="button"
+                  onClick={() => { setCurrentPage(1); setSearch(''); }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-blue-50 text-blue-800 border border-blue-200 hover:bg-blue-100"
+                >
+                  Search: {search.trim()} ×
+                </button>
+              )}
+              {invoiceTypeFilter && (
+                <button
+                  type="button"
+                  onClick={() => { setCurrentPage(1); setInvoiceTypeFilter(''); }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-blue-50 text-blue-800 border border-blue-200 hover:bg-blue-100"
+                >
+                  Type: {getInvoiceTypeLabel(invoiceTypeFilter)} ×
+                </button>
+              )}
+              {showReplacement && (
+                <button
+                  type="button"
+                  onClick={() => { setCurrentPage(1); setShowReplacement(false); }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100"
+                >
+                  Replacement Only ×
+                </button>
+              )}
+              {emojiFilter && (
+                <button
+                  type="button"
+                  onClick={() => { setCurrentPage(1); setEmojiFilter(''); }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100"
+                >
+                  Tag: {emojiFilter} ×
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setCurrentPage(1);
+                  setSearch('');
+                  setInvoiceTypeFilter('');
+                  setShowReplacement(false);
+                  setEmojiFilter('');
+                  setDatePreset('custom');
+                  setDateRange({ startDate: '', endDate: '' });
+                }}
+                className="ml-auto text-xs font-semibold text-red-600 hover:text-red-800 underline"
+              >
+                Clear all
+              </button>
+            </div>
+          )}
         </div>
       </Card>
 
@@ -830,6 +888,14 @@ export default function Invoices() {
                         <span className="font-mono font-semibold text-gray-900">
                           {invoice.invoice_number}
                         </span>
+                        {invoice.replacement_summary && (
+                          <span
+                            className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-100 text-indigo-800"
+                            title="Has replacement returns linked"
+                          >
+                            Replaced
+                          </span>
+                        )}
                       </span>
                     </TableCell>
                     <TableCell>
@@ -929,6 +995,11 @@ export default function Invoices() {
                       {replacementItemsCount > 0 && (
                         <span className="ml-2 text-xs text-purple-700 font-normal">
                           (Sold ₹{formatNumber(replacementOrigSold)} − Refunded ₹{formatNumber(replacementRefunded)})
+                        </span>
+                      )}
+                      {exchangeItemsCount > 0 && (
+                        <span className="ml-2 text-xs text-indigo-700 font-normal">
+                          · Swap Profit ({exchangeItemsCount}): ₹{formatNumber(exchangeProfitTotal)}
                         </span>
                       )}
                     </TableCell>

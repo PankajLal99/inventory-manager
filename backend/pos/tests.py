@@ -2479,6 +2479,30 @@ class ReplacementPosAPITests(APITestCase):
         self.barcode.refresh_from_db()
         self.assertEqual(self.barcode.tag, 'returned')
 
+    def test_replacement_pos_cash_upi_mixed_do_not_touch_credit_ledger(self):
+        url = reverse('replacement-pos-create')
+        body = {
+            'mode': 'instant',
+            'settlement_invoice_type': 'cash',
+            'replacement_date': '2026-12-19',
+            'customer': self.customer.id,
+            'lines': [
+                {
+                    'original_invoice_item_id': self.line.id,
+                    'return_tag': 'returned',
+                    'accepted_return_price': '40.00',
+                }
+            ],
+        }
+        r = self.client.post(url, body, format='json')
+        self.assertEqual(r.status_code, status.HTTP_201_CREATED, r.data)
+        inv = Invoice.objects.get(id=r.data['id'])
+        self.assertEqual(inv.status, 'paid')
+        self.assertEqual(inv.invoice_type, 'cash')
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.credit_balance, Decimal('0.00'))
+        self.assertEqual(inv.payments.filter(payment_method='cash', amount=Decimal('40.00')).count(), 1)
+
     def test_replacement_pos_duplicate_blocked(self):
         url = reverse('replacement-pos-create')
         line_payload = [

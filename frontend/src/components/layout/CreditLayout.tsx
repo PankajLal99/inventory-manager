@@ -8,6 +8,7 @@ import {
   BookOpen,
   LogOut,
   Menu,
+  RotateCcw,
   ShoppingCart,
   X,
 } from 'lucide-react';
@@ -23,6 +24,7 @@ const NAV: Array<{
 }> = [
   { path: '/pos', label: 'POS', icon: ShoppingCart, mainOnly: true },
   { path: '/pos-credit', label: 'POS Credit', icon: Coins },
+  { path: '/pos-credit-return', label: 'Credit Return', icon: RotateCcw },
   { path: '/credit-invoices', label: 'Invoices', icon: FileText },
   { path: '/credit-ledger', label: 'Credit Ledger', icon: BookOpen },
 ];
@@ -98,7 +100,7 @@ export default function CreditLayout() {
             {navItems.map(({ path, label, icon: Icon }) => {
               const active =
                 path === '/pos-credit'
-                  ? pathname === '/pos-credit' || pathname === '/pos-credit-return'
+                  ? pathname === '/pos-credit'
                   : isActive(pathname, path);
               return (
                 <Link
@@ -143,7 +145,7 @@ export default function CreditLayout() {
             {navItems.map(({ path, label, icon: Icon }) => {
               const active =
                 path === '/pos-credit'
-                  ? pathname === '/pos-credit' || pathname === '/pos-credit-return'
+                  ? pathname === '/pos-credit'
                   : isActive(pathname, path);
               return (
                 <Link

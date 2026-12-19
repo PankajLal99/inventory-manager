@@ -2,6 +2,11 @@ import { useState, useRef, useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { posApi, productsApi } from '../../lib/api';
+import {
+  clearReplacementDraft,
+  loadReplacementDraft,
+  saveReplacementDraft,
+} from '../../lib/replacementDraftStorage';
 import { formatAppDate, formatNumber } from '../../lib/utils';
 import ProductName from '../../components/ProductName';
 import Button from '../../components/ui/Button';
@@ -10,7 +15,7 @@ import BarcodeScanner from '../../components/BarcodeScanner';
 import Card from '../../components/ui/Card';
 import ToastContainer from '../../components/ui/Toast';
 import type { Toast } from '../../components/ui/Toast';
-import { Search, Camera, AlertTriangle, Package, Plus, Minus, FileText, ArrowLeft, DollarSign, Barcode } from 'lucide-react';
+import { Search, Camera, AlertTriangle, Package, Plus, Minus, FileText, ArrowLeft, Barcode, Trash2 } from 'lucide-react';
 import { invoiceLineSticker } from '../../lib/invoiceLineSticker';
 import { looksLikeBarcode } from '../../lib/scanningQueue';
 
@@ -24,6 +29,9 @@ interface InvoiceItem {
   available_quantity: number;
   unit_price: string;
   manual_unit_price?: string | null;
+  purchase_price?: string | number | null;
+  product_purchase_price?: string | number | null;
+  product_purchase_date?: string | null;
   line_total: string;
   barcode_id?: number;
   barcode_value?: string;
@@ -31,6 +39,7 @@ interface InvoiceItem {
   sold_barcode_value?: string;
   source_invoice_id?: number;
   source_invoice_number?: string;
+  source_invoice_date?: string;
   source_store?: number;
   source_customer?: number | null;
   source_customer_name?: string;
@@ -71,40 +80,61 @@ const pickAutoReplacementPrice = (product: any): number | null => {
   return candidates.length > 0 ? candidates[0] : null;
 };
 
+const REPLACE_PRODUCT_DRAFT_KEY = 'replace_product_draft_v1';
+
+type ReplaceProductDraft = {
+  invoice?: Invoice | null;
+  replacements?: Record<number, ReplacementItem>;
+  replacementDate?: string;
+};
+
 export default function ReplaceProduct() {
   const navigate = useNavigate();
+  const initialDraft = loadReplacementDraft<ReplaceProductDraft>(REPLACE_PRODUCT_DRAFT_KEY);
   const [searchValue, setSearchValue] = useState('');
-  const [invoice, setInvoice] = useState<Invoice | null>(null);
+  const [invoice, setInvoice] = useState<Invoice | null>(() => initialDraft?.invoice ?? null);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [showScanner, setShowScanner] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [showInvoiceDropdown, setShowInvoiceDropdown] = useState(false);
-  const [replacements, setReplacements] = useState<Record<number, ReplacementItem>>({});
+  const [replacements, setReplacements] = useState<Record<number, ReplacementItem>>(
+    () => (initialDraft?.replacements && typeof initialDraft.replacements === 'object' ? initialDraft.replacements : {})
+  );
   const [productSearch, setProductSearch] = useState<Record<number, string>>({});
   const [showProductDropdown, setShowProductDropdown] = useState<Record<number, boolean>>({});
   const [debouncedProductSearches, setDebouncedProductSearches] = useState<Record<number, string>>({});
   const [showProductScanner, setShowProductScanner] = useState<Record<number, boolean>>({});
   const [productSearchSelectedIndex, setProductSearchSelectedIndex] = useState<Record<number, number>>({});
   const [strictBarcodeMode, setStrictBarcodeMode] = useState(true); // Default to strict mode like POS
+  const [replacementDate, setReplacementDate] = useState<string>(
+    () => initialDraft?.replacementDate || new Date().toISOString().slice(0, 10)
+  );
+  const [extraSettlementMode, setExtraSettlementMode] = useState<'' | 'cash' | 'upi' | 'credit'>('');
   const searchInputRef = useRef<HTMLInputElement>(null);
   const queryClient = useQueryClient();
-  const normalizeCustomerName = (name?: string) => (name || '').trim().toLowerCase();
-  const isSameCustomer = (a: Invoice, b: Invoice) => {
-    if (a.customer !== null && a.customer !== undefined && b.customer !== null && b.customer !== undefined) {
-      return a.customer === b.customer;
-    }
-    if ((a.customer ?? null) !== (b.customer ?? null)) return false;
-    return normalizeCustomerName(a.customer_name) === normalizeCustomerName(b.customer_name);
-  };
   const withInvoiceContext = (items: InvoiceItem[], sourceInvoice: Invoice): InvoiceItem[] =>
     items.map((item) => ({
       ...item,
       source_invoice_id: sourceInvoice.id,
       source_invoice_number: sourceInvoice.invoice_number,
+      source_invoice_date: sourceInvoice.created_at,
       source_store: sourceInvoice.store,
       source_customer: sourceInvoice.customer ?? null,
       source_customer_name: sourceInvoice.customer_name,
     }));
+
+  // Persist draft across page refreshes / network errors
+  useEffect(() => {
+    if (!invoice && Object.keys(replacements).length === 0) {
+      clearReplacementDraft(REPLACE_PRODUCT_DRAFT_KEY);
+      return;
+    }
+    saveReplacementDraft<ReplaceProductDraft>(REPLACE_PRODUCT_DRAFT_KEY, {
+      invoice,
+      replacements,
+      replacementDate,
+    });
+  }, [invoice, replacements, replacementDate]);
 
   // Debounce product searches
   useEffect(() => {
@@ -294,6 +324,8 @@ export default function ReplaceProduct() {
         scanned_barcode?: string;
         scanned_original_barcode?: string;
         return_tag?: string;
+        replacement_date?: string;
+        extra_settlement_mode?: 'cash' | 'upi' | 'credit';
       }>;
     }) => {
       const results = [];
@@ -308,12 +340,15 @@ export default function ReplaceProduct() {
           scanned_barcode: replacement.scanned_barcode,
           scanned_original_barcode: replacement.scanned_original_barcode,
           return_tag: replacement.return_tag,
+          replacement_date: replacement.replacement_date,
+          extra_settlement_mode: replacement.extra_settlement_mode,
         });
         results.push(result.data);
       }
       return { results, invoiceIds: data.invoiceIds };
     },
     onSuccess: (data) => {
+      clearReplacementDraft(REPLACE_PRODUCT_DRAFT_KEY);
       queryClient.invalidateQueries({ queryKey: ['products'] });
       queryClient.invalidateQueries({ queryKey: ['invoices'] });
       queryClient.invalidateQueries({ queryKey: ['cart'] });
@@ -344,18 +379,7 @@ export default function ReplaceProduct() {
     const foundInvoice = data.invoice as Invoice;
     const matchingItems = withInvoiceContext(foundInvoice.items as InvoiceItem[], foundInvoice);
 
-    if (invoice && !isSameCustomer(foundInvoice, invoice)) {
-      const switchConfirmed = window.confirm(
-        `This barcode belongs to customer ${foundInvoice.customer_name || 'N/A'}, while current selection is for ${invoice.customer_name || 'N/A'}. Do you want to clear current selection and switch customer?`
-      );
-      if (!switchConfirmed) return;
-      await releaseAllReservedBarcodes();
-      applyInvoiceResult(foundInvoice, searchValue.trim());
-      showToast(`Switched to customer ${foundInvoice.customer_name || 'N/A'}.`, 'success');
-      return;
-    }
-
-    if (invoice && isSameCustomer(foundInvoice, invoice)) {
+    if (invoice) {
       setInvoice((prev) => {
         if (!prev) return prev;
         const existingIds = new Set(prev.items.map((i) => i.id));
@@ -381,7 +405,7 @@ export default function ReplaceProduct() {
       showToast(
         foundInvoice.id === invoice.id
           ? `Added ${matchingItems.length} item(s) to replacement list`
-          : `Added ${matchingItems.length} item(s) from invoice ${foundInvoice.invoice_number}`,
+          : `Added ${matchingItems.length} item(s) (${foundInvoice.customer_name || 'N/A'} · ${foundInvoice.invoice_number})`,
         'success'
       );
       return;
@@ -420,31 +444,6 @@ export default function ReplaceProduct() {
       const matchingItems = withInvoiceContext(foundInvoice.items as InvoiceItem[], foundInvoice);
 
       if (invoice) {
-        if (!isSameCustomer(foundInvoice, invoice)) {
-          const switchConfirmed = window.confirm(
-            `This barcode belongs to customer ${foundInvoice.customer_name || 'N/A'}, while current selection is for ${invoice.customer_name || 'N/A'}. Do you want to clear current selection and switch customer?`
-          );
-          if (!switchConfirmed) return;
-
-          await releaseAllReservedBarcodes();
-          setInvoice({ ...foundInvoice, items: matchingItems });
-          setSearchError(null);
-          setSearchValue('');
-          const initialReplacements: Record<number, ReplacementItem> = {};
-          matchingItems.forEach((item: InvoiceItem) => {
-            initialReplacements[item.id] = {
-              item_id: item.id,
-              new_product_id: null,
-              new_product_name: '',
-              quantity: Math.min(1, item.available_quantity),
-            };
-          });
-          setReplacements(initialReplacements);
-          setProductSearch({});
-          showToast(`Switched to customer ${foundInvoice.customer_name || 'N/A'}.`, 'success');
-          return;
-        }
-
         setInvoice((prev) => {
           if (!prev) return prev;
           const existingIds = new Set(prev.items.map((i) => i.id));
@@ -468,7 +467,7 @@ export default function ReplaceProduct() {
         showToast(
           foundInvoice.id === invoice.id
             ? `Added ${matchingItems.length} item(s) to replacement list`
-            : `Added ${matchingItems.length} item(s) from invoice ${foundInvoice.invoice_number}`,
+            : `Added ${matchingItems.length} item(s) (${foundInvoice.customer_name || 'N/A'} · ${foundInvoice.invoice_number})`,
           'success'
         );
         setSearchValue('');
@@ -757,6 +756,8 @@ export default function ReplaceProduct() {
           new_product_id: replacement.new_product_id,
           store_id: sourceItem.source_store ?? invoice.store,
           return_tag: replacement.return_tag,
+          replacement_date: replacementDate,
+          extra_settlement_mode: extraSettlementMode || undefined,
         };
 
         // Include the scanned barcode if available
@@ -820,6 +821,23 @@ export default function ReplaceProduct() {
       return;
     }
 
+    const totalExtraCharge = replacementsToProcess.reduce((sum, rep) => {
+      const src = invoice.items.find((i) => i.id === rep.invoice_item_id);
+      if (!src) return sum;
+      const oldP = parseFloat(src.manual_unit_price || src.unit_price || '0') || 0;
+      const newP = rep.manual_unit_price ?? oldP;
+      const qty = replacements[rep.invoice_item_id]?.quantity || 1;
+      return sum + (newP - oldP) * qty;
+    }, 0);
+
+    if (totalExtraCharge > 0 && !extraSettlementMode) {
+      showToast(
+        `Please choose how the extra ₹${formatNumber(totalExtraCharge)} is settled (Cash, UPI, or Credit Ledger) before processing.`,
+        'error'
+      );
+      return;
+    }
+
     if (!confirm('Are you sure you want to process this replacement? Old items will be returned to stock and new items will be added to the invoice.')) {
       return;
     }
@@ -831,8 +849,31 @@ export default function ReplaceProduct() {
     });
   };
 
+  const handleRemoveItem = async (itemId: number) => {
+    const rep = replacements[itemId];
+    if (rep) {
+      await releaseReservedBarcode(rep);
+    }
+    setReplacements((prev) => {
+      const next = { ...prev };
+      delete next[itemId];
+      return next;
+    });
+    setProductSearch((prev) => {
+      const next = { ...prev };
+      delete next[itemId];
+      return next;
+    });
+    setInvoice((prev) => {
+      if (!prev) return null;
+      const remaining = prev.items.filter((i) => i.id !== itemId);
+      return remaining.length > 0 ? { ...prev, items: remaining } : null;
+    });
+  };
+
   const handleReset = async () => {
     await releaseAllReservedBarcodes();
+    clearReplacementDraft(REPLACE_PRODUCT_DRAFT_KEY);
     setSearchValue('');
     setInvoice(null);
     setReplacements({});
@@ -852,6 +893,11 @@ export default function ReplaceProduct() {
     ? [...new Set(invoice.items
       .filter((item) => selectedReplacementItemIds.has(item.id))
       .map((item) => item.source_invoice_number || invoice.invoice_number))]
+    : [];
+  const involvedCustomerNames = invoice
+    ? [...new Set(invoice.items
+      .map((item) => (item.source_customer_name || invoice.customer_name || '').trim())
+      .filter(Boolean))]
     : [];
 
   // Get products for each item
@@ -889,39 +935,34 @@ export default function ReplaceProduct() {
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center gap-4">
-        <Button
-          variant="outline"
-          onClick={async () => {
-            await handleReset();
-            navigate('/replacement');
-          }}
-          className="flex items-center gap-2"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          Back
-        </Button>
-        <h1 className="text-2xl font-bold text-gray-900">Replace Product</h1>
-      </div>
-
-      <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-        <div className="flex items-start gap-2">
-          <AlertTriangle className="h-5 w-5 text-blue-600 mt-0.5 flex-shrink-0" />
-          <div className="text-sm text-blue-800">
-            <p className="font-semibold mb-2">Product Replacement:</p>
-            <ul className="list-disc list-inside space-y-1">
-              <li>Find the invoice containing items to replace</li>
-              <li>Select items and choose replacement products (same or different)</li>
-              <li>Old items will be returned to stock, new items will be added to invoice</li>
-              <li>Price difference will be adjusted in customer ledger</li>
-            </ul>
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-4">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={async () => {
+              await handleReset();
+              navigate('/replacement');
+            }}
+            className="flex items-center gap-2"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Back
+          </Button>
+          <div>
+            <h1 className="text-xl sm:text-2xl font-bold text-gray-900">Change-to-Change Replacement</h1>
+            <p className="text-sm text-gray-600">
+              Swap sold items with new products, track Purchase &amp; Replacement Date, and see live profit &amp; ledger bifurcation.
+            </p>
           </div>
         </div>
       </div>
 
-      <Card>
-        <div className="space-y-4">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="lg:col-span-2 space-y-4">
+          <Card>
+            <div className="space-y-4">
           {/* Search Section */}
           <div className="space-y-2">
             <label className="block text-sm font-medium text-gray-700">
@@ -1038,10 +1079,14 @@ export default function ReplaceProduct() {
                   <FileText className="h-5 w-5 text-gray-600" />
                   <h3 className="font-semibold text-lg">Customer Context</h3>
                 </div>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
+                <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-sm items-end">
                   <div>
-                    <span className="text-gray-600 block text-xs">Customer</span>
-                    <span className="font-medium">{invoice.customer_name || 'N/A'}</span>
+                    <span className="text-gray-600 block text-xs">
+                      {involvedCustomerNames.length > 1 ? `Customers (${involvedCustomerNames.length})` : 'Customer'}
+                    </span>
+                    <span className="font-medium">
+                      {involvedCustomerNames.length > 0 ? involvedCustomerNames.join(', ') : (invoice.customer_name || 'N/A')}
+                    </span>
                   </div>
                   <div>
                     <span className="text-gray-600 block text-xs">Invoices in Selection</span>
@@ -1054,10 +1099,19 @@ export default function ReplaceProduct() {
                     <span className="font-medium">{invoice.store_name || 'N/A'}</span>
                   </div>
                   <div>
-                    <span className="text-gray-600 block text-xs">Date</span>
+                    <span className="text-gray-600 block text-xs">Sold Date</span>
                     <span className="font-medium">
-                      {formatAppDate(invoice.created_at, { empty: '' })}
+                      {formatAppDate(invoice.created_at, { includeTime: false, empty: '' })}
                     </span>
+                  </div>
+                  <div>
+                    <label className="text-gray-600 block text-xs mb-1">Replacement Date</label>
+                    <Input
+                      type="date"
+                      value={replacementDate}
+                      onChange={(e) => setReplacementDate(e.target.value)}
+                      className="h-9 text-xs font-semibold"
+                    />
                   </div>
                 </div>
               </div>
@@ -1065,7 +1119,7 @@ export default function ReplaceProduct() {
               {/* Invoice Items - backend returns only matching barcode/SKU items when search was by barcode/SKU */}
               <div className="space-y-2">
                 <h3 className="font-semibold text-gray-900">Select Items to Replace</h3>
-                <div className="border rounded-lg divide-y max-h-96 overflow-y-auto">
+                <div className="border rounded-xl divide-y divide-gray-200 overflow-hidden">
                   {invoice.items.map((item) => {
                     const replacement = replacements[item.id];
                     const isSelected = Boolean(replacement);
@@ -1073,123 +1127,192 @@ export default function ReplaceProduct() {
                     const selectedQuantity = replacement?.quantity || 0;
                     const products = getProductsForItem(item.id);
                     const showDropdown = showProductDropdown[item.id] && products.length > 0;
+                    const unitSold = parseFloat(item.manual_unit_price || item.unit_price || '0') || 0;
+                    const unitCostRaw = parseFloat(String(item.product_purchase_price ?? item.purchase_price ?? ''));
+                    const hasUnitCost = Number.isFinite(unitCostRaw) && unitCostRaw > 0;
+                    const soldDate = item.source_invoice_date || invoice.created_at;
+                    const buyerName = item.source_customer_name || invoice.customer_name;
+                    const invNum = item.source_invoice_number || invoice.invoice_number;
 
                     return (
                       <div
                         key={item.id}
-                        className={`p-3 hover:bg-gray-50 transition-colors ${isSelected ? 'bg-blue-50' : ''
-                          }`}
+                        className={`p-4 transition-colors ${isSelected ? 'bg-blue-50/40' : 'hover:bg-gray-50'}`}
                       >
-                        <div className="flex items-start justify-between gap-4">
-                          <div className="flex-1 flex items-start gap-3">
+                        <div className="flex flex-col xl:flex-row xl:items-start justify-between gap-3">
+                          <div className="flex-1 min-w-0 flex items-start gap-3">
                             <input
                               type="checkbox"
                               checked={isSelected}
                               onChange={() => handleItemToggle(item.id)}
-                              className="w-4 h-4 text-blue-600 rounded mt-1"
+                              className="w-4 h-4 text-blue-600 rounded mt-1 cursor-pointer shrink-0"
                             />
-                            <div className="flex-1">
-                              <ProductName as="div"
-                                className="font-medium text-gray-900"
-                                
-                               name={item.product_name} />
-                              <div className="text-sm text-gray-600 mt-1">
-                                {item.barcode_value && item.barcode_value !== item.barcode_full && <>Short code: {item.barcode_value}</>}
-                                {item.barcode_value && item.barcode_value !== item.barcode_full && item.barcode_full && <> | </>}
-                                {item.barcode_full && <>Barcode: {item.barcode_full}</>}
+                            <div className="flex-1 min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-slate-200/80 text-slate-700">
+                                  Old Item
+                                </span>
+                                <ProductName as="div" className="font-bold text-sm text-gray-900 leading-snug" name={item.product_name} />
                               </div>
-                              <div className="text-sm text-gray-500 mt-1">
-                                Sold: {item.quantity} | Available: {item.available_quantity}
+
+                              <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+                                <span className="inline-flex items-center gap-1 font-mono font-semibold bg-white text-gray-800 border border-gray-200 px-2 py-0.5 rounded-md shadow-2xs">
+                                  <Barcode className="h-3 w-3 text-gray-400" />
+                                  {item.barcode_value || item.barcode_full || item.sold_barcode_value || '—'}
+                                </span>
+                                {invNum && (
+                                  <span className="font-mono text-gray-600 bg-white border border-gray-200 px-2 py-0.5 rounded-md">
+                                    {invNum}
+                                  </span>
+                                )}
+                                {item.product_purchase_date && (
+                                  <span className="inline-flex items-center gap-1 bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md">
+                                    <span className="text-slate-500">Purchased</span>
+                                    <strong className="font-semibold text-slate-900">
+                                      {formatAppDate(item.product_purchase_date, { includeTime: false, empty: '' })}
+                                    </strong>
+                                  </span>
+                                )}
+                                {soldDate && (
+                                  <span className="inline-flex items-center gap-1 bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md">
+                                    <span className="text-slate-500">Sold</span>
+                                    <strong className="font-semibold text-slate-900">
+                                      {formatAppDate(soldDate, { includeTime: false, empty: '' })}
+                                    </strong>
+                                  </span>
+                                )}
+                                {buyerName && (
+                                  <span className="inline-flex items-center gap-1 bg-indigo-50 text-indigo-800 border border-indigo-100 px-2 py-0.5 rounded-md">
+                                    <span className="text-indigo-500">Buyer</span>
+                                    <strong className="font-semibold">{buyerName}</strong>
+                                  </span>
+                                )}
                               </div>
-                              <div className="text-sm text-gray-600 mt-1">
-                                Current Price: ₹{formatNumber(item.manual_unit_price || item.unit_price || 0)} per unit
-                              </div>
+
+                              {isSelected && maxQuantity > 1 && (
+                                <div className="mt-2 inline-flex items-center gap-1.5 bg-white border border-gray-200 rounded-md px-2 py-1">
+                                  <span className="text-[11px] font-medium text-gray-600">Qty:</span>
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => {
+                                      if (selectedQuantity > 1) {
+                                        handleQuantityChange(item.id, String(selectedQuantity - 1), maxQuantity);
+                                      }
+                                    }}
+                                    disabled={selectedQuantity <= 1}
+                                  >
+                                    <Minus className="h-3 w-3" />
+                                  </Button>
+                                  <span className="text-xs font-bold text-gray-900 min-w-[1.5rem] text-center">
+                                    {selectedQuantity} / {maxQuantity}
+                                  </span>
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => {
+                                      if (selectedQuantity < maxQuantity) {
+                                        handleQuantityChange(item.id, String(selectedQuantity + 1), maxQuantity);
+                                      }
+                                    }}
+                                    disabled={selectedQuantity >= maxQuantity}
+                                  >
+                                    <Plus className="h-3 w-3" />
+                                  </Button>
+                                </div>
+                              )}
                             </div>
                           </div>
-                          {isSelected && (
-                            <div className="flex items-center gap-2 self-start">
-                              <span className="text-sm text-gray-700">Qty:</span>
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => {
-                                  if (selectedQuantity > 1) {
-                                    handleQuantityChange(item.id, String(selectedQuantity - 1), maxQuantity);
-                                  }
-                                }}
-                                disabled={selectedQuantity <= 1}
-                              >
-                                <Minus className="h-4 w-4" />
-                              </Button>
-                              <Input
-                                type="number"
-                                step="1"
-                                value={selectedQuantity}
-                                onChange={(e) => handleQuantityChange(item.id, e.target.value, maxQuantity)}
-                                min={1}
-                                max={maxQuantity}
-                                className="w-16 text-center"
-                              />
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => {
-                                  if (selectedQuantity < maxQuantity) {
-                                    handleQuantityChange(item.id, String(selectedQuantity + 1), maxQuantity);
-                                  }
-                                }}
-                                disabled={selectedQuantity >= maxQuantity}
-                              >
-                                <Plus className="h-4 w-4" />
-                              </Button>
-                            </div>
-                          )}
-                          {isSelected && (
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => handleReturnTagChange(item.id, 'returned')}
-                                className={`w-5 h-5 rounded-full bg-green-500 border-2 transition-all hover:scale-110 ${replacement.return_tag === 'returned'
-                                  ? 'border-gray-900 scale-110 shadow-sm ring-1 ring-green-200'
-                                  : 'border-transparent opacity-30 hover:opacity-60'
-                                  }`}
-                                title="Returned (Good condition)"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => handleReturnTagChange(item.id, 'defective')}
-                                className={`w-5 h-5 rounded-full bg-red-500 border-2 transition-all hover:scale-110 ${replacement.return_tag === 'defective'
-                                  ? 'border-gray-900 scale-110 shadow-sm ring-1 ring-red-200'
-                                  : 'border-transparent opacity-30 hover:opacity-60'
-                                  }`}
-                                title="Defective"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => handleReturnTagChange(item.id, 'unknown')}
-                                className={`w-5 h-5 rounded-full bg-yellow-400 border-2 transition-all hover:scale-110 ${replacement.return_tag === 'unknown'
-                                  ? 'border-gray-900 scale-110 shadow-sm ring-1 ring-yellow-200'
-                                  : 'border-transparent opacity-30 hover:opacity-60'
-                                  }`}
-                                title="Unknown"
-                              />
-                              <span className={`text-xs font-bold px-2 py-0.5 rounded-full capitalize ${replacement.return_tag === 'returned' ? 'text-green-700 bg-green-50' :
-                                replacement.return_tag === 'defective' ? 'text-red-700 bg-red-50' :
-                                  replacement.return_tag === 'unknown' ? 'text-yellow-700 bg-yellow-50' :
-                                    'text-gray-700 bg-gray-100'
-                                }`}>
-                                {replacement.return_tag || 'select'}
+
+                          <div className="flex items-stretch gap-2 shrink-0 pl-7 xl:pl-0">
+                            <div className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-right min-w-[84px] flex flex-col justify-center">
+                              <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">Orig. Cost</span>
+                              <span className="text-sm font-bold text-gray-800">
+                                {hasUnitCost ? `₹${formatNumber(unitCostRaw)}` : '—'}
                               </span>
                             </div>
-                          )}
+                            <div className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-right min-w-[92px] flex flex-col justify-center">
+                              <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">Sold Price</span>
+                              <span className="text-sm font-bold text-gray-900">₹{formatNumber(unitSold)}</span>
+                              {hasUnitCost && unitSold > 0 && (
+                                <span className="text-[10px] font-medium text-emerald-700 leading-tight">
+                                  Margin ₹{formatNumber(unitSold - unitCostRaw)}
+                                </span>
+                              )}
+                            </div>
+                            {isSelected && (
+                              <div
+                                className={`flex flex-col items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 min-w-[94px] ${
+                                  !replacement.return_tag
+                                    ? 'ring-1 ring-amber-300 bg-amber-50'
+                                    : replacement.return_tag === 'defective'
+                                    ? 'border border-red-200 bg-red-50/70'
+                                    : replacement.return_tag === 'returned'
+                                    ? 'border border-emerald-200 bg-emerald-50/70'
+                                    : 'border border-yellow-200 bg-yellow-50/70'
+                                }`}
+                              >
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleReturnTagChange(item.id, 'returned')}
+                                    className={`w-5 h-5 rounded-full bg-green-500 border-2 transition-all hover:scale-110 ${replacement.return_tag === 'returned'
+                                      ? 'border-gray-900 scale-110 shadow-sm ring-1 ring-green-200'
+                                      : 'border-transparent opacity-30 hover:opacity-60'
+                                      }`}
+                                    title="Returned (Good condition)"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => handleReturnTagChange(item.id, 'defective')}
+                                    className={`w-5 h-5 rounded-full bg-red-500 border-2 transition-all hover:scale-110 ${replacement.return_tag === 'defective'
+                                      ? 'border-gray-900 scale-110 shadow-sm ring-1 ring-red-200'
+                                      : 'border-transparent opacity-30 hover:opacity-60'
+                                      }`}
+                                    title="Defective"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => handleReturnTagChange(item.id, 'unknown')}
+                                    className={`w-5 h-5 rounded-full bg-yellow-400 border-2 transition-all hover:scale-110 ${replacement.return_tag === 'unknown'
+                                      ? 'border-gray-900 scale-110 shadow-sm ring-1 ring-yellow-200'
+                                      : 'border-transparent opacity-30 hover:opacity-60'
+                                      }`}
+                                    title="Unknown"
+                                  />
+                                </div>
+                                <span
+                                  className={`text-[10px] font-bold uppercase tracking-wide ${
+                                    !replacement.return_tag
+                                      ? 'text-amber-800'
+                                      : replacement.return_tag === 'defective'
+                                      ? 'text-red-700'
+                                      : replacement.return_tag === 'returned'
+                                      ? 'text-emerald-700'
+                                      : 'text-yellow-800'
+                                  }`}
+                                >
+                                  {replacement.return_tag || 'Select tag'}
+                                </span>
+                              </div>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => { void handleRemoveItem(item.id); }}
+                              className="px-2.5 rounded-lg text-red-600 bg-red-50 border border-red-200 hover:bg-red-100 transition-all flex items-center justify-center"
+                              title="Remove item from list"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
                         </div>
 
                         {isSelected && (
-                          <div className="mt-3 ml-7 space-y-4">
+                          <div className="mt-3.5 pt-3 border-t border-dashed border-gray-200 ml-7 space-y-3">
                             {/* Product Search */}
                             <div className="relative">
-                              <label className="block text-sm font-medium text-gray-700 mb-1">
-                                Replacement Product:
+                              <label className="block text-[11px] font-bold uppercase tracking-wider text-indigo-700 mb-1.5">
+                                Step 2 · Scan or Select Replacement Product (New Item)
                               </label>
                               <div className="relative">
                                 <Input
@@ -1286,45 +1409,56 @@ export default function ReplaceProduct() {
                                 </div>
                               )}
 
-                              {replacement?.new_product_name && (
-                                <>
-                                  <div className="mt-2 text-sm text-green-600 flex items-center gap-1">
-                                    <Package className="h-4 w-4" />
-                                    Selected:{' '}
-                                    <ProductName as="span"
-                                     name={replacement.new_product_name} />
-                                    {replacement.selected_short_code && (
-                                      <span className="text-gray-600">
-                                        (short: {replacement.selected_short_code})
-                                      </span>
-                                    )}
-                                  </div>
+                              {replacement?.new_product_name && (() => {
+                                const originalPrice = parseFloat(item.manual_unit_price || item.unit_price || '0') || 0;
+                                const currentPrice =
+                                  replacement.manual_unit_price !== null && replacement.manual_unit_price !== undefined
+                                    ? replacement.manual_unit_price
+                                    : replacement.new_unit_price !== null &&
+                                      replacement.new_unit_price !== undefined &&
+                                      replacement.new_unit_price > 0
+                                    ? replacement.new_unit_price
+                                    : originalPrice;
+                                const diff = (currentPrice - originalPrice) * selectedQuantity;
+                                const newCost =
+                                  replacement.reference_purchase_cost != null &&
+                                  Number.isFinite(Number(replacement.reference_purchase_cost))
+                                    ? Number(replacement.reference_purchase_cost)
+                                    : null;
+                                const swapProfit = newCost != null ? (currentPrice - newCost) * selectedQuantity : null;
 
-                                  {/* Price: original sale + cost ref (read-only) + charge (editable) */}
-                                  <div className="mt-3 space-y-2">
-                                    <label className="block text-sm font-medium text-gray-700">
-                                      Pricing (replacement)
-                                    </label>
-                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
-                                      <div>
-                                        <span className="text-gray-600 block text-xs">Original sale (this line)</span>
-                                        <div className="mt-1 rounded-md border border-gray-200 bg-gray-50 px-2 py-1.5 text-gray-900 font-medium">
-                                          ₹{formatNumber(item.manual_unit_price || item.unit_price || 0)}
-                                        </div>
-                                        <span className="text-[10px] text-gray-500 mt-0.5 block">From invoice — not editable</span>
+                                return (
+                                  <div className="mt-3 rounded-xl border border-indigo-200 bg-white p-3.5 space-y-3 shadow-sm">
+                                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-gray-100">
+                                      <div className="flex items-center gap-1.5 text-sm font-semibold text-gray-900">
+                                        <Package className="h-4 w-4 text-emerald-600 shrink-0" />
+                                        <span>New Item:</span>
+                                        <ProductName as="span" name={replacement.new_product_name} />
                                       </div>
+                                      {replacement.selected_short_code && (
+                                        <span className="font-mono text-xs font-semibold px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200">
+                                          {replacement.selected_short_code}
+                                        </span>
+                                      )}
+                                    </div>
+
+                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
                                       <div>
-                                        <span className="text-gray-600 block text-xs">Purchase cost (this piece)</span>
-                                        <div className="mt-1 rounded-md border border-gray-200 bg-gray-50 px-2 py-1.5 text-gray-900 font-medium">
-                                          {replacement.reference_purchase_cost != null && replacement.reference_purchase_cost !== undefined
-                                            ? `₹${formatNumber(replacement.reference_purchase_cost)}`
-                                            : '—'}
+                                        <span className="block text-[11px] font-semibold uppercase tracking-wide text-gray-500 mb-1">
+                                          New Piece Cost
+                                        </span>
+                                        <div className="h-10 flex items-center px-3 rounded-lg border border-gray-200 bg-gray-50 text-sm font-bold text-gray-900">
+                                          {newCost != null ? `₹${formatNumber(newCost)}` : '—'}
                                         </div>
-                                        <span className="text-[10px] text-gray-500 mt-0.5 block">From barcode — not editable</span>
+                                        <span className="text-[10px] text-gray-400 mt-0.5 block">Purchase cost from barcode</span>
                                       </div>
+
                                       <div>
-                                        <span className="text-gray-600 block text-xs">Charge for replacement (per unit)</span>
-                                        <div className="flex items-center gap-2">
+                                        <label className="block text-[11px] font-semibold uppercase tracking-wide text-gray-500 mb-1">
+                                          Charge for New Item (₹)
+                                        </label>
+                                        <div className="relative">
+                                          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 text-sm font-semibold">₹</span>
                                           <Input
                                             type="number"
                                             step="0.01"
@@ -1332,74 +1466,40 @@ export default function ReplaceProduct() {
                                             value={
                                               replacement.manual_unit_price !== null && replacement.manual_unit_price !== undefined
                                                 ? replacement.manual_unit_price.toString()
-                                                : (replacement.new_unit_price !== null && replacement.new_unit_price !== undefined
-                                                  ? replacement.new_unit_price.toString()
-                                                  : '')
+                                                : replacement.new_unit_price !== null && replacement.new_unit_price !== undefined
+                                                ? replacement.new_unit_price.toString()
+                                                : ''
                                             }
                                             onChange={(e) => handlePriceChange(item.id, e.target.value)}
-                                            placeholder={
-                                              replacement.new_unit_price !== null && replacement.new_unit_price !== undefined
-                                                ? `e.g. ₹${formatNumber(replacement.new_unit_price)}`
-                                                : `e.g. ₹${formatNumber(item.manual_unit_price || item.unit_price || 0)}`
-                                            }
-                                            className="w-full h-9"
+                                            placeholder={formatNumber(originalPrice)}
+                                            className="w-full h-10 pl-7 pr-3 text-sm font-bold border-2 rounded-lg"
                                           />
                                         </div>
-                                        <span className="text-[10px] text-gray-500 mt-1 block">
-                                          What you charge for the new item (defaults to list price from scan)
+                                        <span className="text-[10px] text-gray-400 mt-0.5 block">Editable selling price</span>
+                                      </div>
+
+                                      <div>
+                                        <span className="block text-[11px] font-semibold uppercase tracking-wide text-gray-500 mb-1">
+                                          Customer Diff &amp; Profit
                                         </span>
-                                      </div>
-                                    </div>
-
-                                    {/* Price Difference Indicator */}
-                                    <div className="mt-2 p-2 bg-gray-50 rounded border">
-                                      <div className="flex justify-between items-center text-xs">
-                                        <span className="text-gray-600 font-medium">Price Diff (Total):</span>
-                                        {(() => {
-                                          const originalPrice = parseFloat(item.manual_unit_price || item.unit_price || '0');
-                                          const currentPrice = replacement.manual_unit_price !== null && replacement.manual_unit_price !== undefined
-                                            ? replacement.manual_unit_price
-                                            : (
-                                              replacement.new_unit_price !== null &&
-                                              replacement.new_unit_price !== undefined &&
-                                              replacement.new_unit_price > 0
-                                                ? replacement.new_unit_price
-                                                : originalPrice
-                                            );
-                                          const diff = currentPrice - originalPrice;
-                                          const totalDiff = diff * selectedQuantity;
-
-                                          return (
-                                            <span className={`font-bold ${totalDiff >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                                              {totalDiff >= 0 ? `+₹${formatNumber(totalDiff)}` : `₹${formatNumber(totalDiff)}`}
-                                            </span>
-                                          );
-                                        })()}
-                                      </div>
-                                      <div className="text-[10px] text-gray-500 mt-1">
-                                        {(() => {
-                                          const originalPrice = parseFloat(item.manual_unit_price || item.unit_price || '0');
-                                          const currentPrice = replacement.manual_unit_price !== null && replacement.manual_unit_price !== undefined
-                                            ? replacement.manual_unit_price
-                                            : (
-                                              replacement.new_unit_price !== null &&
-                                              replacement.new_unit_price !== undefined &&
-                                              replacement.new_unit_price > 0
-                                                ? replacement.new_unit_price
-                                                : originalPrice
-                                            );
-                                          const diff = currentPrice - originalPrice;
-
-                                          if (diff === 0) return 'No price difference per unit';
-                                          return diff > 0
-                                            ? `Customer pays ₹${formatNumber(diff)} more per unit`
-                                            : `Customer gets ₹${formatNumber(Math.abs(diff))} refund per unit`;
-                                        })()}
+                                        <div className="h-10 flex items-center justify-between gap-2 px-3 rounded-lg border border-gray-200 bg-slate-50 text-xs">
+                                          <span className="text-gray-600 font-medium">
+                                            {diff > 0 ? 'Pays extra' : diff < 0 ? 'Refund' : 'Even swap'}
+                                          </span>
+                                          <span className={`font-bold text-sm ${diff > 0 ? 'text-blue-700' : diff < 0 ? 'text-red-600' : 'text-gray-800'}`}>
+                                            {diff >= 0 ? `+₹${formatNumber(diff)}` : `−₹${formatNumber(Math.abs(diff))}`}
+                                          </span>
+                                        </div>
+                                        {swapProfit != null && (
+                                          <span className={`text-[11px] font-semibold mt-0.5 block ${swapProfit >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+                                            Swap profit: {swapProfit >= 0 ? `+₹${formatNumber(swapProfit)}` : `−₹${formatNumber(Math.abs(swapProfit))}`}
+                                          </span>
+                                        )}
                                       </div>
                                     </div>
                                   </div>
-                                </>
-                              )}
+                                );
+                              })()}
                             </div>
                           </div>
                         )}
@@ -1409,72 +1509,6 @@ export default function ReplaceProduct() {
                 </div>
               </div>
 
-              {/* Summary */}
-              {hasReplacements && (
-                <div className="bg-blue-50 p-4 rounded-lg border border-blue-200">
-                  <div className="flex items-center gap-2 mb-2">
-                    <Package className="h-5 w-5 text-blue-600" />
-                    <span className="font-semibold text-blue-900">Replacement Summary</span>
-                  </div>
-                  <div className="text-sm text-blue-800 space-y-1">
-                    <div>Total items to replace: {Object.values(replacements).filter(r => r.new_product_id).length}</div>
-                    <div className="mt-2 pt-2 border-t border-blue-300">
-                      <div className="flex items-center gap-2 mb-1">
-                        <DollarSign className="h-4 w-4" />
-                        <span className="font-semibold">Price Adjustments:</span>
-                      </div>
-                      {(() => {
-                        let totalPriceDiff = 0;
-                        Object.values(replacements).forEach(replacement => {
-                          if (replacement.new_product_id) {
-                            const item = invoice.items.find(i => i.id === replacement.item_id);
-                            if (item) {
-                              const oldPrice = parseFloat(item.manual_unit_price || item.unit_price || '0');
-                              const newPrice = replacement.manual_unit_price !== null && replacement.manual_unit_price !== undefined
-                                ? replacement.manual_unit_price
-                                : (
-                                  replacement.new_unit_price !== null &&
-                                  replacement.new_unit_price !== undefined &&
-                                  replacement.new_unit_price > 0
-                                    ? replacement.new_unit_price
-                                    : oldPrice
-                                );
-                              const diff = (newPrice - oldPrice) * replacement.quantity;
-                              totalPriceDiff += diff;
-                            }
-                          }
-                        });
-                        return (
-                          <div className={`font-semibold ${totalPriceDiff >= 0 ? 'text-green-700' : 'text-red-700'}`}>
-                            Total Adjustment: {totalPriceDiff >= 0 ? `+₹${formatNumber(totalPriceDiff)}` : `₹${formatNumber(totalPriceDiff)}`}
-                            {totalPriceDiff > 0 && <span className="text-xs font-normal text-gray-600 ml-2">(Customer pays more)</span>}
-                            {totalPriceDiff < 0 && <span className="text-xs font-normal text-gray-600 ml-2">(Customer gets refund)</span>}
-                            {totalPriceDiff === 0 && <span className="text-xs font-normal text-gray-600 ml-2">(No change)</span>}
-                          </div>
-                        );
-                      })()}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* Actions */}
-              <div className="flex gap-2 justify-end pt-2 border-t">
-                <Button
-                  variant="outline"
-                  onClick={handleReset}
-                  disabled={processReplacementMutation.isPending}
-                >
-                  Reset
-                </Button>
-                <Button
-                  variant="primary"
-                  onClick={handleProcessReplacement}
-                  disabled={!hasReplacements || !allSelectedHaveReplacementProduct || !allSelectedHaveReturnStatus || processReplacementMutation.isPending}
-                >
-                  {processReplacementMutation.isPending ? 'Processing...' : 'Process Replacement'}
-                </Button>
-              </div>
             </div>
           )}
 
@@ -1487,6 +1521,245 @@ export default function ReplaceProduct() {
           )}
         </div>
       </Card>
+    </div>
+
+    {/* Right-hand Summary & Bifurcation Block (matches POS) */}
+    <div className="lg:col-span-1 space-y-4">
+      <div className="bg-white rounded-2xl shadow-lg border border-gray-100 p-6 lg:sticky lg:top-4">
+        <div className="flex items-center gap-2 mb-5 pb-4 border-b border-gray-200">
+          <FileText className="h-5 w-5 text-blue-600" />
+          <h2 className="text-xl font-bold text-gray-900">Exchange Summary &amp; Bifurcation</h2>
+        </div>
+
+        {(() => {
+          const activeReplacements = Object.values(replacements).filter((r) => r.new_product_id && r.quantity > 0);
+          let oldSoldTotal = 0;
+          let newChargedTotal = 0;
+          let newCostTotal = 0;
+          let hasKnownNewCost = false;
+          let totalSwapQty = 0;
+
+          const customerDiffByCustomer = new Map<string, number>();
+
+          activeReplacements.forEach((replacement) => {
+            const item = invoice?.items.find((i) => i.id === replacement.item_id);
+            if (!item) return;
+            const qty = replacement.quantity || 1;
+            totalSwapQty += qty;
+            const oldPrice = parseFloat(item.manual_unit_price || item.unit_price || '0') || 0;
+            const newPrice =
+              replacement.manual_unit_price !== null && replacement.manual_unit_price !== undefined
+                ? replacement.manual_unit_price
+                : replacement.new_unit_price !== null &&
+                  replacement.new_unit_price !== undefined &&
+                  replacement.new_unit_price > 0
+                ? replacement.new_unit_price
+                : oldPrice;
+            oldSoldTotal += oldPrice * qty;
+            newChargedTotal += newPrice * qty;
+            const cname = (item.source_customer_name || invoice?.customer_name || 'Customer').trim();
+            customerDiffByCustomer.set(cname, (customerDiffByCustomer.get(cname) || 0) + (newPrice - oldPrice) * qty);
+            if (replacement.reference_purchase_cost != null && Number.isFinite(Number(replacement.reference_purchase_cost))) {
+              hasKnownNewCost = true;
+              newCostTotal += Number(replacement.reference_purchase_cost) * qty;
+            }
+          });
+
+          const customerDiff = newChargedTotal - oldSoldTotal;
+          const netExchangeProfit = hasKnownNewCost ? newChargedTotal - newCostTotal : null;
+
+          return (
+            <>
+              <div className="space-y-2.5 mb-5">
+                {invoice?.store_name && (
+                  <div className="flex justify-between items-center py-1 border-b border-gray-100">
+                    <span className="text-sm font-medium text-gray-600">Store</span>
+                    <span className="text-sm font-semibold text-gray-900">{invoice.store_name}</span>
+                  </div>
+                )}
+                {involvedCustomerNames.length > 0 && (
+                  <div className="py-1 space-y-1">
+                    <div className="flex justify-between items-start gap-2">
+                      <span className="text-sm font-medium text-gray-600 shrink-0">
+                        {involvedCustomerNames.length > 1 ? `Customers (${involvedCustomerNames.length})` : 'Customer'}
+                      </span>
+                      <div className="flex flex-wrap justify-end gap-1">
+                        {involvedCustomerNames.map((name) => (
+                          <span
+                            key={name}
+                            className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold bg-indigo-50 text-indigo-800 border border-indigo-100"
+                          >
+                            {name}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+                {invoice?.created_at && (
+                  <div className="flex justify-between items-center py-1">
+                    <span className="text-sm font-medium text-gray-600">Sold Date</span>
+                    <span className="text-sm font-semibold text-gray-900">
+                      {formatAppDate(invoice.created_at, { includeTime: false, empty: '—' })}
+                    </span>
+                  </div>
+                )}
+                <div className="flex justify-between items-center py-1">
+                  <span className="text-sm font-medium text-gray-600">Replacement Date</span>
+                  <span className="text-sm font-semibold text-gray-900">
+                    {replacementDate ? formatAppDate(replacementDate, { empty: replacementDate }) : '—'}
+                  </span>
+                </div>
+                <div className="flex justify-between items-center py-1">
+                  <span className="text-sm font-medium text-gray-600">Items to Swap</span>
+                  <span className="text-sm font-semibold text-gray-900">
+                    {activeReplacements.length} {activeReplacements.length === 1 ? 'line' : 'lines'} · {totalSwapQty} Pcs
+                  </span>
+                </div>
+
+                <div className="border-t border-gray-200 pt-3 mt-2 space-y-2">
+                  <div className="flex justify-between items-center">
+                    <span className="text-sm font-medium text-gray-600">Old Sold Value</span>
+                    <span className="text-sm font-semibold text-gray-900">₹{formatNumber(oldSoldTotal)}</span>
+                  </div>
+                  {hasKnownNewCost && (
+                    <div className="flex justify-between items-center">
+                      <span className="text-sm font-medium text-gray-600">New Piece Cost</span>
+                      <span className="text-sm font-semibold text-gray-800">₹{formatNumber(newCostTotal)}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between items-center">
+                    <span className="text-sm font-medium text-gray-600">New Charged Value</span>
+                    <span className="text-sm font-semibold text-gray-900">₹{formatNumber(newChargedTotal)}</span>
+                  </div>
+                  <div className="flex justify-between items-center">
+                    <span className="text-sm font-medium text-gray-600">Customer Ledger Diff</span>
+                    <span className={`text-base font-bold ${customerDiff > 0 ? 'text-blue-700' : customerDiff < 0 ? 'text-red-600' : 'text-gray-800'}`}>
+                      {customerDiff >= 0 ? `+₹${formatNumber(customerDiff)}` : `−₹${formatNumber(Math.abs(customerDiff))}`}
+                    </span>
+                  </div>
+                  {customerDiffByCustomer.size > 1 && (
+                    <div className="rounded-lg border border-indigo-100 bg-indigo-50/50 p-2.5 space-y-1 text-xs">
+                      <div className="font-semibold text-indigo-900">Per-Customer Ledger Diff</div>
+                      {Array.from(customerDiffByCustomer.entries()).map(([cname, cdiff]) => (
+                        <div key={cname} className="flex justify-between items-center">
+                          <span className="text-indigo-800 truncate pr-2">{cname}</span>
+                          <span className={`font-bold shrink-0 ${cdiff > 0 ? 'text-blue-700' : cdiff < 0 ? 'text-red-600' : 'text-gray-700'}`}>
+                            {cdiff >= 0 ? `+₹${formatNumber(cdiff)}` : `−₹${formatNumber(Math.abs(cdiff))}`}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {netExchangeProfit !== null && (
+                    <div className="flex justify-between items-center bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
+                      <span className="text-xs font-semibold text-emerald-900">Net Swap Profit (Invoice)</span>
+                      <span className={`text-base font-bold ${netExchangeProfit >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+                        {netExchangeProfit >= 0 ? `+₹${formatNumber(netExchangeProfit)}` : `−₹${formatNumber(Math.abs(netExchangeProfit))}`}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {activeReplacements.length > 0 && (() => {
+                  const tags = Array.from(new Set(activeReplacements.map((r) => r.return_tag).filter(Boolean)));
+                  const tagText =
+                    tags.length === 1 && tags[0] === 'defective'
+                      ? 'marked DEFECTIVE (not added to stock)'
+                      : tags.length === 1 && tags[0] === 'unknown'
+                      ? 'marked UNKNOWN'
+                      : tags.length === 1 && tags[0] === 'returned'
+                      ? 'returned to stock'
+                      : 'tagged per item condition';
+                  return (
+                    <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 text-xs text-slate-700 leading-relaxed">
+                      <div className="font-semibold text-slate-900 mb-1">How this is calculated:</div>
+                      <div>
+                        Old item (<strong>₹{formatNumber(oldSoldTotal)}</strong>) {tagText}.{' '}
+                        {netExchangeProfit !== null ? (
+                          <>
+                            New item charged <strong>₹{formatNumber(newChargedTotal)}</strong> &minus; Cost{' '}
+                            <strong>₹{formatNumber(newCostTotal)}</strong> ={' '}
+                            <strong className="text-emerald-700">₹{formatNumber(netExchangeProfit)} profit</strong> on Invoice &amp; Dashboard.{' '}
+                          </>
+                        ) : null}
+                        {customerDiff > 0
+                          ? `Customer pays ₹${formatNumber(customerDiff)} extra.`
+                          : customerDiff < 0
+                          ? `Customer gets ₹${formatNumber(Math.abs(customerDiff))} credit.`
+                          : 'No extra payment from customer.'}
+                      </div>
+                    </div>
+                  );
+                })()}
+                {customerDiff > 0 && (
+                  <div className="rounded-xl border-2 border-amber-300 bg-amber-50/70 p-3 space-y-2">
+                    <div className="text-xs font-bold text-amber-950">
+                      Settle Extra Amount (+₹{formatNumber(customerDiff)}) <span className="text-red-500">*</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          { key: 'cash', label: 'Cash' },
+                          { key: 'upi', label: 'UPI' },
+                          { key: 'credit', label: 'Credit Ledger' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() => setExtraSettlementMode(opt.key)}
+                          className={`px-2 py-2 rounded-lg text-xs font-bold border transition-all ${
+                            extraSettlementMode === opt.key
+                              ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                              : 'bg-white text-gray-700 border-gray-300 hover:border-blue-400'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="text-[11px] text-amber-900">
+                      {!extraSettlementMode
+                        ? 'Choose Cash, UPI, or Credit Ledger so the invoice settles cleanly with ₹0 Due.'
+                        : extraSettlementMode === 'credit'
+                        ? `₹${formatNumber(customerDiff)} will be debited to the customer's ledger (₹0 Due on invoice).`
+                        : `₹${formatNumber(customerDiff)} will be recorded as ${extraSettlementMode.toUpperCase()} payment (₹0 Due on invoice).`}
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-2.5">
+                <Button
+                  variant="primary"
+                  className="w-full h-11 text-sm font-semibold"
+                  onClick={handleProcessReplacement}
+                  disabled={
+                    !hasReplacements ||
+                    !allSelectedHaveReplacementProduct ||
+                    !allSelectedHaveReturnStatus ||
+                    (customerDiff > 0 && !extraSettlementMode) ||
+                    processReplacementMutation.isPending
+                  }
+                >
+                  {processReplacementMutation.isPending ? 'Processing...' : 'Process Replacement'}
+                </Button>
+                <Button
+                  variant="outline"
+                  className="w-full"
+                  onClick={handleReset}
+                  disabled={processReplacementMutation.isPending}
+                >
+                  Reset
+                </Button>
+              </div>
+            </>
+          );
+        })()}
+      </div>
+    </div>
+  </div>
 
       {/* Toast Container */}
       <ToastContainer toasts={toasts} onRemove={removeToast} />

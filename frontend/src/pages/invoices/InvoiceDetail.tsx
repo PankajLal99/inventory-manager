@@ -147,19 +147,6 @@ function formatExchangeSnapshotNote(snapshot: unknown): string {
   return parts.join(' · ');
 }
 
-/** Small HTML block for A4 / print preview (description column) */
-function formatExchangeSnapshotPrintHtml(snapshot: unknown): string {
-  if (!snapshot || typeof snapshot !== 'object') return '';
-  const o = snapshot as Record<string, unknown>;
-  const bits: string[] = [];
-  if (o.old_product_name != null) bits.push(`Replaced: ${escapeHtml(String(o.old_product_name))}`);
-  if (o.old_barcode != null) bits.push(`old ${escapeHtml(String(o.old_barcode))}`);
-  if (o.original_sale_unit_price != null) bits.push(`sold ₹${escapeHtml(String(o.original_sale_unit_price))}`);
-  if (o.charge_unit_price != null) bits.push(`charged ₹${escapeHtml(String(o.charge_unit_price))}`);
-  if (!bits.length) return '';
-  return `<div style="font-size:10px;color:${INV_THEME.textMuted};margin-top:4px;line-height:1.35;font-weight:500;">${bits.join(' · ')}</div>`;
-}
-
 /** Replace-product metadata lives on the invoice (`exchange_snapshots`), keyed by line id */
 function exchangeSnapshotForItem(inv: { exchange_snapshots?: unknown }, itemId: number): unknown {
   const rows = inv?.exchange_snapshots;
@@ -1931,12 +1918,9 @@ export default function InvoiceDetail() {
       .map((group, i) => {
         const avgUnitPrice = group.totalQuantity > 0 ? group.totalAmount / group.totalQuantity : 0;
         const productDisplay = group.brand ? `${group.name} (${group.brand})` : group.name;
-        const exchangeHtml = group.items
-          .map((item: any) => formatExchangeSnapshotPrintHtml(exchangeSnapshotForItem(inv, item.id)))
-          .join('');
         return `<tr style="background:${i % 2 === 1 ? T.rowAlt : T.white};">
       <td style="border:1px solid ${T.primaryBorder};padding:7px 8px;text-align:center;width:42px;font-size:12px;color:${T.secondaryMuted};font-weight:600;">${lineOffset + i + 1}</td>
-      <td style="border:1px solid ${T.primaryBorder};padding:7px 8px;text-align:left;font-size:12px;font-weight:600;color:${T.text};">${formatProductNameHtml(productDisplay)}${exchangeHtml}</td>
+      <td style="border:1px solid ${T.primaryBorder};padding:7px 8px;text-align:left;font-size:12px;font-weight:600;color:${T.text};">${formatProductNameHtml(productDisplay)}</td>
       <td style="border:1px solid ${T.primaryBorder};padding:7px 8px;text-align:right;width:64px;font-size:12px;font-weight:600;">${escapeHtml(formatNumber(group.totalQuantity, 3))}</td>
       <td style="border:1px solid ${T.primaryBorder};padding:7px 8px;text-align:center;width:52px;font-size:12px;color:${T.textMuted};">Pcs.</td>
       <td style="border:1px solid ${T.primaryBorder};padding:7px 8px;text-align:right;width:80px;font-size:12px;">${escapeHtml(formatAmountINR(avgUnitPrice))}</td>
@@ -2459,31 +2443,13 @@ export default function InvoiceDetail() {
             : group.name;
           const displayText = formatThermalItemName(productDisplay, thermalSettings);
 
-          const exchangeRows = group.items
-            .map((item: any) => {
-              const note = formatExchangeSnapshotNote(exchangeSnapshotForItem(invoice, item.id));
-              if (!note) return '';
-              return `<tr class="sub-row"><td colspan="4">${escapeHtml(note)}</td></tr>`;
-            })
-            .join('');
-          const replacementRows = group.items
-            .map((item: any) => {
-              const rep = item?.replacement_ref;
-              if (!rep) return '';
-              const tag = rep?.return_tag ? escapeHtml(formatTradeInReturnTag(rep.return_tag)) : '—';
-              const ref = rep?.invoice_number || rep?.invoice_id || '—';
-              return `<tr class="sub-row"><td colspan="4" style="color:#065f46;">Replacement ${escapeHtml(String(ref))} · ${tag}</td></tr>`;
-            })
-            .join('');
-
           return `
                     <tr>
                       <td class="col-item">${displayText}</td>
                       <td class="col-qty text-right">${group.totalQuantity}</td>
                       <td class="col-price text-right">₹${formatNumber(group.avgPrice)}</td>
                       <td class="col-total text-right">₹${formatNumber(group.totalAmount)}</td>
-                </tr>
-                  ${exchangeRows}${replacementRows}`;
+                </tr>`;
         }).join('');
       })() : '<tr><td colspan="4">No items</td></tr>'}
           </tbody>
@@ -3208,6 +3174,152 @@ export default function InvoiceDetail() {
           </div>
         </Card>
       </div>
+
+      {/* On-screen Replacement & Exchange Bifurcation (hidden on print/export) */}
+      {(isReplacementReturn || (Array.isArray(inv?.exchange_snapshots) && inv.exchange_snapshots.length > 0)) && (
+        <Card className="no-print border-indigo-200 bg-indigo-50/40">
+          {isReplacementReturn && (() => {
+            const items = Array.isArray(inv?.items) ? inv.items : [];
+            const origSoldTotal = items.reduce((s: number, it: any) => {
+              const qty = parseFloat(String(it.quantity ?? '1')) || 1;
+              const lineOrig = it.original_sold_line_total != null
+                ? parseFloat(String(it.original_sold_line_total))
+                : (parseFloat(String(it.original_sold_unit_price ?? it.unit_price ?? '0')) || 0) * qty;
+              return s + (Number.isFinite(lineOrig) ? lineOrig : 0);
+            }, 0);
+            const acceptedTotal = parseFloat(String(inv?.total ?? '0')) || 0;
+            const extraProfit = origSoldTotal - acceptedTotal;
+            const origBuyers = Array.from(new Set(items.map((it: any) => (it.original_customer_name || '').trim()).filter(Boolean)));
+            const purchaseDates = Array.from(new Set(items.map((it: any) => it.original_purchase_date ? formatAppDate(it.original_purchase_date, { empty: '' }) : '').filter(Boolean)));
+            return (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-base font-bold text-indigo-950">Replacement Return Bifurcation</h3>
+                  <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-800">
+                    {inv?.replacement_mode === 'pending' ? 'Pending Return' : 'Instant Return'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                  <div className="bg-white rounded-lg border border-indigo-100 p-2.5">
+                    <span className="text-gray-500 block">Original Purchase Date</span>
+                    <span className="font-semibold text-gray-900">{purchaseDates.length ? purchaseDates.join(', ') : '—'}</span>
+                  </div>
+                  <div className="bg-white rounded-lg border border-indigo-100 p-2.5">
+                    <span className="text-gray-500 block">Replacement Date</span>
+                    <span className="font-semibold text-gray-900">
+                      {inv?.replacement_date ? formatAppDate(inv.replacement_date, { empty: '—' }) : formatAppDate(inv?.created_at, { empty: '—' })}
+                    </span>
+                  </div>
+                  <div className="bg-white rounded-lg border border-indigo-100 p-2.5">
+                    <span className="text-gray-500 block">Original Buyer</span>
+                    <span className="font-semibold text-gray-900">{origBuyers.length ? origBuyers.join(', ') : (inv?.customer_name || '—')}</span>
+                  </div>
+                  <div className="bg-white rounded-lg border border-indigo-100 p-2.5">
+                    <span className="text-gray-500 block">Ledger Reduced For</span>
+                    <span className="font-semibold text-indigo-700">{inv?.customer_name || '—'}</span>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                  <div className="bg-white rounded-lg border border-gray-200 p-2.5 flex justify-between items-center">
+                    <span className="text-gray-600">Original Sold Total</span>
+                    <span className="font-bold text-gray-900">₹{formatNumber(origSoldTotal)}</span>
+                  </div>
+                  <div className="bg-white rounded-lg border border-blue-200 p-2.5 flex justify-between items-center">
+                    <span className="text-gray-600">Accepted Credit (Ledger)</span>
+                    <span className="font-bold text-blue-700">₹{formatNumber(acceptedTotal)}</span>
+                  </div>
+                  <div className="bg-emerald-50 rounded-lg border border-emerald-200 p-2.5 flex justify-between items-center">
+                    <span className="font-semibold text-emerald-900">Extra Kept (Replacement Profit)</span>
+                    <span className="font-bold text-emerald-700">+₹{formatNumber(extraProfit)}</span>
+                  </div>
+                </div>
+                {items.length > 0 && (
+                  <div className="overflow-x-auto rounded-lg border border-indigo-100 bg-white">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="bg-indigo-50/70 text-[11px] font-semibold uppercase tracking-wide text-indigo-900 border-b border-indigo-100">
+                          <th className="py-2 px-3">Product</th>
+                          <th className="py-2 px-2.5">Purchase Date</th>
+                          <th className="py-2 px-2.5">Sold Date</th>
+                          <th className="py-2 px-2.5">Sold To (Customer)</th>
+                          <th className="py-2 px-2.5 text-right">Sold Price</th>
+                          <th className="py-2 px-3 text-right">Accepted</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {items.map((it: any, idx: number) => (
+                          <tr key={it.id ?? idx} className="hover:bg-gray-50/60">
+                            <td className="py-2 px-3 font-medium text-gray-900">
+                              <ProductName name={it.product_name || '—'} />
+                              {it.original_invoice_number && (
+                                <span className="ml-1.5 font-mono text-[10px] text-gray-500">
+                                  ({it.original_invoice_number})
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2 px-2.5 text-gray-700 whitespace-nowrap">
+                              {it.product_purchase_date ? formatAppDate(it.product_purchase_date, { includeTime: false, empty: '—' }) : '—'}
+                            </td>
+                            <td className="py-2 px-2.5 text-gray-700 whitespace-nowrap">
+                              {(it.original_sold_date || it.original_purchase_date)
+                                ? formatAppDate(it.original_sold_date || it.original_purchase_date, { includeTime: false, empty: '—' })
+                                : '—'}
+                            </td>
+                            <td className="py-2 px-2.5 font-medium text-gray-800">
+                              {it.original_customer_name || inv?.customer_name || '—'}
+                            </td>
+                            <td className="py-2 px-2.5 text-right font-semibold text-gray-900 whitespace-nowrap">
+                              ₹{formatNumber(it.original_sold_unit_price ?? it.unit_price ?? 0)}
+                            </td>
+                            <td className="py-2 px-3 text-right font-semibold text-blue-700 whitespace-nowrap">
+                              ₹{formatNumber(it.accepted_return_price ?? it.manual_unit_price ?? 0)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {Array.isArray(inv?.exchange_snapshots) && inv.exchange_snapshots.length > 0 && (
+            <div className={isReplacementReturn ? 'mt-4 pt-4 border-t border-indigo-200 space-y-2' : 'space-y-2'}>
+              <h3 className="text-base font-bold text-indigo-950">Change-to-Change Exchange Bifurcation</h3>
+              <div className="space-y-2">
+                {inv.exchange_snapshots.map((snap: any, idx: number) => {
+                  const charged = parseFloat(String(snap?.charge_unit_price ?? '0')) || 0;
+                  const cost = snap?.purchase_cost != null ? parseFloat(String(snap.purchase_cost)) : null;
+                  const profit = snap?.exchange_profit != null
+                    ? parseFloat(String(snap.exchange_profit))
+                    : (cost != null && Number.isFinite(cost) ? charged - cost : null);
+                  return (
+                    <div key={idx} className="bg-white rounded-lg border border-indigo-100 p-3 text-xs flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="font-semibold text-gray-900">{snap.old_product_name || 'Old Item'}</span>
+                        <span className="text-gray-400 mx-1.5">&rarr;</span>
+                        <span className="font-semibold text-indigo-700">{snap.new_product_name || 'New Item'}</span>
+                        <div className="text-gray-500 mt-0.5">
+                          {snap.original_purchase_date ? `Purchased: ${formatAppDate(snap.original_purchase_date, { empty: '' })} · ` : ''}
+                          {snap.replacement_date ? `Replaced: ${formatAppDate(snap.replacement_date, { empty: '' })} · ` : ''}
+                          Old Sold: ₹{formatNumber(snap.original_sale_unit_price || 0)} · New Charged: ₹{formatNumber(charged)}
+                          {cost != null && Number.isFinite(cost) ? ` · New Cost: ₹${formatNumber(cost)}` : ''}
+                        </div>
+                      </div>
+                      {profit != null && Number.isFinite(profit) && (
+                        <span className={`px-2.5 py-1 rounded-md font-bold ${profit >= 0 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-red-50 text-red-700 border border-red-200'}`}>
+                          Swap Profit: {profit >= 0 ? `+₹${formatNumber(profit)}` : `−₹${formatNumber(Math.abs(profit))}`}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </Card>
+      )}
 
       {/* Invoice Items */}
       {isDefectiveInvoice && (

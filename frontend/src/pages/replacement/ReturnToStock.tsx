@@ -1,7 +1,12 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { posApi } from '../../lib/api';
+import {
+  clearReplacementDraft,
+  loadReplacementDraft,
+  saveReplacementDraft,
+} from '../../lib/replacementDraftStorage';
 import { formatAppDate, formatNumber } from '../../lib/utils';
 import ProductName from '../../components/ProductName';
 import Button from '../../components/ui/Button';
@@ -10,7 +15,7 @@ import BarcodeScanner from '../../components/BarcodeScanner';
 import Card from '../../components/ui/Card';
 import ToastContainer from '../../components/ui/Toast';
 import type { Toast } from '../../components/ui/Toast';
-import { Search, Camera, AlertTriangle, Package, Plus, Minus, FileText, ArrowLeft, DollarSign } from 'lucide-react';
+import { Search, Camera, AlertTriangle, Plus, Minus, FileText, ArrowLeft, Barcode, Trash2 } from 'lucide-react';
 import { invoiceLineSticker } from '../../lib/invoiceLineSticker';
 
 interface InvoiceItem {
@@ -23,6 +28,9 @@ interface InvoiceItem {
   available_quantity: number;
   unit_price: string;
   manual_unit_price?: string | null;
+  purchase_price?: string | number | null;
+  product_purchase_price?: string | number | null;
+  product_purchase_date?: string | null;
   line_total: string;
   barcode_id?: number;
   barcode_value?: string;
@@ -30,6 +38,7 @@ interface InvoiceItem {
   sold_barcode_value?: string;
   source_invoice_id?: number;
   source_invoice_number?: string;
+  source_invoice_date?: string;
   source_store?: number;
   source_customer?: number | null;
   source_customer_name?: string;
@@ -47,12 +56,25 @@ interface Invoice {
   store?: number;
 }
 
+const RETURN_TO_STOCK_DRAFT_KEY = 'return_to_stock_draft_v1';
+
+type ReturnToStockDraft = {
+  invoice?: Invoice | null;
+  selectedItems?: Record<number, number>;
+  itemTags?: Record<number, 'returned' | 'defective' | 'unknown'>;
+};
+
 export default function ReturnToStock() {
   const navigate = useNavigate();
+  const initialDraft = loadReplacementDraft<ReturnToStockDraft>(RETURN_TO_STOCK_DRAFT_KEY);
   const [searchValue, setSearchValue] = useState('');
-  const [selectedItems, setSelectedItems] = useState<Record<number, number>>({}); // item_id -> quantity to return
-  const [itemTags, setItemTags] = useState<Record<number, 'returned' | 'defective' | 'unknown'>>({}); // item_id -> return status
-  const [invoice, setInvoice] = useState<Invoice | null>(null);
+  const [selectedItems, setSelectedItems] = useState<Record<number, number>>(
+    () => (initialDraft?.selectedItems && typeof initialDraft.selectedItems === 'object' ? initialDraft.selectedItems : {})
+  ); // item_id -> quantity to return
+  const [itemTags, setItemTags] = useState<Record<number, 'returned' | 'defective' | 'unknown'>>(
+    () => (initialDraft?.itemTags && typeof initialDraft.itemTags === 'object' ? initialDraft.itemTags : {})
+  ); // item_id -> return status
+  const [invoice, setInvoice] = useState<Invoice | null>(() => initialDraft?.invoice ?? null);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [showScanner, setShowScanner] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -60,19 +82,24 @@ export default function ReturnToStock() {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const queryClient = useQueryClient();
 
-  const normalizeCustomerName = (name?: string) => (name || '').trim().toLowerCase();
-  const isSameCustomer = (a: Invoice, b: Invoice) => {
-    if (a.customer !== null && a.customer !== undefined && b.customer !== null && b.customer !== undefined) {
-      return a.customer === b.customer;
+  useEffect(() => {
+    if (!invoice && Object.keys(selectedItems).length === 0) {
+      clearReplacementDraft(RETURN_TO_STOCK_DRAFT_KEY);
+      return;
     }
-    if ((a.customer ?? null) !== (b.customer ?? null)) return false;
-    return normalizeCustomerName(a.customer_name) === normalizeCustomerName(b.customer_name);
-  };
+    saveReplacementDraft<ReturnToStockDraft>(RETURN_TO_STOCK_DRAFT_KEY, {
+      invoice,
+      selectedItems,
+      itemTags,
+    });
+  }, [invoice, selectedItems, itemTags]);
+
   const withInvoiceContext = (items: InvoiceItem[], sourceInvoice: Invoice): InvoiceItem[] =>
     items.map((item) => ({
       ...item,
       source_invoice_id: sourceInvoice.id,
       source_invoice_number: sourceInvoice.invoice_number,
+      source_invoice_date: sourceInvoice.created_at,
       source_store: sourceInvoice.store,
       source_customer: sourceInvoice.customer ?? null,
       source_customer_name: sourceInvoice.customer_name,
@@ -193,17 +220,7 @@ export default function ReturnToStock() {
     const foundInvoice = data.invoice as Invoice;
     const matchingItems = withInvoiceContext(foundInvoice.items as InvoiceItem[], foundInvoice);
 
-    if (invoice && !isSameCustomer(foundInvoice, invoice)) {
-      const switchConfirmed = window.confirm(
-        `This barcode belongs to customer ${foundInvoice.customer_name || 'N/A'}, while current selection is for ${invoice.customer_name || 'N/A'}. Do you want to clear current selection and switch customer?`
-      );
-      if (!switchConfirmed) return;
-      applyInvoiceResult(foundInvoice, searchValue.trim());
-      showToast(`Switched to customer ${foundInvoice.customer_name || 'N/A'}.`, 'success');
-      return;
-    }
-
-    if (invoice && isSameCustomer(foundInvoice, invoice)) {
+    if (invoice) {
       setInvoice((prev) => {
         if (!prev) return prev;
         const existingIds = new Set(prev.items.map((i) => i.id));
@@ -224,7 +241,7 @@ export default function ReturnToStock() {
       showToast(
         foundInvoice.id === invoice.id
           ? `Added ${matchingItems.length} item(s) to return list`
-          : `Added ${matchingItems.length} item(s) from invoice ${foundInvoice.invoice_number}`,
+          : `Added ${matchingItems.length} item(s) (${foundInvoice.customer_name || 'N/A'} · ${foundInvoice.invoice_number})`,
         'success'
       );
       return;
@@ -268,25 +285,6 @@ export default function ReturnToStock() {
       const matchingItems = withInvoiceContext(foundInvoice.items as InvoiceItem[], foundInvoice);
 
       if (invoice) {
-        if (!isSameCustomer(foundInvoice, invoice)) {
-          const switchConfirmed = window.confirm(
-            `This barcode belongs to customer ${foundInvoice.customer_name || 'N/A'}, while current selection is for ${invoice.customer_name || 'N/A'}. Do you want to clear current selection and switch customer?`
-          );
-          if (!switchConfirmed) return;
-
-          setInvoice({ ...foundInvoice, items: matchingItems });
-          setSearchError(null);
-          setSearchValue('');
-          const initialSelected: Record<number, number> = {};
-          matchingItems.forEach((item: InvoiceItem) => {
-            initialSelected[item.id] = Math.min(1, item.available_quantity);
-          });
-          setSelectedItems(initialSelected);
-          setItemTags({});
-          showToast(`Switched to customer ${foundInvoice.customer_name || 'N/A'}.`, 'success');
-          return;
-        }
-
         setInvoice((prev) => {
           if (!prev) return prev;
           const existingIds = new Set(prev.items.map((i) => i.id));
@@ -305,7 +303,7 @@ export default function ReturnToStock() {
         showToast(
           foundInvoice.id === invoice.id
             ? `Added ${matchingItems.length} item(s) to return list`
-            : `Added ${matchingItems.length} item(s) from invoice ${foundInvoice.invoice_number}`,
+            : `Added ${matchingItems.length} item(s) (${foundInvoice.customer_name || 'N/A'} · ${foundInvoice.invoice_number})`,
           'success'
         );
         setSearchValue('');
@@ -427,6 +425,7 @@ export default function ReturnToStock() {
       queryClient.invalidateQueries({ queryKey: ['cart'] });
       showToast('Items returned to stock successfully', 'success');
       if (involvedInvoiceIds.size === 1) {
+        clearReplacementDraft(RETURN_TO_STOCK_DRAFT_KEY);
         navigate(`/invoices/${Array.from(involvedInvoiceIds)[0]}`);
       } else {
         handleReset();
@@ -436,7 +435,26 @@ export default function ReturnToStock() {
     }
   };
 
+  const handleRemoveItem = (itemId: number) => {
+    setSelectedItems((prev) => {
+      const next = { ...prev };
+      delete next[itemId];
+      return next;
+    });
+    setItemTags((prev) => {
+      const next = { ...prev };
+      delete next[itemId];
+      return next;
+    });
+    setInvoice((prev) => {
+      if (!prev) return null;
+      const remaining = prev.items.filter((i) => i.id !== itemId);
+      return remaining.length > 0 ? { ...prev, items: remaining } : null;
+    });
+  };
+
   const handleReset = () => {
+    clearReplacementDraft(RETURN_TO_STOCK_DRAFT_KEY);
     setSearchValue('');
     setInvoice(null);
     setSelectedItems({});
@@ -454,8 +472,29 @@ export default function ReturnToStock() {
       .filter((item) => (selectedItems[item.id] || 0) > 0)
       .map((item) => item.source_invoice_number || invoice.invoice_number))]
     : [];
+  const involvedCustomerNames = invoice
+    ? [...new Set(invoice.items
+      .map((item) => (item.source_customer_name || invoice.customer_name || '').trim())
+      .filter(Boolean))]
+    : [];
+  const refundByCustomer = (() => {
+    const map = new Map<string, number>();
+    if (!invoice) return map;
+    for (const [itemId, qty] of Object.entries(selectedItems)) {
+      const quantityNum = Number(qty);
+      if (quantityNum <= 0) continue;
+      const item = invoice.items.find((i) => i.id === parseInt(itemId));
+      if (!item) continue;
+      const lineTotal = parseFloat(item.line_total) || 0;
+      const itemQuantity = parseFloat(item.quantity) || 1;
+      const pricePerUnit = itemQuantity > 0 ? lineTotal / itemQuantity : parseFloat(item.manual_unit_price || item.unit_price || '0');
+      const cname = (item.source_customer_name || invoice.customer_name || 'Customer').trim();
+      map.set(cname, (map.get(cname) || 0) + pricePerUnit * quantityNum);
+    }
+    return map;
+  })();
 
-  // Calculate estimated refund amount
+  // Calculate estimated refund amount & original cost
   const estimatedRefundAmount = invoice ? Object.entries(selectedItems).reduce((sum, [itemId, quantity]) => {
     const quantityNum = Number(quantity);
     if (quantityNum > 0) {
@@ -471,37 +510,49 @@ export default function ReturnToStock() {
     return sum;
   }, 0) : 0;
 
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center gap-4">
-        <Button
-          variant="outline"
-          onClick={() => navigate('/replacement')}
-          className="flex items-center gap-2"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          Back
-        </Button>
-        <h1 className="text-2xl font-bold text-gray-900">Return to Stock</h1>
-      </div>
+  const totalOriginalCost = invoice ? Object.entries(selectedItems).reduce((sum, [itemId, quantity]) => {
+    const quantityNum = Number(quantity);
+    if (quantityNum > 0) {
+      const item = invoice.items.find(i => i.id === parseInt(itemId));
+      if (item) {
+        const rawCost = parseFloat(String(item.product_purchase_price ?? item.purchase_price ?? '0'));
+        if (Number.isFinite(rawCost) && rawCost > 0) return sum + rawCost * quantityNum;
+      }
+    }
+    return sum;
+  }, 0) : 0;
 
-      <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-        <div className="flex items-start gap-2">
-          <AlertTriangle className="h-5 w-5 text-blue-600 mt-0.5 flex-shrink-0" />
-          <div className="text-sm text-blue-800">
-            <p className="font-semibold mb-2">Return to Stock:</p>
-            <ul className="list-disc list-inside space-y-1">
-              <li>Find the invoice containing items to return</li>
-              <li>Select items and quantities to return</li>
-              <li>Items will be removed from invoice and added back to inventory</li>
-              <li>Customer will receive a refund (credit entry in ledger)</li>
-            </ul>
+  const selectedLineCount = Object.values(selectedItems).filter((qty) => qty > 0).length;
+  const allSelectedHaveReturnTag = Object.entries(selectedItems)
+    .filter(([, qty]) => qty > 0)
+    .every(([itemId]) => Boolean(itemTags[Number(itemId)]));
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-4">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => navigate('/replacement')}
+            className="flex items-center gap-2"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Back
+          </Button>
+          <div>
+            <h1 className="text-xl sm:text-2xl font-bold text-gray-900">Return to Stock</h1>
+            <p className="text-sm text-gray-600">
+              Scan a sold barcode or search invoice, choose return condition &amp; quantity, and credit the customer&apos;s ledger.
+            </p>
           </div>
         </div>
       </div>
 
-      <Card>
-        <div className="space-y-4">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="lg:col-span-2 space-y-4">
+          <Card>
+            <div className="space-y-4">
           {/* Search Section */}
           <div className="space-y-2">
             <label className="block text-sm font-medium text-gray-700">
@@ -608,8 +659,12 @@ export default function ReturnToStock() {
                 </div>
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
                   <div>
-                    <span className="text-gray-600 block text-xs">Customer</span>
-                    <span className="font-medium">{invoice.customer_name || 'N/A'}</span>
+                    <span className="text-gray-600 block text-xs">
+                      {involvedCustomerNames.length > 1 ? `Customers (${involvedCustomerNames.length})` : 'Customer'}
+                    </span>
+                    <span className="font-medium">
+                      {involvedCustomerNames.length > 0 ? involvedCustomerNames.join(', ') : (invoice.customer_name || 'N/A')}
+                    </span>
                   </div>
                   <div>
                     <span className="text-gray-600 block text-xs">Invoices in Selection</span>
@@ -633,179 +688,204 @@ export default function ReturnToStock() {
               {/* Invoice Items */}
               <div className="space-y-2">
                 <h3 className="font-semibold text-gray-900">Select Items to Return</h3>
-                <div className="border rounded-lg divide-y max-h-96 overflow-y-auto">
+                <div className="border rounded-xl divide-y divide-gray-200 overflow-hidden">
                   {invoice.items.map((item) => {
                     const isSelected = (selectedItems[item.id] || 0) > 0;
                     const maxQuantity = item.available_quantity;
                     const selectedQuantity = selectedItems[item.id] || 0;
+                    const effectivePrice = parseFloat(item.manual_unit_price || item.unit_price || '0');
+                    const lineTotal = parseFloat(item.line_total || '0');
+                    const itemQuantity = parseFloat(item.quantity) || 1;
+                    const pricePerUnit = itemQuantity > 0 ? lineTotal / itemQuantity : effectivePrice;
+                    const lineRefund = pricePerUnit * selectedQuantity;
+                    const unitCostRaw = parseFloat(String(item.product_purchase_price ?? item.purchase_price ?? ''));
+                    const hasUnitCost = Number.isFinite(unitCostRaw) && unitCostRaw > 0;
+                    const soldDate = item.source_invoice_date || invoice.created_at;
+                    const buyerName = item.source_customer_name || invoice.customer_name;
+                    const invNum = item.source_invoice_number || invoice.invoice_number;
 
                     return (
                       <div
                         key={item.id}
-                        className={`p-3 hover:bg-gray-50 transition-colors ${isSelected ? 'bg-blue-50' : ''
-                          }`}
+                        className={`p-4 transition-colors ${isSelected ? 'bg-blue-50/40' : 'bg-white hover:bg-gray-50'}`}
                       >
-                        <div className="flex items-start justify-between gap-4">
-                          <div className="flex-1 flex items-start gap-3">
+                        <div className="flex flex-col xl:flex-row xl:items-start justify-between gap-3">
+                          <div className="flex-1 min-w-0 flex items-start gap-3">
                             <input
                               type="checkbox"
                               checked={isSelected}
                               onChange={() => handleItemToggle(item.id)}
-                              className="w-4 h-4 text-blue-600 rounded mt-1"
+                              className="w-4 h-4 text-blue-600 rounded mt-1 cursor-pointer shrink-0"
                             />
-                            <div className="flex-1">
-                              <ProductName as="div"
-                                className="font-medium text-gray-900"
-                                
-                               name={item.product_name} />
-                              <div className="text-sm text-gray-600 mt-1">
-                                {item.barcode_value && item.barcode_value !== item.barcode_full && <>Short code: {item.barcode_value}</>}
-                                {item.barcode_value && item.barcode_value !== item.barcode_full && item.barcode_full && <> | </>}
-                                {item.barcode_full && <>Barcode: {item.barcode_full}</>}
+                            <div className="flex-1 min-w-0">
+                              <ProductName as="div" className="font-bold text-sm text-gray-900 leading-snug" name={item.product_name} />
+                              <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+                                <span className="inline-flex items-center gap-1 font-mono font-semibold bg-white text-gray-800 border border-gray-200 px-2 py-0.5 rounded-md shadow-2xs">
+                                  <Barcode className="h-3 w-3 text-gray-400" />
+                                  {item.barcode_value || item.barcode_full || item.sold_barcode_value || '—'}
+                                </span>
+                                {invNum && (
+                                  <span className="font-mono text-gray-600 bg-white border border-gray-200 px-2 py-0.5 rounded-md">
+                                    {invNum}
+                                  </span>
+                                )}
+                                {item.product_purchase_date && (
+                                  <span className="inline-flex items-center gap-1 bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md">
+                                    <span className="text-slate-500">Purchased</span>
+                                    <strong className="font-semibold text-slate-900">
+                                      {formatAppDate(item.product_purchase_date, { includeTime: false, empty: '' })}
+                                    </strong>
+                                  </span>
+                                )}
+                                {soldDate && (
+                                  <span className="inline-flex items-center gap-1 bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md">
+                                    <span className="text-slate-500">Sold</span>
+                                    <strong className="font-semibold text-slate-900">
+                                      {formatAppDate(soldDate, { includeTime: false, empty: '' })}
+                                    </strong>
+                                  </span>
+                                )}
+                                {buyerName && (
+                                  <span className="inline-flex items-center gap-1 bg-indigo-50 text-indigo-800 border border-indigo-100 px-2 py-0.5 rounded-md">
+                                    <span className="text-indigo-500">Buyer</span>
+                                    <strong className="font-semibold">{buyerName}</strong>
+                                  </span>
+                                )}
                               </div>
-                              <div className="text-sm text-gray-500 mt-1">
-                                Sold: {item.quantity} | Available: {item.available_quantity}
-                              </div>
-                              <div className="text-sm text-gray-600 mt-1">
-                                Price: ₹{formatNumber(item.manual_unit_price || item.unit_price || 0)} per unit
-                              </div>
+                              {isSelected && maxQuantity > 1 && (
+                                <div className="mt-2 inline-flex items-center gap-1.5 bg-white border border-gray-200 rounded-md px-2 py-1">
+                                  <span className="text-[11px] font-medium text-gray-600">Return Qty:</span>
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => {
+                                      if (selectedQuantity > 1) {
+                                        handleQuantityChange(item.id, String(selectedQuantity - 1), maxQuantity);
+                                      }
+                                    }}
+                                    disabled={selectedQuantity <= 1}
+                                  >
+                                    <Minus className="h-3 w-3" />
+                                  </Button>
+                                  <span className="text-xs font-bold text-gray-900 min-w-[1.5rem] text-center">
+                                    {selectedQuantity} / {maxQuantity}
+                                  </span>
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => {
+                                      if (selectedQuantity < maxQuantity) {
+                                        handleQuantityChange(item.id, String(selectedQuantity + 1), maxQuantity);
+                                      }
+                                    }}
+                                    disabled={selectedQuantity >= maxQuantity}
+                                  >
+                                    <Plus className="h-3 w-3" />
+                                  </Button>
+                                </div>
+                              )}
                             </div>
                           </div>
-                          {isSelected && (
-                            <div className="flex flex-col items-end gap-3">
-                              {/* Return Condition (Traffic Signals) */}
-                              <div className="flex items-center gap-2 mb-1">
-                                <button
-                                  type="button"
-                                  onClick={() => handleReturnTagChange(item.id, 'returned')}
-                                  className={`w-5 h-5 rounded-full bg-green-500 border-2 transition-all hover:scale-110 ${itemTags[item.id] === 'returned'
-                                    ? 'border-gray-900 scale-110 shadow-sm ring-1 ring-green-200'
-                                    : 'border-transparent opacity-30 hover:opacity-60'
+
+                          <div className="flex flex-wrap items-stretch gap-2 shrink-0 pl-7 xl:pl-0">
+                            <div className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-right min-w-[82px] flex flex-col justify-center">
+                              <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">Orig. Cost</span>
+                              <span className="text-sm font-bold text-gray-800">
+                                {hasUnitCost ? `₹${formatNumber(unitCostRaw)}` : '—'}
+                              </span>
+                            </div>
+
+                            <div className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-right min-w-[90px] flex flex-col justify-center">
+                              <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">Sold Price</span>
+                              <span className="text-sm font-bold text-gray-900">₹{formatNumber(pricePerUnit)}</span>
+                              {hasUnitCost && pricePerUnit > 0 && (
+                                <span className="text-[10px] font-medium text-emerald-700 leading-tight">
+                                  Margin ₹{formatNumber(pricePerUnit - unitCostRaw)}
+                                </span>
+                              )}
+                            </div>
+
+                            {isSelected && (
+                              <div
+                                className={`flex flex-col items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 min-w-[94px] ${
+                                  !itemTags[item.id]
+                                    ? 'ring-1 ring-amber-300 bg-amber-50'
+                                    : itemTags[item.id] === 'defective'
+                                    ? 'border border-red-200 bg-red-50/70'
+                                    : itemTags[item.id] === 'returned'
+                                    ? 'border border-emerald-200 bg-emerald-50/70'
+                                    : 'border border-yellow-200 bg-yellow-50/70'
+                                }`}
+                              >
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleReturnTagChange(item.id, 'returned')}
+                                    className={`w-5 h-5 rounded-full bg-green-500 border-2 transition-all hover:scale-110 ${
+                                      itemTags[item.id] === 'returned'
+                                        ? 'border-gray-900 scale-110 shadow-sm ring-1 ring-green-200'
+                                        : 'border-transparent opacity-30 hover:opacity-60'
                                     }`}
-                                  title="Returned (Good condition)"
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => handleReturnTagChange(item.id, 'defective')}
-                                  className={`w-5 h-5 rounded-full bg-red-500 border-2 transition-all hover:scale-110 ${itemTags[item.id] === 'defective'
-                                    ? 'border-gray-900 scale-110 shadow-sm ring-1 ring-red-200'
-                                    : 'border-transparent opacity-30 hover:opacity-60'
+                                    title="Returned (Good condition)"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => handleReturnTagChange(item.id, 'defective')}
+                                    className={`w-5 h-5 rounded-full bg-red-500 border-2 transition-all hover:scale-110 ${
+                                      itemTags[item.id] === 'defective'
+                                        ? 'border-gray-900 scale-110 shadow-sm ring-1 ring-red-200'
+                                        : 'border-transparent opacity-30 hover:opacity-60'
                                     }`}
-                                  title="Defective"
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => handleReturnTagChange(item.id, 'unknown')}
-                                  className={`w-5 h-5 rounded-full bg-yellow-400 border-2 transition-all hover:scale-110 ${itemTags[item.id] === 'unknown'
-                                    ? 'border-gray-900 scale-110 shadow-sm ring-1 ring-yellow-200'
-                                    : 'border-transparent opacity-30 hover:opacity-60'
+                                    title="Defective"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => handleReturnTagChange(item.id, 'unknown')}
+                                    className={`w-5 h-5 rounded-full bg-yellow-400 border-2 transition-all hover:scale-110 ${
+                                      itemTags[item.id] === 'unknown'
+                                        ? 'border-gray-900 scale-110 shadow-sm ring-1 ring-yellow-200'
+                                        : 'border-transparent opacity-30 hover:opacity-60'
                                     }`}
-                                  title="Unknown"
-                                />
-                                <span className="text-[10px] font-bold text-gray-500 capitalize min-w-[50px]">
-                                  {itemTags[item.id] || 'select'}
+                                    title="Unknown"
+                                  />
+                                </div>
+                                <span
+                                  className={`text-[10px] font-bold uppercase tracking-wide ${
+                                    !itemTags[item.id]
+                                      ? 'text-amber-800'
+                                      : itemTags[item.id] === 'defective'
+                                      ? 'text-red-700'
+                                      : itemTags[item.id] === 'returned'
+                                      ? 'text-emerald-700'
+                                      : 'text-yellow-800'
+                                  }`}
+                                >
+                                  {itemTags[item.id] || 'Select tag'}
                                 </span>
                               </div>
+                            )}
 
-                              <div className="flex items-center gap-2">
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  onClick={() => {
-                                    if (selectedQuantity > 0) {
-                                      handleQuantityChange(item.id, String(selectedQuantity - 1), maxQuantity);
-                                    }
-                                  }}
-                                  disabled={selectedQuantity <= 0}
-                                >
-                                  <Minus className="h-4 w-4" />
-                                </Button>
-                                <Input
-                                  type="number"
-                                  step="1"
-                                  value={selectedQuantity}
-                                  onChange={(e) => handleQuantityChange(item.id, e.target.value, maxQuantity)}
-                                  onBlur={(e) => {
-                                    const val = Math.max(0, Math.min(parseInt(e.target.value) || 0, maxQuantity));
-                                    handleQuantityChange(item.id, val.toString(), maxQuantity);
-                                  }}
-                                  min={0}
-                                  max={maxQuantity}
-                                  className="w-20 text-center"
-                                />
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  onClick={() => {
-                                    if (selectedQuantity < maxQuantity) {
-                                      handleQuantityChange(item.id, String(selectedQuantity + 1), maxQuantity);
-                                    }
-                                  }}
-                                  disabled={selectedQuantity >= maxQuantity}
-                                >
-                                  <Plus className="h-4 w-4" />
-                                </Button>
+                            {isSelected && (
+                              <div className="rounded-lg border border-emerald-200 bg-emerald-50/80 px-3 py-1.5 text-right min-w-[84px] flex flex-col justify-center">
+                                <span className="text-[10px] font-semibold uppercase tracking-wide text-emerald-700">Refund</span>
+                                <span className="text-sm font-bold text-emerald-800">₹{formatNumber(lineRefund)}</span>
                               </div>
-                              {/* Refund amount for this item */}
-                              <div className="text-xs text-green-600 font-medium">
-                                Refund: ₹{(() => {
-                                  const effectivePrice = parseFloat(item.manual_unit_price || item.unit_price || '0');
-                                  const lineTotal = parseFloat(item.line_total || '0');
-                                  const itemQuantity = parseFloat(item.quantity) || 1;
-                                  // Use line_total / quantity for accurate per-unit price (accounts for discounts/taxes)
-                                  const pricePerUnit = itemQuantity > 0 ? lineTotal / itemQuantity : effectivePrice;
-                                  return formatNumber(pricePerUnit * selectedQuantity);
-                                })()}
-                              </div>
-                            </div>
-                          )}
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveItem(item.id)}
+                              className="px-2.5 rounded-lg text-red-600 bg-red-50 border border-red-200 hover:bg-red-100 transition-all flex items-center justify-center"
+                              title="Remove item from list"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
                         </div>
                       </div>
                     );
                   })}
                 </div>
-              </div>
-
-              {/* Summary */}
-              {hasSelectedItems && (
-                <div className="bg-blue-50 p-4 rounded-lg border border-blue-200">
-                  <div className="flex items-center gap-2 mb-2">
-                    <Package className="h-5 w-5 text-blue-600" />
-                    <span className="font-semibold text-blue-900">Return Summary</span>
-                  </div>
-                  <div className="text-sm text-blue-800 space-y-1">
-                    <div>Total items selected: {Object.values(selectedItems).filter(qty => qty > 0).length}</div>
-                    <div>Total quantity to return: {totalItemsToReturn}</div>
-                    <div className="mt-2 pt-2 border-t border-blue-300">
-                      <div className="flex items-center gap-2 mb-1">
-                        <DollarSign className="h-4 w-4" />
-                        <span className="font-semibold">Estimated Refund Amount:</span>
-                      </div>
-                      <div className="font-semibold text-green-700">
-                        ₹{formatNumber(estimatedRefundAmount)}
-                        <span className="text-xs font-normal text-gray-600 ml-2">(Credit entry will be created in customer ledger)</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* Actions */}
-              <div className="flex gap-2 justify-end pt-2 border-t">
-                <Button
-                  variant="outline"
-                  onClick={handleReset}
-                  disabled={processReturnMutation.isPending}
-                >
-                  Reset
-                </Button>
-                <Button
-                  variant="primary"
-                  onClick={handleProcessReturn}
-                  disabled={!hasSelectedItems || processReturnMutation.isPending}
-                >
-                  {processReturnMutation.isPending ? 'Processing...' : 'Return to Stock'}
-                </Button>
               </div>
             </div>
           )}
@@ -819,6 +899,118 @@ export default function ReturnToStock() {
           )}
         </div>
       </Card>
+        </div>
+
+        {/* Right-hand Summary & Bifurcation Block (matches POS & Replacement POS) */}
+        <div className="lg:col-span-1 space-y-4">
+          <div className="bg-white rounded-2xl shadow-lg border border-gray-100 p-6 lg:sticky lg:top-4">
+            <div className="flex items-center gap-2 mb-5 pb-4 border-b border-gray-200">
+              <FileText className="h-5 w-5 text-blue-600" />
+              <h2 className="text-xl font-bold text-gray-900">Return Summary &amp; Bifurcation</h2>
+            </div>
+
+            <div className="space-y-2.5 mb-5">
+              {invoice?.store_name && (
+                <div className="flex justify-between items-center py-1 border-b border-gray-100">
+                  <span className="text-sm font-medium text-gray-600">Store</span>
+                  <span className="text-sm font-semibold text-gray-900">{invoice.store_name}</span>
+                </div>
+              )}
+              {involvedCustomerNames.length > 0 && (
+                <div className="py-1 flex justify-between items-start gap-2">
+                  <span className="text-sm font-medium text-gray-600 shrink-0">
+                    {involvedCustomerNames.length > 1 ? `Customers (${involvedCustomerNames.length})` : 'Customer (Ledger)'}
+                  </span>
+                  <div className="flex flex-wrap justify-end gap-1">
+                    {involvedCustomerNames.map((name) => (
+                      <span
+                        key={name}
+                        className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold bg-indigo-50 text-indigo-800 border border-indigo-100"
+                      >
+                        {name}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {invoice?.created_at && (
+                <div className="flex justify-between items-center py-1">
+                  <span className="text-sm font-medium text-gray-600">Sold Date</span>
+                  <span className="text-sm font-semibold text-gray-900">
+                    {formatAppDate(invoice.created_at, { includeTime: false, empty: '—' })}
+                  </span>
+                </div>
+              )}
+              <div className="flex justify-between items-center py-1">
+                <span className="text-sm font-medium text-gray-600">Items / Total Qty</span>
+                <span className="text-sm font-semibold text-gray-900">
+                  {selectedLineCount} {selectedLineCount === 1 ? 'line' : 'lines'} · {totalItemsToReturn} Pcs
+                </span>
+              </div>
+
+              <div className="border-t border-gray-200 pt-3 mt-2 space-y-2">
+                <div className="flex justify-between items-center">
+                  <span className="text-sm font-medium text-gray-600">Original Price (Purchase Cost)</span>
+                  <span className="text-sm font-semibold text-gray-800">
+                    {totalOriginalCost > 0 ? `₹${formatNumber(totalOriginalCost)}` : '—'}
+                  </span>
+                </div>
+                <div className="flex justify-between items-center bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2.5">
+                  <span className="text-xs font-semibold text-emerald-900">Refund Credit (Ledger)</span>
+                  <span className="text-lg font-bold text-emerald-700">₹{formatNumber(estimatedRefundAmount)}</span>
+                </div>
+                {refundByCustomer.size > 1 && (
+                  <div className="rounded-lg border border-indigo-100 bg-indigo-50/50 p-2.5 space-y-1 text-xs">
+                    <div className="font-semibold text-indigo-900">Per-Customer Ledger Credit</div>
+                    {Array.from(refundByCustomer.entries()).map(([cname, amt]) => (
+                      <div key={cname} className="flex justify-between items-center">
+                        <span className="text-indigo-800 truncate pr-2">{cname}</span>
+                        <span className="font-bold text-emerald-700 shrink-0">₹{formatNumber(amt)}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {hasSelectedItems && (
+                <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 text-xs text-slate-700 leading-relaxed">
+                  <div className="font-semibold text-slate-900 mb-1">How this works:</div>
+                  <div>
+                    <strong>{totalItemsToReturn}</strong> unit(s) removed from invoice and tagged per condition (<strong>Returned</strong> adds back to stock; <strong>Defective</strong> stays out of stock).{' '}
+                    <strong>₹{formatNumber(estimatedRefundAmount)}</strong> credit is posted to{' '}
+                    <strong>{invoice?.customer_name || 'customer'}</strong>&apos;s ledger.
+                  </div>
+                </div>
+              )}
+
+              {hasSelectedItems && !allSelectedHaveReturnTag && (
+                <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                  Select a return tag (green, red, or yellow) for every selected item before processing.
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-2.5">
+              <Button
+                variant="primary"
+                className="w-full h-11 text-sm font-semibold"
+                onClick={handleProcessReturn}
+                disabled={!hasSelectedItems || !allSelectedHaveReturnTag || processReturnMutation.isPending}
+              >
+                {processReturnMutation.isPending ? 'Processing...' : 'Return to Stock'}
+              </Button>
+              <Button
+                variant="outline"
+                className="w-full"
+                onClick={handleReset}
+                disabled={processReturnMutation.isPending}
+              >
+                Reset
+              </Button>
+            </div>
+          </div>
+        </div>
+      </div>
 
       {/* Toast Container */}
       <ToastContainer toasts={toasts} onRemove={removeToast} />

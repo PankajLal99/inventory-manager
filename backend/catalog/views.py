@@ -1675,6 +1675,15 @@ def build_barcode_response(barcode_obj, product, logger, match_type='exact'):
     response_data['barcode_id'] = barcode_obj.id
     response_data['barcode_tag'] = barcode_obj.tag
     response_data['barcode_available'] = barcode_obj.tag in ['new', 'returned']
+    try:
+        bp_cost = barcode_obj.get_purchase_price()
+        if bp_cost is not None and bp_cost > 0:
+            response_data['purchase_price'] = float(bp_cost)
+        bp_sell = barcode_obj.get_selling_price()
+        if bp_sell is not None and bp_sell > 0:
+            response_data['selling_price'] = float(bp_sell)
+    except Exception:
+        pass
     
     # Get status message based on tag
     status_message, barcode_status = get_barcode_status_message(barcode_obj, sold_invoice)
