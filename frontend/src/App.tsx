@@ -1,6 +1,6 @@
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToastProvider } from './lib/toast';
 import { auth } from './lib/auth';
@@ -17,80 +17,81 @@ import Layout from './components/layout/Layout';
 import CreditLayout from './components/layout/CreditLayout';
 import SalaryBookLayout from './components/layout/SalaryBookLayout';
 
-import Dashboard from './pages/dashboard/Dashboard';
-import Products from './pages/products/Products';
-import POS from './pages/pos/POS';
-import POSRepair from './pages/pos/POSRepair';
-import Customers from './pages/customers/Customers';
-import Invoices from './pages/invoices/Invoices';
-import InvoiceDetail from './pages/invoices/InvoiceDetail';
-import Purchases from './pages/purchases/Purchases';
-import SalaryBookDashboard from './pages/salary-book/Dashboard';
-import EmployeeList from './pages/salary-book/EmployeeList';
-import Reports from './pages/reports/Reports';
-import Search from './pages/search/Search';
-import ProductDetail from './pages/products/ProductDetail';
-import RepairRegistration from './pages/pos/RepairRegistration';
-import ActiveCartsOverview from './pages/pos/ActiveCartsOverview';
-import PersonalCustomers from './pages/customers/PersonalCustomers';
-import PurchaseDetail from './pages/purchases/PurchaseDetail';
-import Pricing from './pages/pricing/Pricing';
-import History from './pages/history/History';
-import InvoiceEdit from './pages/invoices/InvoiceEdit';
-import Replacement from './pages/replacement/Replacement';
-import ReplacementPOS from './pages/replacement/ReplacementPOS';
-import ReplaceProduct from './pages/replacement/ReplaceProduct';
-import ReturnToStock from './pages/replacement/ReturnToStock';
-import CreditNoteReplacement from './pages/replacement/CreditNoteReplacement';
-import CreditNotes from './pages/credit-notes/CreditNotes';
-import CreditNoteShowcase from './pages/credit-notes/CreditNoteShowcase';
-import Repairs from './pages/repair/Repairs';
-import Ledger from './pages/ledger/Ledger';
-import LedgerDetail from './pages/ledger/LedgerDetail';
-import PersonalLedger from './pages/ledger/PersonalLedger';
-import PersonalLedgerDetail from './pages/ledger/PersonalLedgerDetail';
-import PersonalLedgerLayout from './pages/ledger/PersonalLedgerLayout';
-import InternalLedger from './pages/ledger/InternalLedger';
-import InternalLedgerDetail from './pages/ledger/InternalLedgerDetail';
-import Stores from './pages/stores/Stores';
-import VendorPurchases from './pages/purchases/VendorPurchases';
-import VendorPurchaseDetail from './pages/purchases/VendorPurchaseDetail';
-import Vendors from './pages/vendors/Vendors';
-import CategoriesBrands from './pages/catalog/CategoriesBrands';
-import CustomNavLinks from './pages/admin/CustomNavLinks';
-import DefectiveMoveOuts from './pages/defective/DefectiveMoveOuts';
-import DefectiveAdjustedInvoices from './pages/defective/DefectiveAdjustedInvoices';
-import PaymentReminders from './pages/payment-reminders/PaymentReminders';
-import Expenses from './pages/expenses/Expenses';
-import Payments from './pages/payments/Payments';
-import StockOverview from './pages/stock/StockOverview';
-import StockAlerts from './pages/stock/StockAlerts';
-import OverallProfitBillingDetails from './pages/dashboard/OverallProfitBillingDetails';
-import OverallPendingInvoiceDetails from './pages/dashboard/OverallPendingInvoiceDetails';
-import WholesalePendingClearedDetails from './pages/dashboard/WholesalePendingClearedDetails';
-import DashboardMetricDetails from './pages/dashboard/DashboardMetricDetails';
-import POSCredit from './pages/credit/POSCredit';
-import POSCreditReturn from './pages/credit/POSCreditReturn';
-import CreditInvoices from './pages/credit/CreditInvoices';
-import CreditInvoiceDetail from './pages/credit/CreditInvoiceDetail';
-import CreditReturnDetail from './pages/credit/CreditReturnDetail';
-import CreditLedger from './pages/credit/CreditLedger';
-import CreditLedgerDetail from './pages/credit/CreditLedgerDetail';
-import SalaryBookLogin from './pages/salary-book/SalaryBookLogin';
-import EmployeeForm from './pages/salary-book/EmployeeForm';
-import EmployeeDetails from './pages/salary-book/EmployeeDetails';
-import AttendancePage from './pages/salary-book/AttendancePage';
-import LeaveList from './pages/salary-book/LeaveList';
-import SalaryBookPage from './pages/salary-book/SalaryBookPage';
-import SalaryDetails from './pages/salary-book/SalaryDetails';
-import SalaryPageGate from './pages/salary-book/components/SalaryPageGate';
-import ReportsPage from './pages/salary-book/ReportsPage';
-import SettingsPage from './pages/salary-book/SettingsPage';
-import CalendarPage from './pages/salary-book/CalendarPage';
-import HolidaysPage from './pages/salary-book/HolidaysPage';
-import ProfilePage from './pages/salary-book/ProfilePage';
-import DeviceMappingsPage from './pages/salary-book/DeviceMappingsPage';
-import AdvanceList from './pages/salary-book/AdvanceList';
+// Route-level code splitting so Main POS, Credit Ledger, and Salary Book load independently
+const Dashboard = lazy(() => import('./pages/dashboard/Dashboard'));
+const Products = lazy(() => import('./pages/products/Products'));
+const POS = lazy(() => import('./pages/pos/POS'));
+const POSRepair = lazy(() => import('./pages/pos/POSRepair'));
+const Customers = lazy(() => import('./pages/customers/Customers'));
+const Invoices = lazy(() => import('./pages/invoices/Invoices'));
+const InvoiceDetail = lazy(() => import('./pages/invoices/InvoiceDetail'));
+const Purchases = lazy(() => import('./pages/purchases/Purchases'));
+const SalaryBookDashboard = lazy(() => import('./pages/salary-book/Dashboard'));
+const EmployeeList = lazy(() => import('./pages/salary-book/EmployeeList'));
+const Reports = lazy(() => import('./pages/reports/Reports'));
+const Search = lazy(() => import('./pages/search/Search'));
+const ProductDetail = lazy(() => import('./pages/products/ProductDetail'));
+const RepairRegistration = lazy(() => import('./pages/pos/RepairRegistration'));
+const ActiveCartsOverview = lazy(() => import('./pages/pos/ActiveCartsOverview'));
+const PersonalCustomers = lazy(() => import('./pages/customers/PersonalCustomers'));
+const PurchaseDetail = lazy(() => import('./pages/purchases/PurchaseDetail'));
+const Pricing = lazy(() => import('./pages/pricing/Pricing'));
+const History = lazy(() => import('./pages/history/History'));
+const InvoiceEdit = lazy(() => import('./pages/invoices/InvoiceEdit'));
+const Replacement = lazy(() => import('./pages/replacement/Replacement'));
+const ReplacementPOS = lazy(() => import('./pages/replacement/ReplacementPOS'));
+const ReplaceProduct = lazy(() => import('./pages/replacement/ReplaceProduct'));
+const ReturnToStock = lazy(() => import('./pages/replacement/ReturnToStock'));
+const CreditNoteReplacement = lazy(() => import('./pages/replacement/CreditNoteReplacement'));
+const CreditNotes = lazy(() => import('./pages/credit-notes/CreditNotes'));
+const CreditNoteShowcase = lazy(() => import('./pages/credit-notes/CreditNoteShowcase'));
+const Repairs = lazy(() => import('./pages/repair/Repairs'));
+const Ledger = lazy(() => import('./pages/ledger/Ledger'));
+const LedgerDetail = lazy(() => import('./pages/ledger/LedgerDetail'));
+const PersonalLedger = lazy(() => import('./pages/ledger/PersonalLedger'));
+const PersonalLedgerDetail = lazy(() => import('./pages/ledger/PersonalLedgerDetail'));
+const PersonalLedgerLayout = lazy(() => import('./pages/ledger/PersonalLedgerLayout'));
+const InternalLedger = lazy(() => import('./pages/ledger/InternalLedger'));
+const InternalLedgerDetail = lazy(() => import('./pages/ledger/InternalLedgerDetail'));
+const Stores = lazy(() => import('./pages/stores/Stores'));
+const VendorPurchases = lazy(() => import('./pages/purchases/VendorPurchases'));
+const VendorPurchaseDetail = lazy(() => import('./pages/purchases/VendorPurchaseDetail'));
+const Vendors = lazy(() => import('./pages/vendors/Vendors'));
+const CategoriesBrands = lazy(() => import('./pages/catalog/CategoriesBrands'));
+const CustomNavLinks = lazy(() => import('./pages/admin/CustomNavLinks'));
+const DefectiveMoveOuts = lazy(() => import('./pages/defective/DefectiveMoveOuts'));
+const DefectiveAdjustedInvoices = lazy(() => import('./pages/defective/DefectiveAdjustedInvoices'));
+const PaymentReminders = lazy(() => import('./pages/payment-reminders/PaymentReminders'));
+const Expenses = lazy(() => import('./pages/expenses/Expenses'));
+const Payments = lazy(() => import('./pages/payments/Payments'));
+const StockOverview = lazy(() => import('./pages/stock/StockOverview'));
+const StockAlerts = lazy(() => import('./pages/stock/StockAlerts'));
+const OverallProfitBillingDetails = lazy(() => import('./pages/dashboard/OverallProfitBillingDetails'));
+const OverallPendingInvoiceDetails = lazy(() => import('./pages/dashboard/OverallPendingInvoiceDetails'));
+const WholesalePendingClearedDetails = lazy(() => import('./pages/dashboard/WholesalePendingClearedDetails'));
+const DashboardMetricDetails = lazy(() => import('./pages/dashboard/DashboardMetricDetails'));
+const POSCredit = lazy(() => import('./pages/credit/POSCredit'));
+const POSCreditReturn = lazy(() => import('./pages/credit/POSCreditReturn'));
+const CreditInvoices = lazy(() => import('./pages/credit/CreditInvoices'));
+const CreditInvoiceDetail = lazy(() => import('./pages/credit/CreditInvoiceDetail'));
+const CreditReturnDetail = lazy(() => import('./pages/credit/CreditReturnDetail'));
+const CreditLedger = lazy(() => import('./pages/credit/CreditLedger'));
+const CreditLedgerDetail = lazy(() => import('./pages/credit/CreditLedgerDetail'));
+const SalaryBookLogin = lazy(() => import('./pages/salary-book/SalaryBookLogin'));
+const EmployeeForm = lazy(() => import('./pages/salary-book/EmployeeForm'));
+const EmployeeDetails = lazy(() => import('./pages/salary-book/EmployeeDetails'));
+const AttendancePage = lazy(() => import('./pages/salary-book/AttendancePage'));
+const LeaveList = lazy(() => import('./pages/salary-book/LeaveList'));
+const SalaryBookPage = lazy(() => import('./pages/salary-book/SalaryBookPage'));
+const SalaryDetails = lazy(() => import('./pages/salary-book/SalaryDetails'));
+const SalaryPageGate = lazy(() => import('./pages/salary-book/components/SalaryPageGate'));
+const ReportsPage = lazy(() => import('./pages/salary-book/ReportsPage'));
+const SettingsPage = lazy(() => import('./pages/salary-book/SettingsPage'));
+const CalendarPage = lazy(() => import('./pages/salary-book/CalendarPage'));
+const HolidaysPage = lazy(() => import('./pages/salary-book/HolidaysPage'));
+const ProfilePage = lazy(() => import('./pages/salary-book/ProfilePage'));
+const DeviceMappingsPage = lazy(() => import('./pages/salary-book/DeviceMappingsPage'));
+const AdvanceList = lazy(() => import('./pages/salary-book/AdvanceList'));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -249,7 +250,14 @@ function App() {
       <QueryClientProvider client={queryClient}>
         <ToastProvider>
           <BrowserRouter>
-            <Routes>
+            <Suspense
+              fallback={
+                <div className="min-h-screen flex items-center justify-center bg-gray-50 text-sm text-gray-500">
+                  Loading…
+                </div>
+              }
+            >
+              <Routes>
               <Route path="/login" element={<Login />} />
               <Route path="/credit-login" element={<CreditLogin />} />
               <Route path="/salary-book/login" element={<SalaryBookLogin />} />
@@ -351,7 +359,8 @@ function App() {
                 <Route path="defective-move-outs" element={<FullAppOnly><DefectiveMoveOuts /></FullAppOnly>} />
                 <Route path="defective-move-outs/adjusted" element={<FullAppOnly><DefectiveAdjustedInvoices /></FullAppOnly>} />
               </Route>
-            </Routes>
+              </Routes>
+            </Suspense>
           </BrowserRouter>
         </ToastProvider>
       </QueryClientProvider>

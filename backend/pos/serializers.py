@@ -383,6 +383,30 @@ class InvoiceItemSerializer(serializers.ModelSerializer):
             return float(selling_price) if selling_price else None
         return None
 
+    original_purchase_date = serializers.DateTimeField(
+        source='original_invoice.created_at', read_only=True, allow_null=True
+    )
+    original_sold_date = serializers.DateTimeField(
+        source='original_invoice.created_at', read_only=True, allow_null=True
+    )
+    product_purchase_date = serializers.SerializerMethodField()
+
+    def get_product_purchase_date(self, obj):
+        bc = obj.barcode or (obj.original_invoice_item.barcode if obj.original_invoice_item else None)
+        if not bc:
+            return None
+        try:
+            p = getattr(bc, 'purchase', None)
+            if not p and getattr(bc, 'purchase_item', None):
+                p = getattr(bc.purchase_item, 'purchase', None)
+            if p and getattr(p, 'purchase_date', None):
+                return p.purchase_date.isoformat()
+            if getattr(bc, 'created_at', None):
+                return bc.created_at.date().isoformat()
+        except Exception:
+            return None
+        return None
+
     class Meta:
         model = InvoiceItem
         fields = [
@@ -391,9 +415,10 @@ class InvoiceItemSerializer(serializers.ModelSerializer):
             'barcode', 'sold_barcode_value', 'barcode_value', 'barcode_full', 'barcode_id', 'barcode_tag',
             'replacement_ref', 'quantity', 'unit_price', 'manual_unit_price', 'purchase_price', 'discount_amount',
             'tax_amount', 'line_total', 'scanned_at', 'sold_line_credit', 'replaced_quantity', 'replaced_at',
-            'replaced_by', 'available_quantity', 'original_invoice', 'original_invoice_item', 'replacement_return_tag',
-            'accepted_return_price', 'original_sold_unit_price', 'original_sold_line_total', 'original_invoice_number',
-            'original_customer_name',
+            'replaced_by', 'available_quantity', 'original_invoice', 'original_invoice_item',
+            'product_purchase_date', 'original_sold_date', 'original_purchase_date',
+            'replacement_return_tag', 'accepted_return_price', 'original_sold_unit_price', 'original_sold_line_total',
+            'original_invoice_number', 'original_customer_name',
         ]
 
 

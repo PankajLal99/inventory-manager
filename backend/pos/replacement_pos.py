@@ -48,10 +48,36 @@ def _serialize_lookup_line(inv_item):
     barcode_obj = resolve_invoice_item_barcode(inv_item, scanned_override=None, relink=False)
     eff = effective_sold_unit_price(inv_item)
     product = inv_item.product
+    orig_cost = inv_item.purchase_price
+    if (orig_cost is None or orig_cost <= 0) and barcode_obj:
+        try:
+            orig_cost = barcode_obj.get_purchase_price()
+        except Exception:
+            orig_cost = None
+
+    product_purchase_date = None
+    if barcode_obj:
+        try:
+            p = getattr(barcode_obj, 'purchase', None)
+            if not p and getattr(barcode_obj, 'purchase_item', None):
+                p = getattr(barcode_obj.purchase_item, 'purchase', None)
+            if p and getattr(p, 'purchase_date', None):
+                product_purchase_date = p.purchase_date.isoformat()
+            elif getattr(barcode_obj, 'created_at', None):
+                product_purchase_date = barcode_obj.created_at.date().isoformat()
+        except Exception:
+            product_purchase_date = None
+
+    sold_date_iso = invoice.created_at.isoformat() if invoice.created_at else None
+
     return {
         'original_invoice_item_id': inv_item.id,
         'original_invoice_id': invoice.id,
         'original_invoice_number': invoice.invoice_number,
+        'product_purchase_date': product_purchase_date,
+        'original_sold_date': sold_date_iso,
+        'original_purchase_date': sold_date_iso,
+        'original_purchase_cost': str(Decimal(str(orig_cost)).quantize(Decimal('0.01'))) if orig_cost is not None else None,
         'store_id': invoice.store_id,
         'store_name': invoice.store.name if invoice.store_id else None,
         'customer_id': invoice.customer_id,
@@ -195,49 +221,56 @@ def _apply_replacement_pos_checkout(
     if total <= 0:
         raise ValueError('Invoice total must be greater than zero before checkout.')
 
+    orig_cust_names = []
+    for src in (invoice.replacement_source_customers or []):
+        if isinstance(src, dict):
+            cname = (src.get('customer_name') or '').strip()
+            cid = src.get('customer_id')
+            if cname and cid != invoice.customer_id and cname not in orig_cust_names:
+                orig_cust_names.append(cname)
+    cross_note = f" · Orig. sold to {', '.join(orig_cust_names)}" if orig_cust_names else ''
+
     st = (settlement_invoice_type or 'cash').strip().lower()
     if st == 'mixed':
         ca = _parse_decimal(cash_amount, 'cash_amount')
         ua = _parse_decimal(upi_amount, 'upi_amount')
         if ca + ua != total:
             raise ValueError('Cash and UPI amounts must equal the invoice total.')
-        entry = LedgerEntry.objects.create(
-            customer=invoice.customer,
-            invoice=invoice,
-            entry_type='credit',
-            payment_mode='mixed',
-            cash_amount=ca,
-            upi_amount=ua,
-            amount=total,
-            description=f'Replacement POS return {invoice.invoice_number} (MIXED)',
-            created_by=request.user,
-            created_at=ledger_created_at,
-        )
+        if ca > 0:
+            Payment.objects.create(
+                invoice=invoice,
+                payment_method='cash',
+                amount=ca,
+                reference=f'REPL-CASH-{invoice.invoice_number}',
+                notes=f'Replacement POS refund (MIXED - Cash){cross_note}',
+                created_by=request.user,
+            )
+        if ua > 0:
+            Payment.objects.create(
+                invoice=invoice,
+                payment_method='upi',
+                amount=ua,
+                reference=f'REPL-UPI-{invoice.invoice_number}',
+                notes=f'Replacement POS refund (MIXED - UPI){cross_note}',
+                created_by=request.user,
+            )
     elif st == 'cash':
-        entry = LedgerEntry.objects.create(
-            customer=invoice.customer,
+        Payment.objects.create(
             invoice=invoice,
-            entry_type='credit',
-            payment_mode='cash',
-            cash_amount=total,
-            upi_amount=None,
+            payment_method='cash',
             amount=total,
-            description=f'Replacement POS return {invoice.invoice_number} (CASH)',
+            reference=f'REPL-CASH-{invoice.invoice_number}',
+            notes=f'Replacement POS refund (CASH){cross_note}',
             created_by=request.user,
-            created_at=ledger_created_at,
         )
     elif st == 'upi':
-        entry = LedgerEntry.objects.create(
-            customer=invoice.customer,
+        Payment.objects.create(
             invoice=invoice,
-            entry_type='credit',
-            payment_mode='upi',
-            cash_amount=None,
-            upi_amount=total,
+            payment_method='upi',
             amount=total,
-            description=f'Replacement POS return {invoice.invoice_number} (UPI)',
+            reference=f'REPL-UPI-{invoice.invoice_number}',
+            notes=f'Replacement POS refund (UPI){cross_note}',
             created_by=request.user,
-            created_at=ledger_created_at,
         )
     elif st == 'credit':
         entry = LedgerEntry.objects.create(
@@ -248,24 +281,23 @@ def _apply_replacement_pos_checkout(
             cash_amount=None,
             upi_amount=None,
             amount=total,
-            description=f'Replacement POS return {invoice.invoice_number} (CREDIT)',
+            description=f'Replacement POS return {invoice.invoice_number} (CREDIT){cross_note}',
             created_by=request.user,
             created_at=ledger_created_at,
         )
+        create_internal_ledger_entry_if_mtshop(
+            invoice.customer,
+            'credit',
+            total,
+            entry.description,
+            request.user,
+            ledger_created_at,
+            source_ledger_entry_id=entry.id,
+        )
+        invoice.customer.credit_balance += total
+        invoice.customer.save(update_fields=['credit_balance'])
     else:
         raise ValueError('settlement_invoice_type must be cash, upi, mixed, or credit.')
-
-    create_internal_ledger_entry_if_mtshop(
-        invoice.customer,
-        'credit',
-        total,
-        entry.description,
-        request.user,
-        ledger_created_at,
-        source_ledger_entry_id=entry.id,
-    )
-    invoice.customer.credit_balance += total
-    invoice.customer.save(update_fields=['credit_balance'])
 
     physical_store = invoice.store
     for item in invoice.items.select_related(

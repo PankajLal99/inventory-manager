@@ -395,6 +395,11 @@ export default function Dashboard() {
           overall_profit_billing_period?: number;
           counter_profit_billing_period?: number;
           repair_profit_billing_period?: number;
+          replacement_returns_total?: number;
+          replacement_extra_profit?: number;
+          replacement_items_count?: number;
+          exchange_profit_total?: number;
+          exchange_items_count?: number;
           stock_value?: number;
           defective_product_count?: number;
           defective_barcode_count?: number;
@@ -603,6 +608,12 @@ export default function Dashboard() {
   const overallProfitBilling = Number(kpis.overall_profit_billing_period ?? 0);
   const counterProfitBilling = Number(kpis.counter_profit_billing_period ?? 0);
   const repairProfitBilling = Number(kpis.repair_profit_billing_period ?? 0);
+  const replacementExtraProfit = Number(kpis.replacement_extra_profit ?? 0);
+  const replacementReturnsTotal = Number(kpis.replacement_returns_total ?? 0);
+  const replacementItemsCount = Number(kpis.replacement_items_count ?? 0);
+  const exchangeProfitTotal = Number(kpis.exchange_profit_total ?? 0);
+  const exchangeItemsCount = Number(kpis.exchange_items_count ?? 0);
+  const totalReplacementAndExchangeProfit = replacementExtraProfit + exchangeProfitTotal;
   const billingWindow = dashboardData?.overall_profit_billing_period_window;
   const wholesaleClearedBillingWindow = dashboardData?.wholesale_pending_cleared_billing_window;
 
@@ -965,6 +976,20 @@ export default function Dashboard() {
                   iconClass=""
                   detailLink="/dashboard/overall-profit-billing-details"
                   breakdownRows={overallProfitBillingRows}
+                />
+                <DashboardMetricCard
+                  title="Replacement & Exchange Profit"
+                  subtitle={`${replacementItemsCount} return(s) · ${exchangeItemsCount} swap(s)`}
+                  icon={<BarChart3 className="h-5 w-5 text-indigo-700" />}
+                  totalFormatted={`₹${formatNumber(totalReplacementAndExchangeProfit, 2)}`}
+                  gradientClass="bg-gradient-to-br from-indigo-50 to-purple-100"
+                  borderClass="border-indigo-200"
+                  iconClass=""
+                  breakdownRows={[
+                    { label: 'Return Extra Kept (Sold − Accepted)', amount: replacementExtraProfit },
+                    { label: 'Change-to-Change Swap Profit', amount: exchangeProfitTotal },
+                    { label: 'Total Replacement Credit Given', amount: -replacementReturnsTotal },
+                  ]}
                 />
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-w-5xl mt-4">

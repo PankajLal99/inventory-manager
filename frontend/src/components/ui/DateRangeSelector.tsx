@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarDays, ChevronDown } from 'lucide-react';
+import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import DatePicker from './DatePicker';
 import Button from './Button';
 import {
@@ -7,8 +7,10 @@ import {
   DateRangeValue,
   formatDateDDMMYYYY,
   getDateRangeByPreset,
+  getShiftedLocalDateString,
   getTodayDateString,
   normalizeDateRange,
+  toLocalDateString,
 } from '../../lib/utils';
 
 interface DateRangeSelectorProps {
@@ -151,24 +153,95 @@ export default function DateRangeSelector({
     setIsOpen(false);
   };
 
+  const applyQuickCustomRange = (range: DateRangeValue) => {
+    const normalized = normalizeDateRange(range);
+    setDraftStartDate(normalized.startDate);
+    setDraftEndDate(normalized.endDate);
+    setCustomDateMode(isBetweenRange(normalized.startDate, normalized.endDate) ? 'between' : 'single');
+    onChange({ preset: 'custom', range: normalized });
+    setIsOpen(false);
+  };
+
+  const applyYesterday = () => {
+    const y = getShiftedLocalDateString(-1);
+    applyQuickCustomRange({ startDate: y, endDate: y });
+  };
+
+  const applyThisMonth = () => {
+    const now = new Date();
+    const first = new Date(now.getFullYear(), now.getMonth(), 1);
+    applyQuickCustomRange({ startDate: toLocalDateString(first), endDate: getTodayDateString(now) });
+  };
+
+  const applyBillingCycle = () => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = now.getMonth();
+    const d = now.getDate();
+    const start = d >= 11 ? new Date(y, m, 11) : new Date(y, m - 1, 11);
+    const end = d >= 11 ? new Date(y, m + 1, 10) : new Date(y, m, 10);
+    applyQuickCustomRange({ startDate: toLocalDateString(start), endDate: toLocalDateString(end) });
+  };
+
+  const isSingleDaySelected = Boolean(
+    value.startDate && (!value.endDate || value.startDate === value.endDate)
+  );
+
+  const stepSingleDay = (delta: number) => {
+    if (!value.startDate) return;
+    const [yy, mm, dd] = value.startDate.split('-').map(Number);
+    if (!yy || !mm || !dd) return;
+    const dt = new Date(yy, mm - 1, dd);
+    dt.setDate(dt.getDate() + delta);
+    const nextDay = toLocalDateString(dt);
+    onChange({
+      preset: nextDay === getTodayDateString() ? 'one_day' : 'custom',
+      range: { startDate: nextDay, endDate: nextDay },
+    });
+  };
+
   return (
     <div className={`relative ${className}`} ref={containerRef}>
-      <button
-        type="button"
-        onClick={() => setIsOpen((prev) => !prev)}
-        className="w-full h-[42px] px-3 py-2.5 border border-gray-300 rounded-lg bg-white shadow-sm hover:border-blue-300 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors"
-      >
-        <span className="flex items-center justify-between gap-2">
-          <span className="min-w-0 flex items-center gap-2 text-sm text-gray-800">
-            <CalendarDays className="h-4 w-4 text-gray-500 flex-shrink-0" />
-            <span className="truncate">{displayRange}</span>
+      <div className="flex items-center gap-1">
+        {isSingleDaySelected && (
+          <button
+            type="button"
+            onClick={() => stepSingleDay(-1)}
+            className="h-[42px] px-2 border border-gray-300 rounded-lg bg-white text-gray-600 hover:text-gray-900 hover:border-blue-300 shadow-sm transition-colors flex-shrink-0"
+            title="Previous day"
+            aria-label="Previous day"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => setIsOpen((prev) => !prev)}
+          className="w-full h-[42px] px-3 py-2.5 border border-gray-300 rounded-lg bg-white shadow-sm hover:border-blue-300 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors min-w-0"
+        >
+          <span className="flex items-center justify-between gap-2">
+            <span className="min-w-0 flex items-center gap-2 text-sm text-gray-800">
+              <CalendarDays className="h-4 w-4 text-gray-500 flex-shrink-0" />
+              <span className="truncate">{displayRange}</span>
+            </span>
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-gray-500 flex-shrink-0">
+              {getPresetLabel(preset)}
+              <ChevronDown className="h-3.5 w-3.5" />
+            </span>
           </span>
-          <span className="inline-flex items-center gap-1 text-xs font-medium text-gray-500 flex-shrink-0">
-            {getPresetLabel(preset)}
-            <ChevronDown className="h-3.5 w-3.5" />
-          </span>
-        </span>
-      </button>
+        </button>
+        {isSingleDaySelected && (
+          <button
+            type="button"
+            onClick={() => stepSingleDay(1)}
+            className="h-[42px] px-2 border border-gray-300 rounded-lg bg-white text-gray-600 hover:text-gray-900 hover:border-blue-300 shadow-sm transition-colors flex-shrink-0"
+            title="Next day"
+            aria-label="Next day"
+          >
+            <ChevronRight className="h-4 w-4" />
+          </button>
+        )}
+      </div>
 
       {isOpen && (
         <div className="absolute right-0 z-50 mt-2 w-[min(92vw,420px)] rounded-xl border border-gray-200 bg-white shadow-xl p-4 space-y-4">
@@ -197,6 +270,30 @@ export default function DateRangeSelector({
                   }`}
               >
                 Custom
+              </button>
+            </div>
+            <div className="grid grid-cols-3 gap-2 mt-2">
+              <button
+                type="button"
+                onClick={applyYesterday}
+                className="rounded-lg border border-gray-200 px-2 py-1.5 text-xs font-medium text-gray-700 hover:border-blue-300 hover:bg-blue-50 transition-colors"
+              >
+                Yesterday
+              </button>
+              <button
+                type="button"
+                onClick={applyThisMonth}
+                className="rounded-lg border border-gray-200 px-2 py-1.5 text-xs font-medium text-gray-700 hover:border-blue-300 hover:bg-blue-50 transition-colors"
+              >
+                This Month
+              </button>
+              <button
+                type="button"
+                onClick={applyBillingCycle}
+                className="rounded-lg border border-gray-200 px-2 py-1.5 text-xs font-medium text-gray-700 hover:border-blue-300 hover:bg-blue-50 transition-colors"
+                title="11th to 10th billing period"
+              >
+                11th → 10th
               </button>
             </div>
           </div>

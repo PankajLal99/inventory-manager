@@ -1296,9 +1296,9 @@ export default function POS() {
     initUser();
   }, []);
 
-  // Auto-set invoice type to 'pending' for Wholesale users (excluding Admins)
+  // Auto-set invoice type to 'pending' for Wholesale users (allow 'pending' or 'credit')
   useEffect(() => {
-    if (isWholesaleGroup && !isWholesaleAdmin && invoiceType !== 'pending') {
+    if (isWholesaleGroup && !isWholesaleAdmin && invoiceType !== 'pending' && invoiceType !== 'credit') {
       setInvoiceType('pending');
     }
   }, [isWholesaleGroup, isWholesaleAdmin, invoiceType]);
@@ -3100,10 +3100,11 @@ export default function POS() {
   // Sync invoice_type and customer from cart when it loads
   useEffect(() => {
     if (cart?.data) {
-      // Wholesale (non-admin) users must always use 'pending' — enforce and persist to backend
+      // Wholesale (non-admin) users can use 'pending' or 'credit' — default any other type to 'pending'
       if (isWholesaleGroup && !isWholesaleAdmin) {
-        setInvoiceType('pending');
-        if (cart.data.invoice_type !== 'pending') {
+        const cartType = cart.data.invoice_type === 'credit' ? 'credit' : 'pending';
+        setInvoiceType(cartType);
+        if (cart.data.invoice_type !== 'pending' && cart.data.invoice_type !== 'credit') {
           updateCartMutation.mutate({ invoice_type: 'pending' });
         }
         setCashAmount('');
@@ -3176,9 +3177,9 @@ export default function POS() {
       return;
     }
 
-    // Wholesale (non-admin) users must always use 'pending' — never reset to cash
+    // Wholesale (non-admin) users can use 'pending' or 'credit' — never reset to cash
     if (isWholesaleGroup && !isWholesaleAdmin) {
-      if (invoiceType !== 'pending') {
+      if (invoiceType !== 'pending' && invoiceType !== 'credit') {
         setInvoiceType('pending');
       }
       return;
@@ -3923,7 +3924,7 @@ export default function POS() {
                   )}
                   {isWholesaleGroup && (
                     <span className="ml-2 text-xs text-orange-600 font-normal">
-                      (Wholesale - PENDING invoices only)
+                      (Wholesale - PENDING or CREDIT only)
                     </span>
                   )}
                   {isWholesaleShop && !isWholesaleGroup && (
@@ -3933,7 +3934,7 @@ export default function POS() {
                   )}
                 </label>
                 <Select
-                  value={isWholesaleShop && !['pending', 'credit'].includes(invoiceType) ? 'pending' : invoiceType}
+                  value={(isWholesaleShop || isWholesaleGroup) && !['pending', 'credit'].includes(invoiceType) ? 'pending' : invoiceType}
                   onChange={(e) => {
                     if (isCartLocked) return;
                     const newType = e.target.value as 'cash' | 'upi' | 'pending' | 'mixed' | 'credit';
@@ -3946,9 +3947,9 @@ export default function POS() {
                     updateCartMutation.mutate({ invoice_type: frontendToBackendInvoiceType(newType) });
                   }}
                   className="w-full h-11 text-sm font-semibold py-2.5 px-3 border-2 rounded-lg hover:border-gray-400 cursor-pointer transition-all"
-                  disabled={isWholesaleGroup || isCartLocked}
+                  disabled={isCartLocked}
                 >
-                  {!isWholesaleShop && (
+                  {!(isWholesaleShop || isWholesaleGroup) && (
                     <>
                       <option value="cash">CASH</option>
                       <option value="upi">UPI</option>

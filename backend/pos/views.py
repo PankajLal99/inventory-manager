@@ -223,6 +223,58 @@ def _compute_replacement_profit_summary(
     else:
         non_overlapping_profit = replacement_profit
 
+    # Also aggregate Change-to-Change (exchange_snapshots) profit in the same scope
+    ex_qs = (
+        Invoice.objects
+        .filter(exchange_snapshots__isnull=False)
+        .exclude(status__in=['void', 'draft'])
+        .exclude(invoice_type='pending')
+        .annotate(
+            _effective_date=Coalesce(
+                F('replacement_date'),
+                TruncDate('created_at'),
+            )
+        )
+    )
+    if store:
+        ex_qs = ex_qs.filter(store_id=store)
+    if customer:
+        ex_qs = ex_qs.filter(customer_id=customer)
+    if search:
+        ex_qs = ex_qs.filter(
+            Q(invoice_number__icontains=search)
+            | Q(customer__name__icontains=search)
+        )
+    if page_date is not None:
+        ex_qs = ex_qs.filter(_effective_date=page_date)
+    elif date:
+        ex_qs = ex_qs.filter(_effective_date=date)
+    else:
+        if date_from:
+            ex_qs = ex_qs.filter(_effective_date__gte=date_from)
+        if date_to:
+            ex_qs = ex_qs.filter(_effective_date__lte=date_to)
+
+    exchange_profit_total = Decimal('0.00')
+    exchange_items_count = 0
+    for snaps in ex_qs.values_list('exchange_snapshots', flat=True):
+        if not isinstance(snaps, list):
+            continue
+        for s in snaps:
+            if not isinstance(s, dict):
+                continue
+            exchange_items_count += 1
+            if s.get('exchange_profit') is not None:
+                try:
+                    exchange_profit_total += Decimal(str(s['exchange_profit']))
+                except Exception:
+                    pass
+            elif s.get('charge_unit_price') is not None and s.get('purchase_cost') is not None:
+                try:
+                    exchange_profit_total += Decimal(str(s['charge_unit_price'])) - Decimal(str(s['purchase_cost']))
+                except Exception:
+                    pass
+
     return {
         'original_sold_total': str(original_sold_total),
         'refunded_total': str(refunded_total),
@@ -230,6 +282,8 @@ def _compute_replacement_profit_summary(
         'replacement_profit': str(replacement_profit),
         'non_overlapping_profit': str(non_overlapping_profit),
         'items_count': items_count,
+        'exchange_profit_total': str(exchange_profit_total.quantize(Decimal('0.01'))),
+        'exchange_items_count': exchange_items_count,
     }
 
 
@@ -7328,6 +7382,22 @@ def replacement_replace(request):
     old_unit_price = invoice_item.manual_unit_price or invoice_item.unit_price
     old_line_total = invoice_item.line_total
     old_total = invoice.total
+    old_purchase_cost = invoice_item.purchase_price
+    if (old_purchase_cost is None or old_purchase_cost <= 0) and old_barcode:
+        try:
+            old_purchase_cost = old_barcode.get_purchase_price()
+        except Exception:
+            old_purchase_cost = None
+
+    raw_rep_date = request.data.get('replacement_date')
+    if raw_rep_date not in (None, ''):
+        try:
+            from datetime import datetime as _dt
+            rep_date = _dt.strptime(str(raw_rep_date), '%Y-%m-%d').date()
+        except (TypeError, ValueError):
+            return Response({'error': 'replacement_date must be in YYYY-MM-DD format'}, status=status.HTTP_400_BAD_REQUEST)
+    else:
+        rep_date = timezone.localdate()
     
     # Update invoice item to new product and new barcode
     invoice_item.product = new_product
@@ -7355,27 +7425,40 @@ def replacement_replace(request):
     invoice_item.line_total = invoice_item.quantity * effective_price - invoice_item.discount_amount + invoice_item.tax_amount
 
     purchase_cost_str = None
+    purchase_cost_dec = None
     if new_barcode:
         try:
             pp = new_barcode.get_purchase_price()
             if pp is not None:
-                purchase_cost_str = str(pp)
+                purchase_cost_dec = Decimal(str(pp)).quantize(Decimal('0.01'))
+                purchase_cost_str = str(purchase_cost_dec)
+                invoice_item.purchase_price = purchase_cost_dec
         except Exception:
             pass
 
     invoice_item.save()
+
+    exchange_profit_str = None
+    if purchase_cost_dec is not None and effective_price is not None:
+        exchange_profit_str = str(
+            ((Decimal(str(effective_price)) - purchase_cost_dec) * invoice_item.quantity).quantize(Decimal('0.01'))
+        )
 
     snap = {
         'invoice_item_id': invoice_item.id,
         'old_product_id': old_product.id if old_product else None,
         'old_product_name': old_product.name if old_product else None,
         'old_barcode': old_barcode.barcode if old_barcode else None,
+        'old_purchase_cost': str(Decimal(str(old_purchase_cost)).quantize(Decimal('0.01'))) if old_purchase_cost is not None else None,
         'original_sale_unit_price': str(old_unit_price),
         'new_product_id': new_product.id,
         'new_product_name': new_product.name,
         'new_barcode': new_barcode.barcode if new_barcode else None,
         'purchase_cost': purchase_cost_str,
         'charge_unit_price': str(effective_price),
+        'exchange_profit': exchange_profit_str,
+        'replacement_date': rep_date.isoformat(),
+        'original_purchase_date': invoice.created_at.isoformat() if invoice.created_at else None,
     }
     existing = invoice.exchange_snapshots or []
     if not isinstance(existing, list):
@@ -7389,11 +7472,19 @@ def replacement_replace(request):
     if not replaced:
         existing.append(snap)
     invoice.exchange_snapshots = existing
-    invoice.save(update_fields=['exchange_snapshots'])
+    invoice.replacement_date = rep_date
+    invoice.save(update_fields=['exchange_snapshots', 'replacement_date'])
 
     # Update invoice totals
     update_invoice_totals(invoice)
     invoice.refresh_from_db()
+
+    # Calculate price difference before settlement
+    new_total = invoice.total
+    price_difference = new_total - old_total
+    extra_settlement_mode = str(request.data.get('extra_settlement_mode') or '').strip().lower()
+    if extra_settlement_mode not in ('cash', 'upi', 'credit', ''):
+        return Response({'error': 'extra_settlement_mode must be cash, upi, or credit'}, status=status.HTTP_400_BAD_REQUEST)
     
     # Adjust paid_amount if invoice was fully paid and price changed
     # If paid_amount exceeds the new total, reduce it proportionally
@@ -7438,6 +7529,20 @@ def replacement_replace(request):
                     'payment_method': refund_payment_method,
                 }
             )
+    elif price_difference > 0 and extra_settlement_mode in ('cash', 'upi'):
+        Payment.objects.create(
+            invoice=invoice,
+            payment_method=extra_settlement_mode,
+            amount=price_difference,
+            reference=f'REPLACE-EXTRA-{invoice.invoice_number}',
+            notes=f'Extra payment for product replacement ({extra_settlement_mode.upper()})',
+            created_by=request.user,
+        )
+        invoice.paid_amount = (invoice.paid_amount or Decimal('0.00')) + price_difference
+        invoice.due_amount = max(Decimal('0.00'), invoice.total - invoice.paid_amount)
+    elif price_difference > 0 and extra_settlement_mode == 'credit':
+        # Extra amount is moved straight to customer's credit ledger below; clear invoice due_amount
+        invoice.due_amount = Decimal('0.00')
     else:
         # Recalculate due_amount based on new total
         invoice.due_amount = invoice.total - invoice.paid_amount
@@ -7446,10 +7551,6 @@ def replacement_replace(request):
     # Replacement changes pricing/ledger, but should not force payment status transitions.
     invoice.status = original_invoice_status
     invoice.save()
-    
-    # Calculate price difference for ledger entry
-    new_total = invoice.total
-    price_difference = new_total - old_total
     
     # Return old barcode back to inventory (mark as 'unknown' and add to stock)
     if old_barcode:
@@ -7510,7 +7611,13 @@ def replacement_replace(request):
             print(f'Error updating inventory for new product: {str(e)}')
     
     # Create ledger entry for replacement if price difference exists
-    if invoice.customer and price_difference != 0:
+    # (Skip debit ledger entry when customer already paid the extra amount via Cash or UPI)
+    should_post_ledger = (
+        invoice.customer
+        and price_difference != 0
+        and not (price_difference > 0 and extra_settlement_mode in ('cash', 'upi'))
+    )
+    if should_post_ledger:
         from backend.parties.models import LedgerEntry
         entry_type = 'credit' if price_difference < 0 else 'debit'
         entry = LedgerEntry.objects.create(

@@ -863,6 +863,55 @@ export default function Repairs() {
             </div>
           </div>
 
+          {/* Quick Status Tabs */}
+          <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-gray-100">
+            {[
+              { value: '', label: 'All', count: totalRepairs },
+              { value: 'work_in_progress', label: 'Work in Progress', count: workInProgressItems.length },
+              { value: 'received', label: 'Received', count: receivedRepairs },
+              { value: 'delivered', label: 'Delivered', count: deliveredRepairs },
+              { value: 'not_repaired', label: 'Not Repaired', count: notRepairedItems.length },
+            ].map((tab) => {
+              const active = statusFilter === tab.value;
+              return (
+                <button
+                  key={tab.value || 'all'}
+                  type="button"
+                  onClick={() => setStatusFilter(tab.value)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
+                    active
+                      ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                      : 'bg-white text-gray-700 border-gray-200 hover:border-blue-300 hover:bg-blue-50'
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+                      active ? 'bg-blue-500 text-white' : 'bg-gray-100 text-gray-600'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                </button>
+              );
+            })}
+            {(statusFilter || listSearch.trim() || barcodeSearch.trim()) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setStatusFilter('');
+                  handleListSearchChange('');
+                  setBarcodeSearch('');
+                  setSelectedInvoice(null);
+                  setSearchError(null);
+                }}
+                className="ml-auto text-xs font-semibold text-red-600 hover:text-red-800 underline"
+              >
+                Clear filters
+              </button>
+            )}
+          </div>
+
           {searchError && (
             <div className="text-sm text-red-600 flex items-center gap-1">
               <AlertTriangle className="h-4 w-4" />

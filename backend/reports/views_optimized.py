@@ -7,7 +7,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from django.db.models import Sum, DecimalField, Q, F, Value, Case, When, ExpressionWrapper, Count
-from django.db.models.functions import Coalesce
+from django.db.models.functions import Coalesce, TruncDate
 from django.utils import timezone
 from datetime import date, datetime
 from decimal import Decimal
@@ -17,6 +17,7 @@ from backend.locations.models import Store
 from backend.parties.models import LedgerEntry
 from backend.pos.models import Invoice, Expenses, Payment, InvoiceItem
 from backend.pos.views import (
+    _compute_replacement_profit_summary,
     annotate_invoice_list_profit,
     filter_repair_invoices_for_repair_profit,
     filter_repair_shop_invoices_by_delivered_delivery_date,
@@ -275,7 +276,17 @@ def optimized_dashboard_kpis(request):
         mixed_upi_pmts.aggregate(t=Sum('amount', output_field=money))['t']
     )
 
-    replacement_inv_base = inv_base.filter(is_replacement_return=True)
+    replacement_inv_base = (
+        Invoice.objects.filter(is_replacement_return=True)
+        .exclude(status__in=['void', 'draft'])
+        .annotate(
+            _rep_eff_date=Coalesce(
+                F('replacement_date'),
+                TruncDate('created_at'),
+            )
+        )
+        .filter(_rep_eff_date__gte=date_from, _rep_eff_date__lte=date_to)
+    )
     replacement_cash_invoice_total = _decimal_or_zero(
         replacement_inv_base.filter(invoice_type='cash').aggregate(t=Sum('total', output_field=money))['t']
     )
@@ -285,17 +296,42 @@ def optimized_dashboard_kpis(request):
     replacement_credit_invoice_total = _decimal_or_zero(
         replacement_inv_base.filter(invoice_type='credit').aggregate(t=Sum('total', output_field=money))['t']
     )
-    replacement_mixed_ledger_qs = LedgerEntry.objects.filter(
-        invoice__is_replacement_return=True,
-        entry_type='credit',
-        payment_mode='mixed',
-        created_at__date__gte=date_from,
-        created_at__date__lte=date_to,
-    ).select_related('invoice', 'invoice__store')
+
     replacement_mixed_cash_total = Decimal('0.00')
     replacement_mixed_upi_total = Decimal('0.00')
     replacement_mixed_cash_by_store = defaultdict(lambda: Decimal('0.00'))
     replacement_mixed_upi_by_store = defaultdict(lambda: Decimal('0.00'))
+    replacement_mixed_inv_ids_from_payments = set()
+
+    replacement_mixed_pmts = Payment.objects.filter(
+        invoice__in=replacement_inv_base.filter(invoice_type='mixed'),
+        payment_method__in=['cash', 'upi'],
+    ).select_related('invoice')
+    for pmt in replacement_mixed_pmts:
+        amt = _decimal_or_zero(pmt.amount)
+        sid = getattr(pmt.invoice, 'store_id', None)
+        replacement_mixed_inv_ids_from_payments.add(pmt.invoice_id)
+        if pmt.payment_method == 'cash':
+            replacement_mixed_cash_total += amt
+            if sid:
+                replacement_mixed_cash_by_store[sid] += amt
+        elif pmt.payment_method == 'upi':
+            replacement_mixed_upi_total += amt
+            if sid:
+                replacement_mixed_upi_by_store[sid] += amt
+
+    # Backwards compatibility for historical mixed replacement returns stored on LedgerEntry
+    replacement_mixed_ledger_qs = (
+        LedgerEntry.objects.filter(
+            invoice__is_replacement_return=True,
+            entry_type='credit',
+            payment_mode='mixed',
+            created_at__date__gte=date_from,
+            created_at__date__lte=date_to,
+        )
+        .exclude(invoice_id__in=replacement_mixed_inv_ids_from_payments)
+        .select_related('invoice', 'invoice__store')
+    )
     for e in replacement_mixed_ledger_qs:
         cash_part = _decimal_or_zero(e.cash_amount)
         upi_part = _decimal_or_zero(e.upi_amount)
@@ -799,6 +835,16 @@ def optimized_dashboard_kpis(request):
 
     overall_profit = counter_profit + repair_profit
 
+    rep_summary_period = _compute_replacement_profit_summary(
+        date_from=date_from,
+        date_to=date_to,
+    )
+    replacement_returns_total = Decimal(rep_summary_period.get('refunded_total') or '0.00')
+    replacement_extra_profit = Decimal(rep_summary_period.get('replacement_profit') or '0.00')
+    replacement_items_count = int(rep_summary_period.get('items_count') or 0)
+    exchange_profit_total = Decimal(rep_summary_period.get('exchange_profit_total') or '0.00')
+    exchange_items_count = int(rep_summary_period.get('exchange_items_count') or 0)
+
     # Anchor billing window to the selected dashboard range end date
     # so KPI and subtitle stay consistent with the active filter.
     pb_from, pb_to = _billing_period_11_to_10(date_to)
@@ -995,6 +1041,11 @@ def optimized_dashboard_kpis(request):
             'overall_profit_billing_period': float(overall_profit_billing_period),
             'counter_profit_billing_period': float(counter_profit_billing_period),
             'repair_profit_billing_period': float(repair_profit_billing_period),
+            'replacement_returns_total': float(replacement_returns_total),
+            'replacement_extra_profit': float(replacement_extra_profit),
+            'replacement_items_count': replacement_items_count,
+            'exchange_profit_total': float(exchange_profit_total),
+            'exchange_items_count': exchange_items_count,
             'stock_value': float(stock_value),
             'defective_product_count': defective_product_count,
             'defective_barcode_count': defective_barcode_count,

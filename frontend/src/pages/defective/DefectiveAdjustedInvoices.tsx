@@ -34,7 +34,7 @@ export default function DefectiveAdjustedInvoices() {
   const navigate = useNavigate();
   const persistedFilters = useRef(readPersistedMoveOutFilters()).current;
   const [search, setSearch] = useState('');
-  const [selectedStoreId, setSelectedStoreId] = useState<number | null>(persistedFilters?.storeId ?? null);
+  const [selectedStoreId, setSelectedStoreId] = useState<number | null>(null);
   const [user, setUser] = useState<any>(() => auth.getUser());
 
   useEffect(() => {
@@ -74,19 +74,7 @@ export default function DefectiveAdjustedInvoices() {
     return [];
   })();
 
-  useEffect(() => {
-    if (isAdmin && selectedStoreId == null && stores.length > 0) {
-      const persistedStore = persistedFilters?.storeId
-        ? stores.find((s: any) => s.id === persistedFilters.storeId)
-        : null;
-      const firstActiveStore = persistedStore || stores.find((s: any) => s.is_active) || stores[0];
-      if (firstActiveStore) {
-        setSelectedStoreId(firstActiveStore.id);
-      }
-    }
-  }, [isAdmin, selectedStoreId, stores, persistedFilters?.storeId]);
-
-  const queryEnabled = Boolean(user) && (!isAdmin || selectedStoreId != null);
+  const queryEnabled = Boolean(user);
 
   const { data, isLoading, isPending, error } = useQuery({
     queryKey: [
@@ -171,16 +159,22 @@ export default function DefectiveAdjustedInvoices() {
                     </div>
                     <div className="flex-1 min-w-0">
                       <span className="text-sm sm:text-base font-semibold text-gray-900 truncate block">
-                        {stores.find((s: any) => s.id === selectedStoreId)?.name || 'Select Store'}
+                        {selectedStoreId === null
+                          ? 'All Shops'
+                          : (stores.find((s: any) => s.id === selectedStoreId)?.name || 'Select Shop')}
                       </span>
                     </div>
                   </div>
                 </div>
                 <select
-                  value={selectedStoreId?.toString() || ''}
-                  onChange={(e) => setSelectedStoreId(parseInt(e.target.value))}
+                  value={selectedStoreId === null ? '' : selectedStoreId.toString()}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    setSelectedStoreId(value === '' ? null : parseInt(value, 10));
+                  }}
                   className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10 appearance-none"
                 >
+                  <option value="">All Shops</option>
                   {stores.map((store: any) => (
                     <option key={store.id} value={store.id.toString()}>
                       {store.name}
