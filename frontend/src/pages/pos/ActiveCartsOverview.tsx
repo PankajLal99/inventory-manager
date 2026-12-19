@@ -95,7 +95,7 @@ export default function ActiveCartsOverview() {
 
   const openOtpDiscard = async (cart: CartOverview, productIds: number[]) => {
     const items = cart.items || [];
-    const barcodeCount = items.reduce((acc, it) => acc + (Array.isArray(it.scanned_barcodes) ? it.scanned_barcodes.length : 0), 0);
+    const barcodeCount = items.reduce((acc, it) => acc + (Array.isArray((it as any).scanned_barcodes) ? (it as any).scanned_barcodes.length : 0), 0);
     setOtpCode('');
     setOtpError('');
     setOtpSending(true);
