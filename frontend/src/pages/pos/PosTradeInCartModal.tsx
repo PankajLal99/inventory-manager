@@ -34,6 +34,7 @@ interface Props {
   open: boolean;
   onClose: () => void;
   lines: PosTradeInLine[];
+  saleSubtotal: number;
   onLinesChange: (lines: PosTradeInLine[]) => void;
   onError: (message: string) => void;
 }
@@ -51,6 +52,10 @@ export function posTradeInPayload(lines: PosTradeInLine[]) {
 
 export function posTradeInCreditTotal(lines: PosTradeInLine[]): number {
   return lines.filter((l) => l.return_tag).reduce((s, l) => s + (l.accepted_credit || 0), 0);
+}
+
+export function posTradeInCreditOverage(lines: PosTradeInLine[], saleSubtotal: number): number {
+  return Math.max(0, posTradeInCreditTotal(lines) - Math.max(0, saleSubtotal));
 }
 
 /** Resolve selling-price credit from find-invoice item payload (not purchase cost). */
@@ -76,15 +81,18 @@ export function soldLineCreditFromInvoiceItem(item: Record<string, unknown>): nu
   return Number.isFinite(lineTotal) && lineTotal > 0 ? lineTotal : 0;
 }
 
-/** Empty list can close; otherwise every line needs condition + credit in (0, original_line_credit]. */
-export function isTradeInModalComplete(lines: PosTradeInLine[]): boolean {
+/** Empty list can close; otherwise each line must be valid and total credit must fit the sale. */
+export function isTradeInModalComplete(lines: PosTradeInLine[], saleSubtotal?: number): boolean {
   if (lines.length === 0) return true;
-  return lines.every(
-    (l) =>
-      l.return_tag != null &&
-      Number.isFinite(l.accepted_credit) &&
-      l.accepted_credit > 0 &&
-      l.accepted_credit <= l.original_line_credit
+  return (
+    lines.every(
+      (l) =>
+        l.return_tag != null &&
+        Number.isFinite(l.accepted_credit) &&
+        l.accepted_credit > 0 &&
+        l.accepted_credit <= l.original_line_credit
+    ) &&
+    (saleSubtotal === undefined || posTradeInCreditOverage(lines, saleSubtotal) < 0.005)
   );
 }
 
@@ -92,6 +100,7 @@ export default function PosTradeInCartModal({
   open,
   onClose,
   lines,
+  saleSubtotal,
   onLinesChange,
   onError,
 }: Props) {
@@ -118,6 +127,10 @@ export default function PosTradeInCartModal({
           return;
         }
         const original = soldLineCreditFromInvoiceItem(item);
+        const availableCredit = Math.max(
+          0,
+          saleSubtotal - posTradeInCreditTotal(lines)
+        );
         const line: PosTradeInLine = {
           id: randomId(),
           invoice_item_id: invoiceItemId,
@@ -127,7 +140,7 @@ export default function PosTradeInCartModal({
           barcode: item.barcode_value || item.barcode_full || trimmed,
           scanned_barcode: trimmed.toUpperCase(),
           original_line_credit: original,
-          accepted_credit: original,
+          accepted_credit: Math.min(original, availableCredit),
           return_tag: null,
         };
         onLinesChange([...lines, line]);
@@ -143,11 +156,24 @@ export default function PosTradeInCartModal({
         setLoading(false);
       }
     },
-    [lines, onError, onLinesChange]
+    [lines, onError, onLinesChange, saleSubtotal]
   );
 
   const setTag = (id: string, tag: PosTradeInReturnTag) => {
-    onLinesChange(lines.map((l) => (l.id === id ? { ...l, return_tag: tag } : l)));
+    onLinesChange(
+      lines.map((line) => {
+        if (line.id !== id) return line;
+        const otherCredit = posTradeInCreditTotal(
+          lines.filter((candidate) => candidate.id !== id)
+        );
+        const availableCredit = Math.max(0, saleSubtotal - otherCredit);
+        return {
+          ...line,
+          return_tag: tag,
+          accepted_credit: Math.min(line.accepted_credit, line.original_line_credit, availableCredit),
+        };
+      })
+    );
   };
 
   const setAcceptedCredit = (id: string, value: string) => {
@@ -160,7 +186,10 @@ export default function PosTradeInCartModal({
         }
         const n = parseFloat(value);
         if (Number.isNaN(n)) return l;
-        const clamped = Math.min(Math.max(0, n), cap);
+        const otherCredit = posTradeInCreditTotal(
+          lines.filter((candidate) => candidate.id !== id)
+        );
+        const clamped = Math.min(Math.max(0, n), cap, Math.max(0, saleSubtotal - otherCredit));
         return { ...l, accepted_credit: clamped };
       })
     );
@@ -171,12 +200,15 @@ export default function PosTradeInCartModal({
   };
 
   const creditApplied = posTradeInCreditTotal(lines);
-  const canClose = isTradeInModalComplete(lines);
+  const creditOverage = posTradeInCreditOverage(lines, saleSubtotal);
+  const canClose = isTradeInModalComplete(lines, saleSubtotal);
 
   const requestClose = () => {
     if (!canClose) {
       onError(
-        'Before closing: pick Returned, Unknown, or Defective for each line, and enter Credit this sale (greater than zero, max original line). Or remove lines you do not need.'
+        creditOverage >= 0.005
+          ? `Trade-in credit cannot exceed the current sale total of ₹${formatNumber(saleSubtotal)}. Reduce the credit or add another sale item.`
+          : 'Before closing: pick Returned, Unknown, or Defective for each line, and enter Credit this sale (greater than zero, max original line). Or remove lines you do not need.'
       );
       return;
     }
@@ -197,7 +229,7 @@ export default function PosTradeInCartModal({
             Scan a <span className="font-medium text-gray-800">sold</span> barcode to add a return line. Pick{' '}
             <span className="font-medium">Returned</span>, <span className="font-medium">Unknown</span>, or{' '}
             <span className="font-medium">Defective</span>. Set <span className="font-medium">Credit this sale</span> (cannot
-            exceed the original line total).
+            exceed the original line total or the current sale total).
           </p>
           <div className="w-full rounded-xl border border-gray-200 bg-gradient-to-b from-slate-50/90 to-white px-3 py-3 sm:px-4 sm:py-4 shadow-sm">
             <p className="text-xs font-semibold uppercase tracking-wide text-gray-600 mb-2">Find sold item</p>
@@ -283,13 +315,33 @@ export default function PosTradeInCartModal({
                         id={`ti-credit-${line.id}`}
                         type="number"
                         min={0}
-                        max={line.original_line_credit}
+                        max={Math.min(
+                          line.original_line_credit,
+                          Math.max(
+                            0,
+                            saleSubtotal -
+                              posTradeInCreditTotal(
+                                lines.filter((candidate) => candidate.id !== line.id)
+                              )
+                          )
+                        )}
                         step="0.01"
                         value={String(line.accepted_credit)}
                         onChange={(e) => setAcceptedCredit(line.id, e.target.value)}
                         className="h-9 text-sm"
                       />
-                      <span className="text-[10px] text-gray-500 block mt-0.5">Max ₹{formatNumber(line.original_line_credit)}</span>
+                      <span className="text-[10px] text-gray-500 block mt-0.5">
+                        Max ₹{formatNumber(Math.min(
+                          line.original_line_credit,
+                          Math.max(
+                            0,
+                            saleSubtotal -
+                              posTradeInCreditTotal(
+                                lines.filter((candidate) => candidate.id !== line.id)
+                              )
+                          )
+                        ))}
+                      </span>
                     </div>
                   </div>
                   <div className="flex items-center gap-2 flex-wrap">
@@ -339,11 +391,18 @@ export default function PosTradeInCartModal({
               <span className="font-semibold text-gray-900">₹{formatNumber(creditApplied)}</span>
             </div>
           )}
+          {lines.length > 0 && creditOverage >= 0.005 && (
+            <p className="text-xs text-red-700 text-right">
+              Credit exceeds the current sale by ₹{formatNumber(creditOverage)}.
+            </p>
+          )}
           <div className="flex flex-col items-end gap-2 pt-2">
             {lines.length > 0 && !canClose && (
               <p className="text-xs text-amber-800 text-right max-w-md">
-                Set <span className="font-medium">Credit this sale</span> and{' '}
-                <span className="font-medium">Condition</span> for each line, or remove lines you do not need.
+                {creditOverage >= 0.005
+                  ? 'Reduce the trade-in credit or add another sale item.'
+                  : <>Set <span className="font-medium">Credit this sale</span> and{' '}
+                    <span className="font-medium">Condition</span> for each line, or remove lines you do not need.</>}
               </p>
             )}
             <Button variant="outline" onClick={requestClose}>

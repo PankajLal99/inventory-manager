@@ -3799,7 +3799,7 @@ def cart_checkout(request, pk):
                 transaction.set_rollback(True)
                 msg = str(e)
                 return Response({'error': msg, 'message': msg}, status=status.HTTP_400_BAD_REQUEST)
-            if trade_credit > gross_total + Decimal('0.01'):
+            if trade_credit > gross_total:
                 transaction.set_rollback(True)
                 return Response(
                     {

@@ -39,6 +39,7 @@ import RepairModal from './RepairModal';
 import usePosKeyboardShortcuts from './hooks/usePosKeyboardShortcuts';
 import ShortcutsHelpModal from '../../components/ShortcutsHelpModal';
 import PosTradeInCartModal, {
+  posTradeInCreditOverage,
   posTradeInCreditTotal,
   posTradeInPayload,
   type PosTradeInLine,
@@ -2607,7 +2608,7 @@ export default function POS() {
         );
         return;
       }
-      if (tradeInCredit > cartGrossSubtotal + 0.01) {
+      if (posTradeInCreditOverage(tradeInLines, cartGrossSubtotal) >= 0.005) {
         alert(
           `Trade-in credit (₹${formatNumber(tradeInCredit)}) cannot exceed the sale total (₹${formatNumber(cartGrossSubtotal)}).`
         );
@@ -2909,7 +2910,7 @@ export default function POS() {
         );
         return;
       }
-      if (tradeInCredit > cartGrossSubtotal + 0.01) {
+      if (posTradeInCreditOverage(tradeInLines, cartGrossSubtotal) >= 0.005) {
         alert(
           `Trade-in credit (₹${formatNumber(tradeInCredit)}) cannot exceed the sale total (₹${formatNumber(cartGrossSubtotal)}).`
         );
@@ -3296,7 +3297,11 @@ export default function POS() {
     }, 0);
   }, [cart?.data?.items, editingManualPrice]);
 
-  const calculateTotal = () => cartGrossSubtotal - tradeInCredit;
+  const tradeInOverage = useMemo(
+    () => posTradeInCreditOverage(tradeInLines, cartGrossSubtotal),
+    [cartGrossSubtotal, tradeInLines]
+  );
+  const calculateTotal = () => Math.max(0, cartGrossSubtotal - tradeInCredit);
 
   const snapshotExpectedParts = useMemo(() => {
     const itemCount = cart?.data?.items?.length ?? 0;
@@ -5654,6 +5659,12 @@ export default function POS() {
                       <span className="text-sm font-semibold">−₹{formatNumber(scaleForEmergencyMask(tradeInCredit))}</span>
                     </div>
                   )}
+                  {tradeInOverage >= 0.005 && (
+                    <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs font-medium text-red-700">
+                      Trade-in credit exceeds the sale by ₹{formatNumber(scaleForEmergencyMask(tradeInOverage))}.
+                      Reduce the credit or add another item.
+                    </div>
+                  )}
                   <div className="border-t-2 border-gray-200 pt-3 mt-3 flex justify-between items-center">
                     <span className="text-base font-bold text-gray-900">Total</span>
                     <span className="text-xl font-bold text-blue-600">₹{formatNumber(scaleForEmergencyMask(calculateTotal()))}</span>
@@ -5670,6 +5681,12 @@ export default function POS() {
                     <div className="flex justify-between items-center py-2 text-green-800">
                       <span className="text-sm font-medium">Trade-in credit</span>
                       <span className="text-sm font-semibold">−₹{formatNumber(scaleForEmergencyMask(tradeInCredit))}</span>
+                    </div>
+                  )}
+                  {tradeInOverage >= 0.005 && (
+                    <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs font-medium text-red-700">
+                      Trade-in credit exceeds the sale by ₹{formatNumber(scaleForEmergencyMask(tradeInOverage))}.
+                      Reduce the credit or add another item.
                     </div>
                   )}
                   <div className="flex justify-between items-center py-2">
@@ -5697,6 +5714,7 @@ export default function POS() {
                   !cart?.data?.items ||
                   cart.data.items.length === 0 ||
                   (invoiceType !== 'pending' && (!allItemsHavePrices() || hasPriceErrors())) ||
+                  tradeInOverage >= 0.005 ||
                   (invoiceType === 'mixed' && (!cashAmount || !upiAmount || parseFloat(cashAmount) <= 0 || parseFloat(upiAmount) <= 0))
                 }
                 title={
@@ -5706,6 +5724,8 @@ export default function POS() {
                     ? 'Please select a customer (mandatory)'
                     : invoiceType === 'mixed' && (!cashAmount || !upiAmount || parseFloat(cashAmount) <= 0 || parseFloat(upiAmount) <= 0)
                       ? 'Please enter both cash and UPI amounts'
+                      : tradeInOverage >= 0.005
+                        ? 'Trade-in credit cannot exceed the sale total'
                       : invoiceType !== 'pending' && !allItemsHavePrices()
                         ? 'Please enter prices for all items'
                         : hasPriceErrors()
@@ -5728,6 +5748,7 @@ export default function POS() {
                   !cart?.data?.items ||
                   cart.data.items.length === 0 ||
                   (invoiceType !== 'pending' && (!allItemsHavePrices() || hasPriceErrors())) ||
+                  tradeInOverage >= 0.005 ||
                   (invoiceType === 'mixed' && (!cashAmount || !upiAmount || parseFloat(cashAmount) <= 0 || parseFloat(upiAmount) <= 0))
                 }
                 title={
@@ -5737,6 +5758,8 @@ export default function POS() {
                     ? 'Please select a customer (mandatory)'
                     : invoiceType === 'mixed' && (!cashAmount || !upiAmount || parseFloat(cashAmount) <= 0 || parseFloat(upiAmount) <= 0)
                       ? 'Please enter both cash and UPI amounts'
+                      : tradeInOverage >= 0.005
+                        ? 'Trade-in credit cannot exceed the sale total'
                       : invoiceType !== 'pending' && !allItemsHavePrices()
                         ? 'Please enter prices for all items'
                         : hasPriceErrors()
@@ -5755,6 +5778,7 @@ export default function POS() {
         open={showTradeInModal}
         onClose={closeTradeInModal}
         lines={tradeInModalLines}
+        saleSubtotal={cartGrossSubtotal}
         onLinesChange={setTradeInModalLines}
         onError={(m) => showToast(m, 'error')}
       />
