@@ -20,7 +20,7 @@ from backend.credit.models import CreditCustomer, CreditInvoice
 from backend.pos.models import Invoice
 from backend.parties.models import Customer, PaymentReminder
 from backend.salary_book.models import Attendance, Employee
-from .models import CustomerWABAGroup, WABADispatchLog, WABAGroup
+from .models import CustomerWABAGroup, WABAConfig, WABADispatchLog, WABAGroup
 from .serializers import (
     CustomerWABAGroupSerializer,
     WABADispatchLogSerializer,
@@ -653,12 +653,26 @@ def pos_invoice_auto_dispatch_view(request, invoice_id: int):
     data = request.data if isinstance(request.data, dict) else {}
     dry_run = bool(data.get('dry_run', False))
     force = bool(data.get('force', False))
+    cfg = WABAConfig.get_manish_traders_config()
+    if not cfg.is_enabled:
+        return Response({'invoice_id': invoice.id, 'dispatched_count': 0, 'skipped': 'waba_disabled'})
+    rules = cfg.rules or {}
+    allowed_pending_users = {
+        str(u).strip().lower()
+        for u in (rules.get('pending_wholesale_usernames') or ['wholesale', 'wholesale1', 'wholesale2'])
+    }
+    pending_wholesale_only = bool(rules.get('pending_wholesale_only', True))
+    replacement_enabled = bool(rules.get('replacement_pos_enabled', True))
+
     is_pending = str(invoice.invoice_type or '').lower() == 'pending'
     is_replacement = bool(getattr(invoice, 'is_replacement_return', False))
     creator_username = (invoice.created_by.username or '').strip().lower() if invoice.created_by else ''
-    is_wholesale_pending_user = creator_username in {'wholesale', 'wholesale1', 'wholesale2'}
+    is_wholesale_pending_user = (not pending_wholesale_only) or (creator_username in allowed_pending_users)
 
-    if is_pending and (is_wholesale_pending_user or is_replacement):
+    if is_replacement and not replacement_enabled:
+        pages = []
+        logs = []
+    elif is_pending and (is_wholesale_pending_user or is_replacement):
         pages = render_pos_invoice_pngs(invoice, quantity_only=True)
         logs = dispatch_pos_pending_images(invoice, pages=pages, dry_run=dry_run, force=force)
     elif str(invoice.invoice_type or '').lower() == 'credit' or str(invoice.status or '').lower() == 'credit' or is_replacement:
@@ -729,6 +743,44 @@ def payment_send_ledger_to_bills_group_view(request):
             'logs': WABADispatchLogSerializer(logs, many=True).data,
         },
         status=status.HTTP_201_CREATED if logs else status.HTTP_200_OK,
+    )
+
+
+@api_view(['GET', 'PATCH'])
+@permission_classes([IsAuthenticated])
+def waba_config_view(request):
+    """Get or update Manish Traders WABA routing & matching rules."""
+    from .models import DEFAULT_MANISH_TRADERS_RULES, WABAConfig
+
+    cfg = WABAConfig.get_manish_traders_config()
+    if request.method == 'GET':
+        merged_rules = {**DEFAULT_MANISH_TRADERS_RULES, **(cfg.rules or {})}
+        return Response(
+            {
+                'tenant_name': cfg.tenant_name,
+                'is_enabled': cfg.is_enabled,
+                'rules': merged_rules,
+                'updated_at': cfg.updated_at,
+            }
+        )
+
+    is_admin = request.user.is_superuser or request.user.groups.filter(name__icontains='Admin').exists()
+    if not is_admin:
+        return Response({'detail': 'Only Admin users can modify WABA Config.'}, status=status.HTTP_403_FORBIDDEN)
+
+    data = request.data if isinstance(request.data, dict) else {}
+    if 'is_enabled' in data:
+        cfg.is_enabled = bool(data['is_enabled'])
+    if 'rules' in data and isinstance(data['rules'], dict):
+        cfg.rules = {**DEFAULT_MANISH_TRADERS_RULES, **(cfg.rules or {}), **data['rules']}
+    cfg.save()
+    return Response(
+        {
+            'tenant_name': cfg.tenant_name,
+            'is_enabled': cfg.is_enabled,
+            'rules': cfg.rules,
+            'updated_at': cfg.updated_at,
+        }
     )
 
 

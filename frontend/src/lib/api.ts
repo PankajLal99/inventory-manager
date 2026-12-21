@@ -627,6 +627,10 @@ export const wabaApi = {
   /** Render customer Credit Ledger PNG(s) and send to bills group with Summary + Last 5 Transactions caption. */
   sendPaymentLedgerToBillsGroup: (customerId: number) =>
     api.post('/waba/payments/send-to-bills-group/', { customer_id: customerId }),
+  config: {
+    get: () => api.get('/waba/config/'),
+    update: (data: { is_enabled?: boolean; rules?: Record<string, any> }) => api.patch('/waba/config/', data),
+  },
   invoicePhotoInfo: (invoiceId: number) => api.get(`/waba/credit-invoices/${invoiceId}/photo/`),
   groups: {
     list: (params?: { tag?: string; active_only?: boolean }) => api.get('/waba/groups/', { params }),

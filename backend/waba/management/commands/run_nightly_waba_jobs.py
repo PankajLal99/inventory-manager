@@ -16,7 +16,7 @@ from django.utils import timezone
 
 from backend.credit.models import CreditCustomer, CreditInvoice
 from backend.pos.models import Cart, Invoice, InvoiceItem
-from backend.waba.models import WABADispatchLog
+from backend.waba.models import WABAConfig, WABADispatchLog
 from backend.waba.renderer import render_credit_ledger_pngs, render_pos_invoice_pngs
 from backend.waba.services import (
     dispatch_credit_ledger_images,
@@ -105,6 +105,19 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         dry_run = bool(options.get('dry_run'))
+        cfg = WABAConfig.get_manish_traders_config()
+        if not cfg.is_enabled:
+            self.stdout.write(self.style.WARNING('Nightly WABA jobs skipped: WABA Config is disabled.'))
+            return
+        rules = cfg.rules or {}
+        allowed_pending_users = {
+            str(u).strip().lower()
+            for u in (rules.get('pending_wholesale_usernames') or WHOLESALE_PENDING_USERNAMES)
+        }
+        pending_wholesale_only = bool(rules.get('pending_wholesale_only', True))
+        run_auto_pending = bool(rules.get('nightly_auto_pending', True))
+        run_auto_ledger = bool(rules.get('nightly_auto_ledger', True))
+
         raw_date = (options.get('date') or '').strip()
         target_date = datetime.strptime(raw_date, '%Y-%m-%d').date() if raw_date else timezone.localdate()
         start_dt, end_dt = _day_bounds(target_date)
@@ -112,84 +125,89 @@ class Command(BaseCommand):
 
         # 1. Convert unattended zero-rate carts from target_date into pending invoices (wholesale/wholesale2 only)
         converted = 0
-        carts = (
-            Cart.objects.filter(
-                status__in=['active', 'held'],
-                customer__isnull=False,
-                created_at__range=(start_dt, end_dt),
+        if run_auto_pending:
+            carts = (
+                Cart.objects.filter(
+                    status__in=['active', 'held'],
+                    customer__isnull=False,
+                    created_at__range=(start_dt, end_dt),
+                )
+                .select_related('created_by')
+                .prefetch_related('items')
             )
-            .select_related('created_by')
-            .prefetch_related('items')
-        )
-        for cart in carts:
-            if not _is_wholesale_pending_creator(cart.created_by):
-                continue
-            items = list(cart.items.all())
-            if not items or any(Decimal(str(it.unit_price or 0)) > 0 or Decimal(str(it.manual_unit_price or 0)) > 0 for it in items):
-                continue
-            if dry_run:
-                converted += 1
-            elif _convert_unattended_cart_to_pending(cart):
-                converted += 1
+            for cart in carts:
+                uname = (getattr(cart.created_by, 'username', '') or '').strip().lower()
+                if pending_wholesale_only and uname not in allowed_pending_users:
+                    continue
+                items = list(cart.items.all())
+                if not items or any(Decimal(str(it.unit_price or 0)) > 0 or Decimal(str(it.manual_unit_price or 0)) > 0 for it in items):
+                    continue
+                if dry_run:
+                    converted += 1
+                elif _convert_unattended_cart_to_pending(cart):
+                    converted += 1
 
         # 2. Dispatch quantity-only PNGs for today's pending invoices not yet sent to mt_group (wholesale/wholesale2 only)
         pending_sent = 0
-        pending_invoices = (
-            Invoice.objects.filter(invoice_type='pending', created_at__range=(start_dt, end_dt))
-            .exclude(status='void')
-            .select_related('customer', 'store', 'created_by')
-            .prefetch_related('items__product__brand')
-        )
-        for inv in pending_invoices:
-            if not _is_wholesale_pending_creator(inv.created_by):
-                continue
-            already_sent = WABADispatchLog.objects.filter(
-                event_type=WABADispatchLog.EVENT_POS_PENDING,
-                dedupe_key__startswith=f'pospending:{inv.id}:{date_str}:',
-                status__in=['sent', 'simulated', 'queued', 'queued_intraflow'],
-            ).exists()
-            if already_sent:
-                continue
-            pages = render_pos_invoice_pngs(inv, quantity_only=True)
-            logs = dispatch_pos_pending_images(inv, pages=pages, dry_run=dry_run, force=False)
-            if logs:
-                pending_sent += 1
+        if run_auto_pending:
+            pending_invoices = (
+                Invoice.objects.filter(invoice_type='pending', created_at__range=(start_dt, end_dt))
+                .exclude(status='void')
+                .select_related('customer', 'store', 'created_by')
+                .prefetch_related('items__product__brand')
+            )
+            for inv in pending_invoices:
+                uname = (getattr(inv.created_by, 'username', '') or '').strip().lower()
+                if pending_wholesale_only and uname not in allowed_pending_users:
+                    continue
+                already_sent = WABADispatchLog.objects.filter(
+                    event_type=WABADispatchLog.EVENT_POS_PENDING,
+                    dedupe_key__startswith=f'pospending:{inv.id}:{date_str}:',
+                    status__in=['sent', 'simulated', 'queued', 'queued_intraflow'],
+                ).exists()
+                if already_sent:
+                    continue
+                pages = render_pos_invoice_pngs(inv, quantity_only=True)
+                logs = dispatch_pos_pending_images(inv, pages=pages, dry_run=dry_run, force=False)
+                if logs:
+                    pending_sent += 1
 
         # 3. Auto-ledger for all customers who had credit bills today
-        party_customers: dict[int, object] = {}
-        for inv in (
-            Invoice.objects.filter(created_at__range=(start_dt, end_dt))
-            .filter(invoice_type='credit')
-            .exclude(status='void')
-            .select_related('customer')
-        ):
-            if inv.customer_id:
-                party_customers[inv.customer_id] = inv.customer
-
-        credit_customers: dict[int, CreditCustomer] = {}
-        for cc_id, party_cust in party_customers.items():
-            cc = _resolve_credit_customer(party_cust)
-            if cc:
-                credit_customers[cc.id] = cc
-
-        for cinv in CreditInvoice.objects.filter(created_at__range=(start_dt, end_dt)).exclude(status='void').select_related('customer'):
-            if cinv.customer_id:
-                credit_customers[cinv.customer_id] = cinv.customer
-
         ledger_sent = 0
-        for cc in credit_customers.values():
-            pages = render_credit_ledger_pngs(cc)
-            bal = Decimal(str(cc.balance or 0))
-            short_caption = f'📒 {cc.name} — Balance: ₹{bal:,.2f}'
-            logs = dispatch_credit_ledger_images(
-                cc,
-                pages=pages,
-                custom_caption=short_caption,
-                dry_run=dry_run,
-                force=False,
-            )
-            if logs:
-                ledger_sent += 1
+        if run_auto_ledger:
+            party_customers: dict[int, object] = {}
+            for inv in (
+                Invoice.objects.filter(created_at__range=(start_dt, end_dt))
+                .filter(invoice_type='credit')
+                .exclude(status='void')
+                .select_related('customer')
+            ):
+                if inv.customer_id:
+                    party_customers[inv.customer_id] = inv.customer
+
+            credit_customers: dict[int, CreditCustomer] = {}
+            for cc_id, party_cust in party_customers.items():
+                cc = _resolve_credit_customer(party_cust)
+                if cc:
+                    credit_customers[cc.id] = cc
+
+            for cinv in CreditInvoice.objects.filter(created_at__range=(start_dt, end_dt)).exclude(status='void').select_related('customer'):
+                if cinv.customer_id:
+                    credit_customers[cinv.customer_id] = cinv.customer
+
+            for cc in credit_customers.values():
+                pages = render_credit_ledger_pngs(cc)
+                bal = Decimal(str(cc.balance or 0))
+                short_caption = f'📒 {cc.name} — Balance: ₹{bal:,.2f}'
+                logs = dispatch_credit_ledger_images(
+                    cc,
+                    pages=pages,
+                    custom_caption=short_caption,
+                    dry_run=dry_run,
+                    force=False,
+                )
+                if logs:
+                    ledger_sent += 1
 
         self.stdout.write(
             self.style.SUCCESS(

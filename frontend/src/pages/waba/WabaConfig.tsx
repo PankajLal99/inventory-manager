@@ -1,0 +1,343 @@
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { MessageCircle, Plus, Save, ShieldCheck, Trash2 } from 'lucide-react';
+import { wabaApi } from '../../lib/api';
+import { toast } from '../../lib/toast';
+import { auth } from '../../lib/auth';
+import PageHeader from '../../components/ui/PageHeader';
+import Card from '../../components/ui/Card';
+import Button from '../../components/ui/Button';
+import Input from '../../components/ui/Input';
+import Select from '../../components/ui/Select';
+import LoadingState from '../../components/ui/LoadingState';
+import ErrorState from '../../components/ui/ErrorState';
+
+interface CustomRule {
+  id: string;
+  name: string;
+  trigger: string;
+  users: string;
+  target_tag: string;
+  quantity_only: boolean;
+  include_caption: boolean;
+  enabled: boolean;
+}
+
+export default function WabaConfig() {
+  const queryClient = useQueryClient();
+  const user = auth.getUser();
+  const isAdmin = Boolean(user?.is_superuser || (user?.groups || []).some((g: string) => String(g).includes('Admin')));
+
+  const { data, isLoading, error } = useQuery({
+    queryKey: ['waba-config'],
+    queryFn: async () => (await wabaApi.config.get()).data,
+  });
+
+  const [newRule, setNewRule] = useState({
+    name: '',
+    trigger: 'pos_credit',
+    users: 'All POS users',
+    target_tag: 'credit_invoice',
+    quantity_only: false,
+    include_caption: false,
+  });
+  const [wholesaleUsersDraft, setWholesaleUsersDraft] = useState<string | null>(null);
+
+  const updateMutation = useMutation({
+    mutationFn: (payload: { is_enabled?: boolean; rules?: Record<string, any> }) =>
+      wabaApi.config.update(payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['waba-config'] });
+      toast('WABA Config updated', 'success');
+    },
+    onError: (err: any) => {
+      toast(err?.response?.data?.detail || 'Failed to update WABA Config', 'error');
+    },
+  });
+
+  if (isLoading) return <LoadingState message="Loading WABA Config & Matching Rules..." />;
+  if (error || !data) return <ErrorState message="Failed to load WABA Config" />;
+
+  const rules = data.rules || {};
+  const customRules: CustomRule[] = Array.isArray(rules.custom_rules) ? rules.custom_rules : [];
+  const wholesaleUsersValue =
+    wholesaleUsersDraft !== null
+      ? wholesaleUsersDraft
+      : Array.isArray(rules.pending_wholesale_usernames)
+      ? rules.pending_wholesale_usernames.join(', ')
+      : 'wholesale, wholesale1, wholesale2';
+
+  const toggleFlag = (key: string, currentVal: boolean) => {
+    if (!isAdmin) return;
+    updateMutation.mutate({ rules: { [key]: !currentVal } });
+  };
+
+  const toggleRuleEnabled = (ruleId: string) => {
+    if (!isAdmin) return;
+    const updated = customRules.map((r) => (r.id === ruleId ? { ...r, enabled: !r.enabled } : r));
+    updateMutation.mutate({ rules: { custom_rules: updated } });
+  };
+
+  const deleteRule = (ruleId: string) => {
+    if (!isAdmin) return;
+    const updated = customRules.filter((r) => r.id !== ruleId);
+    updateMutation.mutate({ rules: { custom_rules: updated } });
+  };
+
+  const addCustomRule = () => {
+    if (!isAdmin || !newRule.name.trim()) return;
+    const rule: CustomRule = {
+      id: `custom-${Date.now()}`,
+      name: newRule.name.trim(),
+      trigger: newRule.trigger,
+      users: newRule.users.trim() || 'All users',
+      target_tag: newRule.target_tag,
+      quantity_only: newRule.quantity_only,
+      include_caption: newRule.include_caption,
+      enabled: true,
+    };
+    updateMutation.mutate({ rules: { custom_rules: [...customRules, rule] } });
+    setNewRule({
+      name: '',
+      trigger: 'pos_credit',
+      users: 'All POS users',
+      target_tag: 'credit_invoice',
+      quantity_only: false,
+      include_caption: false,
+    });
+  };
+
+  const saveWholesaleUsers = () => {
+    if (!isAdmin) return;
+    const list = wholesaleUsersValue
+      .split(',')
+      .map((s: string) => s.trim())
+      .filter(Boolean);
+    updateMutation.mutate({ rules: { pending_wholesale_usernames: list } });
+    setWholesaleUsersDraft(null);
+  };
+
+  return (
+    <div className="space-y-6 max-w-6xl mx-auto">
+      <PageHeader
+        title={`WABA Config & Matching — ${data.tenant_name || 'Manish Traders'}`}
+        subtitle="Control WhatsApp group routing, guardrails, and automated bill/ledger matching rules."
+      />
+
+      <Card className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <div className="p-2.5 rounded-lg bg-emerald-50 text-emerald-700">
+            <MessageCircle className="h-5 w-5" />
+          </div>
+          <div>
+            <h3 className="text-sm font-semibold text-gray-900">Automated WhatsApp Routing</h3>
+            <p className="text-xs text-gray-500 mt-0.5">
+              Master switch for POS, Replacement POS, Repairing, Payments, and 11:45 PM automated dispatches.
+            </p>
+          </div>
+        </div>
+        <Button
+          variant={data.is_enabled ? 'primary' : 'outline'}
+          size="sm"
+          disabled={!isAdmin || updateMutation.isPending}
+          onClick={() => updateMutation.mutate({ is_enabled: !data.is_enabled })}
+        >
+          {data.is_enabled ? 'Enabled' : 'Paused'}
+        </Button>
+      </Card>
+
+      <Card className="p-5 space-y-4">
+        <div className="flex items-center gap-2">
+          <ShieldCheck className="h-4 w-4 text-blue-600" />
+          <h3 className="text-sm font-semibold text-gray-900">Safety &amp; Matching Guardrails</h3>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+          {[
+            { key: 'group_only_no_1to1', label: 'Group-Only Dispatch (Block all 1-to-1 personal DMs)' },
+            { key: 'no_auto_join_groups', label: 'Never Auto-Join Groups (Skip if not already a member)' },
+            { key: 'pending_wholesale_only', label: 'Auto-Pending only for Wholesale POS users (Exclude Counter)' },
+            { key: 'replacement_pos_enabled', label: 'Replacement POS Routing (Pending → MT Group / Instant → Bills)' },
+            { key: 'repair_direct_credit', label: 'Repairing Credit → Bills Group (No Pending)' },
+            { key: 'nightly_auto_pending', label: '11:45 PM Unattended Auto-Pending (Quantity Only)' },
+            { key: 'nightly_auto_ledger', label: '11:45 PM Auto-Ledger (With Short Balance Caption)' },
+          ].map((item) => {
+            const active = Boolean(rules[item.key]);
+            return (
+              <label
+                key={item.key}
+                className="flex items-center justify-between rounded-lg border border-gray-200 px-3.5 py-2.5 bg-gray-50/60"
+              >
+                <span className="font-medium text-gray-800">{item.label}</span>
+                <input
+                  type="checkbox"
+                  checked={active}
+                  disabled={!isAdmin || updateMutation.isPending}
+                  onChange={() => toggleFlag(item.key, active)}
+                  className="h-4 w-4 rounded border-gray-300 text-blue-600 cursor-pointer"
+                />
+              </label>
+            );
+          })}
+        </div>
+
+        <div className="pt-2 border-t border-gray-100 flex flex-col sm:flex-row items-end gap-3">
+          <div className="flex-1 w-full">
+            <Input
+              label="Wholesale Auto-Pending Usernames (comma-separated)"
+              value={wholesaleUsersValue}
+              disabled={!isAdmin}
+              onChange={(e) => setWholesaleUsersDraft(e.target.value)}
+              placeholder="wholesale, wholesale1, wholesale2"
+            />
+          </div>
+          {isAdmin && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={updateMutation.isPending || wholesaleUsersDraft === null}
+              onClick={saveWholesaleUsers}
+              className="gap-1.5"
+            >
+              <Save className="h-4 w-4" />
+              Save Usernames
+            </Button>
+          )}
+        </div>
+      </Card>
+
+      <Card className="p-5 space-y-4">
+        <h3 className="text-sm font-semibold text-gray-900">Active Matching Rules ({customRules.length})</h3>
+        <div className="overflow-x-auto rounded-lg border border-gray-200">
+          <table className="min-w-full divide-y divide-gray-200 text-xs">
+            <thead className="bg-gray-50 text-left font-semibold text-gray-600">
+              <tr>
+                <th className="px-3 py-2.5">Rule Name</th>
+                <th className="px-3 py-2.5">Trigger</th>
+                <th className="px-3 py-2.5">Applies To</th>
+                <th className="px-3 py-2.5">Target Tag</th>
+                <th className="px-3 py-2.5">Format</th>
+                <th className="px-3 py-2.5 text-right">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-100 bg-white">
+              {customRules.map((rule) => (
+                <tr key={rule.id}>
+                  <td className="px-3 py-2.5 font-semibold text-gray-900">{rule.name}</td>
+                  <td className="px-3 py-2.5 font-mono text-gray-600">{rule.trigger}</td>
+                  <td className="px-3 py-2.5 text-gray-700">{rule.users}</td>
+                  <td className="px-3 py-2.5">
+                    <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700 border border-blue-200">
+                      {rule.target_tag}
+                    </span>
+                  </td>
+                  <td className="px-3 py-2.5 text-gray-600">
+                    {rule.quantity_only ? 'Qty Only PNG' : 'Full PNG'}{' '}
+                    {rule.include_caption ? '+ Caption' : '(Image Only)'}
+                  </td>
+                  <td className="px-3 py-2.5 text-right">
+                    <div className="inline-flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={!isAdmin || updateMutation.isPending}
+                        onClick={() => toggleRuleEnabled(rule.id)}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold ${
+                          rule.enabled
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : 'bg-gray-100 text-gray-500 border border-gray-300'
+                        }`}
+                      >
+                        {rule.enabled ? 'Active' : 'Off'}
+                      </button>
+                      {isAdmin && rule.id.startsWith('custom-') && (
+                        <button
+                          type="button"
+                          onClick={() => deleteRule(rule.id)}
+                          className="text-red-500 hover:text-red-700 p-1"
+                          title="Delete rule"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        {isAdmin && (
+          <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 space-y-3">
+            <h4 className="text-xs font-semibold text-gray-800">+ Define New Matching Rule</h4>
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+              <Input
+                label="Rule Name"
+                value={newRule.name}
+                onChange={(e) => setNewRule((r) => ({ ...r, name: e.target.value }))}
+                placeholder="e.g. Counter Credit → Bills"
+              />
+              <Select
+                label="Trigger"
+                value={newRule.trigger}
+                onChange={(e) => setNewRule((r) => ({ ...r, trigger: e.target.value }))}
+              >
+                <option value="pos_credit">POS Credit</option>
+                <option value="pos_pending">POS Pending</option>
+                <option value="replacement_pos">Replacement POS</option>
+                <option value="repair_credit">Repair Credit</option>
+                <option value="payment_send_ledger">Payment Send Ledger</option>
+                <option value="attendance_checkin_out">Attendance</option>
+              </Select>
+              <Input
+                label="Applies To (Users)"
+                value={newRule.users}
+                onChange={(e) => setNewRule((r) => ({ ...r, users: e.target.value }))}
+                placeholder="All POS users"
+              />
+              <Select
+                label="Target Group Tag"
+                value={newRule.target_tag}
+                onChange={(e) => setNewRule((r) => ({ ...r, target_tag: e.target.value }))}
+              >
+                <option value="credit_invoice">credit_invoice (Bills &amp; Ledger)</option>
+                <option value="mt_group">mt_group (MT Group)</option>
+                <option value="salary">salary (Staff Salary)</option>
+                <option value="attendance_checkin">attendance_checkin</option>
+                <option value="payment_reminder">payment_reminder</option>
+              </Select>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-4 text-xs text-gray-700">
+                <label className="flex items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={newRule.quantity_only}
+                    onChange={(e) => setNewRule((r) => ({ ...r, quantity_only: e.target.checked }))}
+                  />
+                  Quantity Only (Hide Rates)
+                </label>
+                <label className="flex items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={newRule.include_caption}
+                    onChange={(e) => setNewRule((r) => ({ ...r, include_caption: e.target.checked }))}
+                  />
+                  Include Caption
+                </label>
+              </div>
+              <Button
+                size="sm"
+                disabled={!newRule.name.trim() || updateMutation.isPending}
+                onClick={addCustomRule}
+                className="gap-1.5"
+              >
+                <Plus className="h-4 w-4" />
+                Add Rule
+              </Button>
+            </div>
+          </div>
+        )}
+      </Card>
+    </div>
+  );
+}

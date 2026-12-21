@@ -710,6 +710,16 @@ export default function Layout() {
                     <button
                       onClick={() => {
                         setUserMenuOpen(false);
+                        navigate('/waba-config');
+                      }}
+                      className="w-full flex items-center px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 transition-colors"
+                    >
+                      <Tags className="h-4 w-4 mr-3 text-emerald-600" />
+                      WABA Config
+                    </button>
+                    <button
+                      onClick={() => {
+                        setUserMenuOpen(false);
                         setProductNameColorRulesOpen(true);
                       }}
                       className="w-full flex items-center px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 transition-colors"

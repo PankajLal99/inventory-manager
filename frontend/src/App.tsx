@@ -23,6 +23,7 @@ const Products = lazy(() => import('./pages/products/Products'));
 const POS = lazy(() => import('./pages/pos/POS'));
 const POSRepair = lazy(() => import('./pages/pos/POSRepair'));
 const Customers = lazy(() => import('./pages/customers/Customers'));
+const WabaConfig = lazy(() => import('./pages/waba/WabaConfig'));
 const Invoices = lazy(() => import('./pages/invoices/Invoices'));
 const InvoiceDetail = lazy(() => import('./pages/invoices/InvoiceDetail'));
 const Purchases = lazy(() => import('./pages/purchases/Purchases'));
@@ -321,6 +322,7 @@ function App() {
                 <Route path="pos-repair" element={<FullAppOnly><POSRepair /></FullAppOnly>} />
                 <Route path="pos-repair-new" element={<FullAppOnly><RepairRegistration /></FullAppOnly>} />
                 <Route path="customers" element={<FullAppOnly><Customers /></FullAppOnly>} />
+                <Route path="waba-config" element={<FullAppOnly><WabaConfig /></FullAppOnly>} />
                 <Route path="personal-customers" element={<FullAppOnly><PersonalCustomers /></FullAppOnly>} />
                 <Route path="purchases" element={<FullAppOnly><Purchases /></FullAppOnly>} />
                 <Route path="purchases/:id" element={<FullAppOnly><PurchaseDetail /></FullAppOnly>} />

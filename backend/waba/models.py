@@ -206,3 +206,130 @@ class WABADispatchLog(models.Model):
 
     def __str__(self):
         return f'{self.event_type} [{self.status}] @ {self.created_at}'
+
+
+DEFAULT_MANISH_TRADERS_RULES = {
+    'group_only_no_1to1': True,
+    'no_auto_join_groups': True,
+    'credit_invoice_target_tag': 'credit_invoice',
+    'shop_boy_fallback_tag': 'mt_group',
+    'pending_wholesale_only': True,
+    'pending_wholesale_usernames': ['wholesale', 'wholesale1', 'wholesale2'],
+    'pending_target_tag': 'mt_group',
+    'replacement_pos_enabled': True,
+    'repair_direct_credit': True,
+    'payment_ledger_caption': True,
+    'nightly_job_time': '23:45',
+    'nightly_auto_pending': True,
+    'nightly_auto_ledger': True,
+    'attendance_master_group_name': 'MT ATTENDANCE',
+    'attendance_salary_tag': 'salary',
+    'custom_rules': [
+        {
+            'id': 'mt-wholesale-credit',
+            'name': 'Main POS Credit → Bills Group',
+            'trigger': 'pos_credit',
+            'users': 'All POS users',
+            'target_tag': 'credit_invoice',
+            'quantity_only': False,
+            'include_caption': False,
+            'enabled': True,
+        },
+        {
+            'id': 'mt-wholesale-pending',
+            'name': 'Wholesale Pending → MT Group (Qty Only)',
+            'trigger': 'pos_pending',
+            'users': 'wholesale, wholesale1, wholesale2',
+            'target_tag': 'mt_group',
+            'quantity_only': True,
+            'include_caption': False,
+            'enabled': True,
+        },
+        {
+            'id': 'mt-replacement-pos',
+            'name': 'Replacement POS (Pending → MT Group / Instant → Bills)',
+            'trigger': 'replacement_pos',
+            'users': 'All POS users',
+            'target_tag': 'mt_group / credit_invoice',
+            'quantity_only': False,
+            'include_caption': False,
+            'enabled': True,
+        },
+        {
+            'id': 'mt-repair-credit',
+            'name': 'Repairing Credit → Bills Group (No Pending)',
+            'trigger': 'repair_credit',
+            'users': 'All Repair users',
+            'target_tag': 'credit_invoice',
+            'quantity_only': False,
+            'include_caption': False,
+            'enabled': True,
+        },
+        {
+            'id': 'mt-shop-boy',
+            'name': 'Shop Boy (Ladka) Credit → MT Group',
+            'trigger': 'shop_boy_credit',
+            'users': 'Customers linked to mt_group',
+            'target_tag': 'mt_group',
+            'quantity_only': False,
+            'include_caption': False,
+            'enabled': True,
+        },
+        {
+            'id': 'mt-payment-ledger',
+            'name': 'Payments "Send to bills group" → Ledger + Last 5 Txns',
+            'trigger': 'payment_send_ledger',
+            'users': 'Accounts / Admin',
+            'target_tag': 'credit_invoice',
+            'quantity_only': False,
+            'include_caption': True,
+            'enabled': True,
+        },
+        {
+            'id': 'mt-nightly-2345',
+            'name': '11:45 PM Auto-Pending & Auto-Ledger',
+            'trigger': 'nightly_2345',
+            'users': 'wholesale, wholesale1, wholesale2',
+            'target_tag': 'mt_group + credit_invoice',
+            'quantity_only': True,
+            'include_caption': True,
+            'enabled': True,
+        },
+        {
+            'id': 'mt-attendance',
+            'name': 'Staff Attendance → MT ATTENDANCE + Salary Group',
+            'trigger': 'attendance_checkin_out',
+            'users': 'Active MT Employees',
+            'target_tag': 'attendance_checkin + salary',
+            'quantity_only': False,
+            'include_caption': True,
+            'enabled': True,
+        },
+    ],
+}
+
+
+class WABAConfig(models.Model):
+    """Tenant-level WhatsApp (WABA) routing & automation rules configuration."""
+
+    tenant_name = models.CharField(max_length=120, default='Manish Traders', unique=True)
+    is_enabled = models.BooleanField(default=True)
+    rules = models.JSONField(default=dict, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'waba_config'
+
+    def __str__(self):
+        return f'WABA Config ({self.tenant_name})'
+
+    @classmethod
+    def get_manish_traders_config(cls) -> 'WABAConfig':
+        obj, created = cls.objects.get_or_create(
+            tenant_name='Manish Traders',
+            defaults={'is_enabled': True, 'rules': DEFAULT_MANISH_TRADERS_RULES},
+        )
+        if not created and not obj.rules:
+            obj.rules = DEFAULT_MANISH_TRADERS_RULES
+            obj.save(update_fields=['rules', 'updated_at'])
+        return obj
