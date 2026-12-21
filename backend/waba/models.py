@@ -237,9 +237,9 @@ DEFAULT_MANISH_TRADERS_RULES = {
         },
         {
             'id': 'mt-wholesale-pending',
-            'name': 'Wholesale Pending → MT Group (Qty Only)',
+            'name': 'Manual Pending Invoice Created → MT Group (All IDs)',
             'trigger': 'pos_pending',
-            'users': 'wholesale, wholesale1, wholesale2',
+            'users': 'All POS users (when invoice is created)',
             'target_tag': 'mt_group',
             'quantity_only': True,
             'include_caption': False,
