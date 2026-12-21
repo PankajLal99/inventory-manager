@@ -6,7 +6,7 @@ from .views import (
     cart_list_create, cart_detail, cart_discard_otp, cart_resume_to_me, cart_items, cart_item_update, cart_item_remove_sku,
     cart_hold, cart_unhold, cart_checkout, bulk_barcodes_check_pos,
     invoice_list_create, invoice_detail, invoice_payments, invoice_void,
-    invoice_checkout, invoice_edit, invoice_update, invoice_mark_credit, invoice_return, invoice_exchange, invoice_items, invoice_item_detail, invoice_item_restore_barcode,
+    invoice_checkout, invoice_edit, invoice_update, invoice_mark_credit, invoice_reopen_in_pos, invoice_return, invoice_exchange, invoice_items, invoice_item_detail, invoice_item_restore_barcode,
     return_list_create, return_detail, return_credit_note, return_refund,
     expense_list_create, expense_type_suggestions, expense_borrower_suggestions, expense_detail,
     invoice_tag_list_create, invoice_tag_detail,
@@ -50,6 +50,7 @@ urlpatterns = [
     path('pos/invoices/<int:pk>/edit/', invoice_edit, name='invoice-edit'),
     path('pos/invoices/<int:pk>/update/', invoice_update, name='invoice-update'),
     path('pos/invoices/<int:pk>/mark-credit/', invoice_mark_credit, name='invoice-mark-credit'),
+    path('pos/invoices/<int:pk>/reopen-in-pos/', invoice_reopen_in_pos, name='invoice-reopen-in-pos'),
     path('pos/invoices/<int:pk>/return/', invoice_return, name='invoice-return'),
     path('pos/invoices/<int:pk>/exchange/', invoice_exchange, name='invoice-exchange'),
     

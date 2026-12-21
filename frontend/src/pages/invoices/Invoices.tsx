@@ -1,12 +1,15 @@
-import { useQuery, keepPreviousData } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { useState, useEffect, useRef } from 'react';
 import { posApi, catalogApi } from '../../lib/api';
 import { auth } from '../../lib/auth';
+import { toast } from '../../lib/toast';
+import { addCartTab, getUsernameFromToken, setActiveTab, saveTradeInsByCart, loadTradeInsByCart } from '../../lib/cartStorage';
 import {
   FileText,
   Search,
   Filter,
   Eye,
+  ShoppingCart,
   CheckCircle,
   Coins,
   Clock,
@@ -219,6 +222,54 @@ const getStatusTextClass = (status: string) =>
 
 export default function Invoices() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [reopeningInvoiceId, setReopeningInvoiceId] = useState<number | null>(null);
+  const reopenInPosMutation = useMutation({
+    mutationFn: (invoiceId: number) => posApi.invoices.reopenInPos(invoiceId),
+    onSuccess: (res) => {
+      const cartData = res.data?.cart;
+      const posTradeIns = res.data?.pos_trade_ins;
+      queryClient.invalidateQueries({ queryKey: ['invoices'] });
+      queryClient.invalidateQueries({ queryKey: ['pos/invoices'] });
+      queryClient.invalidateQueries({ queryKey: ['pos/carts'] });
+      if (cartData?.id) {
+        const username = getUsernameFromToken();
+        if (username) {
+          addCartTab(username, {
+            id: cartData.id,
+            cartNumber: cartData.cart_number || `CART-${cartData.id}`,
+            storeId: cartData.store,
+            customerId: cartData.customer || null,
+            customerName: cartData.customer_name || null,
+            invoiceType: (cartData.invoice_type || 'cash') as any,
+            itemCount: Array.isArray(cartData.items) ? cartData.items.length : 0,
+            createdAt: cartData.created_at || new Date().toISOString(),
+            updatedAt: cartData.updated_at || new Date().toISOString(),
+          });
+          setActiveTab(username, cartData.id);
+        }
+        if (username && Array.isArray(posTradeIns) && posTradeIns.length > 0) {
+          const allTradeIns = loadTradeInsByCart(username);
+          allTradeIns[Number(cartData.id)] = posTradeIns;
+          saveTradeInsByCart(username, allTradeIns);
+        }
+        toast('Invoice reopened in POS', 'success');
+        navigate(`/pos?cartId=${cartData.id}`);
+      }
+    },
+    onError: (err: any) => {
+      toast(err?.response?.data?.error || err?.response?.data?.detail || 'Failed to reopen invoice in POS', 'error');
+    },
+    onSettled: () => setReopeningInvoiceId(null),
+  });
+  const handleReopenInPos = (invoice: any, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!window.confirm(`Open invoice ${invoice.invoice_number} back in POS? This will remove it from Invoices and reactivate its cart.`)) {
+      return;
+    }
+    setReopeningInvoiceId(invoice.id);
+    reopenInPosMutation.mutate(invoice.id);
+  };
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
   );
@@ -943,18 +994,37 @@ export default function Invoices() {
                       </span>
                     </TableCell>
                     <TableCell>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          navigate(buildInvoiceDetailPath(invoice.id));
-                        }}
-                        className="gap-1.5"
-                      >
-                        <Eye className="h-4 w-4 flex-shrink-0" />
-                        <span>View</span>
-                      </Button>
+                      <div className="flex items-center gap-1.5">
+                        {invoice.status !== 'void' && invoice.invoice_type !== 'defective' && !invoice.is_replacement_return && !invoice.repair && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={reopeningInvoiceId === invoice.id}
+                            onClick={(e) => handleReopenInPos(invoice, e)}
+                            className="gap-1.5 text-blue-700 border-blue-200 hover:bg-blue-50"
+                            title="Remove from Invoices and reopen in POS"
+                          >
+                            {reopeningInvoiceId === invoice.id ? (
+                              <Loader2 className="h-4 w-4 animate-spin flex-shrink-0" />
+                            ) : (
+                              <ShoppingCart className="h-4 w-4 flex-shrink-0" />
+                            )}
+                            <span>Open in POS</span>
+                          </Button>
+                        )}
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            navigate(buildInvoiceDetailPath(invoice.id));
+                          }}
+                          className="gap-1.5"
+                        >
+                          <Eye className="h-4 w-4 flex-shrink-0" />
+                          <span>View</span>
+                        </Button>
+                      </div>
                     </TableCell>
                   </TableRow>
                 );
@@ -1038,18 +1108,32 @@ export default function Invoices() {
                 >
                   <div className="p-4">
                     <div className="mb-3">
-                      <div className="flex items-center gap-2 mb-1">
-                        <FileText className="h-4 w-4 text-blue-600 flex-shrink-0" />
-                        {invoice.is_edited && (
-                          <span
-                            className="h-2 w-2 rounded-full bg-red-500 shrink-0 mt-1.5"
-                            title="Edited"
-                            aria-hidden
-                          />
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <FileText className="h-4 w-4 text-blue-600 flex-shrink-0" />
+                          {invoice.is_edited && (
+                            <span
+                              className="h-2 w-2 rounded-full bg-red-500 shrink-0 mt-1.5"
+                              title="Edited"
+                              aria-hidden
+                            />
+                          )}
+                          <span className="font-mono font-semibold text-gray-900 text-base truncate">
+                            {invoice.invoice_number}
+                          </span>
+                        </div>
+                        {invoice.status !== 'void' && invoice.invoice_type !== 'defective' && !invoice.is_replacement_return && !invoice.repair && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={reopeningInvoiceId === invoice.id}
+                            onClick={(e) => handleReopenInPos(invoice, e)}
+                            className="gap-1 text-xs text-blue-700 border-blue-200 hover:bg-blue-50 shrink-0"
+                          >
+                            <ShoppingCart className="h-3.5 w-3.5" />
+                            <span>POS</span>
+                          </Button>
                         )}
-                        <span className="font-mono font-semibold text-gray-900 text-base">
-                          {invoice.invoice_number}
-                        </span>
                       </div>
                       <div className="text-sm text-gray-600 mb-1">
                         {formatDate(invoice.created_at)}

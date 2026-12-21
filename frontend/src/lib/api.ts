@@ -307,6 +307,7 @@ export const posApi = {
     },
     void: (id: number) => api.post(`/pos/invoices/${id}/void/`),
     checkout: (id: number, data?: any) => api.post(`/pos/invoices/${id}/checkout/`, data),
+    reopenInPos: (id: number) => api.post(`/pos/invoices/${id}/reopen-in-pos/`),
     markCredit: (id: number, data?: any) => api.post(`/pos/invoices/${id}/mark-credit/`, data),
     payments: (id: number, data: any) => api.post(`/pos/invoices/${id}/payments/`, data),
     updatePayment: (id: number, data: any) => api.patch(`/pos/invoices/${id}/payments/`, data),

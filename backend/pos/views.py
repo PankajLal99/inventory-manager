@@ -4994,6 +4994,169 @@ def invoice_void(request, pk):
 
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
+def invoice_reopen_in_pos(request, pk):
+    """Reopen a saved invoice back into an active POS cart, preserving items, prices, customer, and scanned barcodes."""
+    from uuid import uuid4
+    from backend.parties.models import LedgerEntry
+    from backend.catalog.models import Barcode
+
+    with transaction.atomic():
+        invoice = get_object_or_404(
+            Invoice.objects.select_for_update().select_related('customer', 'store', 'cart'),
+            pk=pk,
+        )
+        if invoice.status == 'void':
+            return Response({'error': 'Voided invoices cannot be reopened in POS'}, status=status.HTTP_400_BAD_REQUEST)
+        if invoice.invoice_type == 'defective':
+            return Response({'error': 'Defective invoices cannot be reopened in POS'}, status=status.HTTP_400_BAD_REQUEST)
+        if invoice.is_replacement_return:
+            return Response({'error': 'Replacement return invoices cannot be reopened in POS'}, status=status.HTTP_400_BAD_REQUEST)
+        if invoice.returns.exists() or invoice.exchanges.exists():
+            return Response({'error': 'Invoices with returns or exchanges cannot be reopened in POS'}, status=status.HTTP_400_BAD_REQUEST)
+        if hasattr(invoice, 'repair') and invoice.repair is not None:
+            return Response({'error': 'Repair ticket invoices cannot be reopened in POS'}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Reverse any customer ledger entries created by this invoice
+        if invoice.customer:
+            ledger_entries = LedgerEntry.objects.filter(invoice=invoice)
+            if ledger_entries.exists():
+                reverse_internal_ledger_entries_for_ledger_entries(
+                    ledger_entries, request.user, f'Reopened invoice {invoice.invoice_number} in POS'
+                )
+                for entry in ledger_entries:
+                    if entry.entry_type == 'debit':
+                        invoice.customer.credit_balance += entry.amount
+                    else:
+                        invoice.customer.credit_balance -= entry.amount
+                invoice.customer.save(update_fields=['credit_balance'])
+                ledger_entries.delete()
+
+        # Remove sale payments on this invoice
+        invoice.payments.all().delete()
+
+        cart_invoice_type = (
+            invoice.invoice_type
+            if invoice.invoice_type in ('cash', 'upi', 'pending', 'credit', 'mixed')
+            else 'cash'
+        )
+        cart = invoice.cart
+        if cart is None or cart.invoices.exclude(pk=invoice.pk).exists():
+            cart = Cart.objects.create(
+                cart_number=f'CART-{uuid4().hex[:8].upper()}',
+                store=invoice.store,
+                customer=invoice.customer,
+                status='active',
+                invoice_type=cart_invoice_type,
+                created_by=request.user,
+                locked=False,
+            )
+        else:
+            cart.store = invoice.store
+            cart.customer = invoice.customer
+            cart.status = 'active'
+            cart.invoice_type = cart_invoice_type
+            cart.created_by = request.user
+            cart.locked = False
+            cart.save(update_fields=['store', 'customer', 'status', 'invoice_type', 'created_by', 'locked', 'updated_at'])
+            cart.items.all().delete()
+
+        grouped: dict[tuple, dict] = {}
+        order_keys: list[tuple] = []
+        for item in invoice.items.select_related('product', 'variant', 'barcode').order_by('id'):
+            key = (
+                item.product_id,
+                item.variant_id,
+                item.unit_price,
+                item.manual_unit_price,
+                item.purchase_price,
+            )
+            if key not in grouped:
+                grouped[key] = {
+                    'product': item.product,
+                    'variant': item.variant,
+                    'quantity': Decimal('0.000'),
+                    'unit_price': item.unit_price,
+                    'manual_unit_price': item.manual_unit_price,
+                    'discount_amount': Decimal('0.00'),
+                    'tax_amount': Decimal('0.00'),
+                    'purchase_price': item.purchase_price,
+                    'scanned_barcodes': [],
+                    'barcode_scanned_at': {},
+                    'scanned_at': item.scanned_at,
+                }
+                order_keys.append(key)
+
+            grp = grouped[key]
+            grp['quantity'] += Decimal(str(item.quantity or 0))
+            grp['discount_amount'] += Decimal(str(item.discount_amount or 0))
+            grp['tax_amount'] += Decimal(str(item.tax_amount or 0))
+            if not grp['scanned_at'] and item.scanned_at:
+                grp['scanned_at'] = item.scanned_at
+
+            barcode_obj = item.barcode
+            if not barcode_obj and item.sold_barcode_value:
+                barcode_obj = Barcode.objects.filter(barcode=item.sold_barcode_value).first()
+            if barcode_obj:
+                if barcode_obj.tag != 'in-cart':
+                    barcode_obj.tag = 'in-cart'
+                    barcode_obj.save(update_fields=['tag'])
+                    invalidate_barcode_cache(barcode_obj)
+                grp['scanned_barcodes'].append(barcode_obj.barcode)
+                if item.scanned_at:
+                    grp['barcode_scanned_at'][barcode_obj.barcode] = item.scanned_at.isoformat()
+
+        for key in order_keys:
+            grp = grouped[key]
+            CartItem.objects.create(
+                cart=cart,
+                product=grp['product'],
+                variant=grp['variant'],
+                quantity=grp['quantity'],
+                unit_price=grp['unit_price'],
+                manual_unit_price=grp['manual_unit_price'],
+                discount_amount=grp['discount_amount'],
+                tax_amount=grp['tax_amount'],
+                purchase_price=grp['purchase_price'],
+                scanned_barcodes=grp['scanned_barcodes'],
+                barcode_scanned_at=grp['barcode_scanned_at'],
+                scanned_at=grp['scanned_at'],
+            )
+
+        inv_num = invoice.invoice_number
+        inv_id = invoice.id
+        pos_trade_ins = invoice.pos_trade_ins
+        cust_name = invoice.customer.name if invoice.customer else None
+        invoice.delete()
+
+        create_audit_log(
+            request=request,
+            action='invoice_reopen_in_pos',
+            model_name='Invoice',
+            object_id=str(inv_id),
+            object_name=f'Invoice {inv_num}',
+            object_reference=inv_num,
+            barcode=None,
+            changes={
+                'invoice_number': inv_num,
+                'cart_id': cart.id,
+                'cart_number': cart.cart_number,
+                'customer': cust_name,
+            },
+        )
+
+    cart.refresh_from_db()
+    return Response(
+        {
+            'cart': CartSerializer(cart).data,
+            'reopened_from_invoice': inv_num,
+            'pos_trade_ins': pos_trade_ins,
+        },
+        status=status.HTTP_200_OK,
+    )
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
 def invoice_checkout(request, pk):
     """Checkout a pending invoice - convert to sale/credit/pending invoice and update stock"""
     invoice = get_object_or_404(Invoice, pk=pk)

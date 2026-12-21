@@ -1529,7 +1529,13 @@ export default function POS() {
     if (!defaultStore || !username) return;
 
     // Sync with backend (backend is source of truth)
-    syncCartsWithBackend();
+    const urlCartIdRaw = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('cartId') : null;
+    const urlCartId = urlCartIdRaw ? Number(urlCartIdRaw) : undefined;
+    const initialRequestedCartId = urlCartId && Number.isFinite(urlCartId) && urlCartId > 0 ? urlCartId : undefined;
+    syncCartsWithBackend(initialRequestedCartId);
+    if (initialRequestedCartId && typeof window !== 'undefined') {
+      window.history.replaceState({}, '', window.location.pathname);
+    }
 
     // Also sync periodically (every 30 seconds) to catch changes from other tabs/devices
     const syncInterval = setInterval(() => {
