@@ -654,13 +654,14 @@ def pos_invoice_auto_dispatch_view(request, invoice_id: int):
     dry_run = bool(data.get('dry_run', False))
     force = bool(data.get('force', False))
     is_pending = str(invoice.invoice_type or '').lower() == 'pending'
+    is_replacement = bool(getattr(invoice, 'is_replacement_return', False))
     creator_username = (invoice.created_by.username or '').strip().lower() if invoice.created_by else ''
     is_wholesale_pending_user = creator_username in {'wholesale', 'wholesale1', 'wholesale2'}
 
-    if is_pending and is_wholesale_pending_user:
+    if is_pending and (is_wholesale_pending_user or is_replacement):
         pages = render_pos_invoice_pngs(invoice, quantity_only=True)
         logs = dispatch_pos_pending_images(invoice, pages=pages, dry_run=dry_run, force=force)
-    elif str(invoice.invoice_type or '').lower() == 'credit' or str(invoice.status or '').lower() == 'credit':
+    elif str(invoice.invoice_type or '').lower() == 'credit' or str(invoice.status or '').lower() == 'credit' or is_replacement:
         pages = render_pos_invoice_pngs(invoice, quantity_only=False)
         logs = dispatch_pos_invoice_images(invoice, pages=pages, include_caption=False, dry_run=dry_run, force=force)
     else:

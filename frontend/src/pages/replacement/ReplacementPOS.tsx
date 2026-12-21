@@ -1,7 +1,7 @@
 import { useMemo, useState, useRef, useCallback, useEffect } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import { posApi, customersApi } from '../../lib/api';
+import { posApi, customersApi, wabaApi } from '../../lib/api';
 import {
   clearReplacementDraft,
   loadReplacementDraft,
@@ -342,6 +342,9 @@ export default function ReplacementPOS() {
     mutationFn: async (payload: Parameters<typeof posApi.replacement.replacementPos.create>[0]) =>
       (await posApi.replacement.replacementPos.create(payload)).data,
     onSuccess: (inv) => {
+      if (inv?.id) {
+        wabaApi.autoDispatchPosInvoice(Number(inv.id)).catch(() => {});
+      }
       clearReplacementDraft(REPLACEMENT_POS_DRAFT_KEY);
       showToast(mode === 'instant' ? 'Return finalized' : 'Draft saved');
       navigate(`/invoices/${inv.id}`);
