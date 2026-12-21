@@ -596,17 +596,30 @@ export const searchApi = {
 };
 
 // Credit POS API (separate from regular POS / parties ledger)
+const uploadWabaPhotoPages = (
+  url: string,
+  pages: Blob[],
+  opts: { force?: boolean; dryRun?: boolean } = {}
+) => {
+  const form = new FormData();
+  pages.forEach((blob, i) => form.append('image', blob, `page-p${i + 1}.png`));
+  if (opts.force) form.append('force', 'true');
+  if (opts.dryRun) form.append('dry_run', 'true');
+  return api.post(url, form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+};
+
 export const wabaApi = {
   /** Upload the UI "Photo" page(s) for a credit invoice; the server posts them to linked WhatsApp groups. */
-  uploadInvoicePhoto: (invoiceId: number, pages: Blob[], opts: { force?: boolean; dryRun?: boolean } = {}) => {
-    const form = new FormData();
-    pages.forEach((blob, i) => form.append('image', blob, `invoice-p${i + 1}.png`));
-    if (opts.force) form.append('force', 'true');
-    if (opts.dryRun) form.append('dry_run', 'true');
-    return api.post(`/waba/credit-invoices/${invoiceId}/photo/`, form, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    });
-  },
+  uploadInvoicePhoto: (invoiceId: number, pages: Blob[], opts: { force?: boolean; dryRun?: boolean } = {}) =>
+    uploadWabaPhotoPages(`/waba/credit-invoices/${invoiceId}/photo/`, pages, opts),
+  /** Upload multi-page Credit Ledger Photo PNG(s) and post them to linked WhatsApp groups. */
+  uploadCreditLedgerPhoto: (customerId: number, pages: Blob[], opts: { force?: boolean; dryRun?: boolean } = {}) =>
+    uploadWabaPhotoPages(`/waba/credit-ledger/${customerId}/photo/`, pages, opts),
+  /** Upload multi-page POS Invoice Photo PNG(s) and post them to linked WhatsApp groups. */
+  uploadPosInvoicePhoto: (invoiceId: number, pages: Blob[], opts: { force?: boolean; dryRun?: boolean } = {}) =>
+    uploadWabaPhotoPages(`/waba/invoices/${invoiceId}/photo/`, pages, opts),
   invoicePhotoInfo: (invoiceId: number) => api.get(`/waba/credit-invoices/${invoiceId}/photo/`),
   groups: {
     list: (params?: { tag?: string; active_only?: boolean }) => api.get('/waba/groups/', { params }),
@@ -624,6 +637,7 @@ export const wabaApi = {
       notify_on_checkin?: boolean;
       notify_on_invoice?: boolean;
       notify_on_reminder?: boolean;
+      is_active?: boolean;
     }) => api.post('/waba/customer-groups/', data),
     delete: (id: number) => api.delete('/waba/customer-groups/', { params: { id } }),
   },

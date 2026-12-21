@@ -121,8 +121,18 @@ def dispatch_waba_on_attendance_save(sender, instance: Attendance, created: bool
 
     checked_in_now = (
         (prev_in is None and instance.check_in_time is not None)
-        or (created and instance.check_in_time is None and instance.status in {Attendance.STATUS_PRESENT, Attendance.STATUS_HALF_DAY})
-        or (prev_status not in {Attendance.STATUS_PRESENT, Attendance.STATUS_HALF_DAY} and instance.check_in_time is None and not created)
+        or (
+            created
+            and instance.check_in_time is None
+            and instance.attendance_method != Attendance.METHOD_HARDWARE
+            and instance.status in {Attendance.STATUS_PRESENT, Attendance.STATUS_HALF_DAY}
+        )
+        or (
+            prev_status not in {Attendance.STATUS_PRESENT, Attendance.STATUS_HALF_DAY}
+            and instance.check_in_time is None
+            and instance.attendance_method != Attendance.METHOD_HARDWARE
+            and not created
+        )
     )
     checked_out_now = prev_out is None and instance.check_out_time is not None
 

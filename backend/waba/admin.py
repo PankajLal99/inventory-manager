@@ -4,8 +4,8 @@ from .models import CustomerWABAGroup, WABADispatchLog, WABAGroup
 
 @admin.register(WABAGroup)
 class WABAGroupAdmin(admin.ModelAdmin):
-    list_display = ('id', 'name', 'tag', 'group_jid', 'auto_send_attendance', 'auto_post_stock_morning', 'daily_stock_time', 'is_active')
-    list_filter = ('tag', 'auto_send_attendance', 'auto_post_stock_morning', 'is_active')
+    list_display = ('id', 'name', 'tag', 'group_jid', 'auto_send_attendance', 'auto_post_stock_morning', 'only_active_customers', 'is_active')
+    list_filter = ('tag', 'auto_send_attendance', 'auto_post_stock_morning', 'only_active_customers', 'is_active')
     search_fields = ('name', 'group_link', 'group_jid', 'tag')
 
 

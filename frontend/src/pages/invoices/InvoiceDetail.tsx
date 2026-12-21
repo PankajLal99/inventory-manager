@@ -1,7 +1,7 @@
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState, useEffect, useRef, Fragment, useMemo } from 'react';
-import { posApi, productsApi, catalogApi, customersApi } from '../../lib/api';
+import { posApi, productsApi, catalogApi, customersApi, wabaApi } from '../../lib/api';
 import { auth } from '../../lib/auth';
 import { formatNumber, formatAmountINR, formatAppDate, getTodayDateString, toLocalDateString } from '../../lib/utils';
 import ProductName from '../../components/ProductName';
@@ -30,6 +30,7 @@ import {
   Printer,
   Download,
   Camera,
+  Send,
   SlidersHorizontal,
   ShoppingCart,
   Plus,
@@ -2303,6 +2304,63 @@ export default function InvoiceDetail() {
     }
   };
 
+  const [sendingToCustomer, setSendingToCustomer] = useState(false);
+
+  const handleSendToCustomer = async (split: InvoiceExportSplit = flushCopySettings()) => {
+    const targetInvoiceId = Number(invoice?.data?.id || id);
+    if (!targetInvoiceId) return;
+    if (!invoiceCaptureFrameRef.current) {
+      toast('Invoice preview is not ready. Please wait a moment and try again.', 'error');
+      return;
+    }
+    setSendingToCustomer(true);
+    try {
+      let blobs = pictureBlobsRef.current;
+      if (blobs.length === 0) {
+        const rowChunks = chunkInvoiceRowsForExport(invoicePrintGroups, split.rowsPerPage);
+        const partCount = rowChunks.length;
+        const built: Blob[] = [];
+        let lineOffset = 0;
+        for (let i = 0; i < rowChunks.length; i++) {
+          const html = generateInvoiceHTML({
+            pageGroups: rowChunks[i],
+            partIndex: i + 1,
+            partCount,
+            showTotals: i === partCount - 1,
+            lineOffset,
+          });
+          lineOffset += rowChunks[i].length;
+          const blob = await renderInvoiceHtmlToBlob(html);
+          if (!blob) {
+            toast(`Failed to create image (part ${i + 1}).`, 'error');
+            return;
+          }
+          built.push(blob);
+        }
+        blobs = built;
+        pictureBlobsRef.current = blobs;
+      }
+      if (!blobs.length) {
+        toast('Could not create invoice picture', 'error');
+        return;
+      }
+      const res = await wabaApi.uploadPosInvoicePhoto(targetInvoiceId, blobs, { force: true });
+      const dispatched = Number(res.data?.dispatched_count || 0);
+      if (dispatched === 0) {
+        toast('No active WhatsApp group linked to this customer for invoices.', 'info');
+      } else {
+        toast(
+          `Invoice sent to customer WhatsApp group (${blobs.length} page${blobs.length > 1 ? 's' : ''})`,
+          'success'
+        );
+      }
+    } catch (e: any) {
+      toast(e?.response?.data?.detail || e?.message || 'Failed to send invoice to customer', 'error');
+    } finally {
+      setSendingToCustomer(false);
+    }
+  };
+
   const copiedPictureCount = pictureCopied.filter(Boolean).length;
   const nextPicturePart = nextUncopiedPictureIndex();
   const expectedPhotoParts = invoiceSnapshotPageCount(
@@ -3883,6 +3941,18 @@ export default function InvoiceDetail() {
               <Camera className="h-4 w-4 sm:mr-2" />
               <span className="hidden sm:inline">{pictureButtonLabel}</span>
               <span className="sm:hidden">{pictureCopied.length > 1 ? pictureButtonLabel : 'Photo'}</span>
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void handleSendToCustomer()}
+              disabled={sendingToCustomer}
+              className="flex-1 sm:flex-none"
+              title="Send invoice photo(s) to customer's WhatsApp group"
+            >
+              <Send className="h-4 w-4 sm:mr-2" />
+              <span className="hidden sm:inline">{sendingToCustomer ? 'Sending…' : 'Send to Customer'}</span>
+              <span className="sm:hidden">{sendingToCustomer ? 'Sending…' : 'Send'}</span>
             </Button>
             <div className="relative">
               <Button

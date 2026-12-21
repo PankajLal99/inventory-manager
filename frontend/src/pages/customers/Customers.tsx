@@ -176,7 +176,11 @@ export default function Customers() {
         setWabaModalCustomer(fresh.data);
       }
     },
-    onError: (err: any) => toast(err?.response?.data?.detail || 'Failed to create WhatsApp group', 'error'),
+    onError: (err: any) => {
+      const d = err?.response?.data;
+      const msg = d?.detail || d?.group_link?.[0] || d?.group_jid?.[0] || 'Failed to create WhatsApp group';
+      toast(msg, 'error');
+    },
   });
 
   const syncMtMutation = useMutation({
@@ -569,7 +573,11 @@ export default function Customers() {
                     {Array.isArray(customer.waba_group_links) && customer.waba_group_links.map((lnk: any) => (
                       <span
                         key={lnk.id}
-                        className="mt-0.5 inline-flex items-center rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700 border border-blue-200 mr-1"
+                        className={`mt-0.5 inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium border mr-1 ${
+                          lnk.is_active === false
+                            ? 'bg-gray-100 text-gray-500 border-gray-300 line-through'
+                            : 'bg-blue-50 text-blue-700 border-blue-200'
+                        }`}
                       >
                         WABA: {lnk.name} · {lnk.tag}
                       </span>
@@ -1006,6 +1014,11 @@ export default function Customers() {
                           <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700 border border-blue-200">
                             tag: {lnk.tag}
                           </span>
+                          {lnk.is_active === false && (
+                            <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-600 border border-gray-300">
+                              Paused
+                            </span>
+                          )}
                           {lnk.notify_on_checkin && (
                             <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">Check-in</span>
                           )}
@@ -1022,15 +1035,36 @@ export default function Customers() {
                           </a>
                         )}
                       </div>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => unlinkWabaMutation.mutate(lnk.id)}
-                        disabled={unlinkWabaMutation.isPending}
-                      >
-                        Unlink
-                      </Button>
+                      <div className="flex items-center gap-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() =>
+                            linkWabaMutation.mutate({
+                              customer_id: wabaModalCustomer.id,
+                              waba_group_id: lnk.waba_group_id,
+                              tag: lnk.tag,
+                              notify_on_checkin: lnk.notify_on_checkin,
+                              notify_on_invoice: lnk.notify_on_invoice,
+                              notify_on_reminder: lnk.notify_on_reminder,
+                              is_active: lnk.is_active === false,
+                            })
+                          }
+                          disabled={linkWabaMutation.isPending}
+                        >
+                          {lnk.is_active === false ? 'Enable' : 'Pause'}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => unlinkWabaMutation.mutate(lnk.id)}
+                          disabled={unlinkWabaMutation.isPending}
+                        >
+                          Unlink
+                        </Button>
+                      </div>
                     </div>
                   ))}
                 </div>

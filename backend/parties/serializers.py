@@ -55,11 +55,11 @@ class CustomerSerializer(serializers.ModelSerializer):
         if hasattr(obj, '_prefetched_objects_cache') and 'waba_group_links' in obj._prefetched_objects_cache:
             links = [
                 lnk for lnk in obj.waba_group_links.all()
-                if lnk.is_active and lnk.waba_group.is_active
+                if lnk.waba_group.is_active
             ]
         else:
             links = obj.waba_group_links.select_related('waba_group').filter(
-                is_active=True, waba_group__is_active=True
+                waba_group__is_active=True
             )
         return [
             {
@@ -72,6 +72,7 @@ class CustomerSerializer(serializers.ModelSerializer):
                 'notify_on_checkin': lnk.notify_on_checkin,
                 'notify_on_invoice': lnk.notify_on_invoice,
                 'notify_on_reminder': lnk.notify_on_reminder,
+                'is_active': lnk.is_active,
             }
             for lnk in links
         ]

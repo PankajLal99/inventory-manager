@@ -1,3 +1,4 @@
+import re
 from rest_framework import serializers
 from .models import CustomerWABAGroup, WABADispatchLog, WABAGroup
 
@@ -31,6 +32,7 @@ class WABAGroupSerializer(serializers.ModelSerializer):
             'auto_post_stock_morning',
             'daily_stock_time',
             'last_stock_posted_date',
+            'only_active_customers',
             'is_active',
             'category_ids',
             'category_names',
@@ -50,6 +52,27 @@ class WABAGroupSerializer(serializers.ModelSerializer):
 
     def get_customers_count(self, obj):
         return obj.customer_links.filter(is_active=True).count()
+
+    def validate(self, attrs):
+        qs = WABAGroup.objects.filter(is_active=True)
+        if self.instance is not None:
+            qs = qs.exclude(pk=self.instance.pk)
+
+        jid = str(attrs.get('group_jid', getattr(self.instance, 'group_jid', '')) or '').strip()
+        if jid:
+            dup_jid = qs.filter(group_jid=jid).first()
+            if dup_jid:
+                raise serializers.ValidationError({'group_jid': f'Already assigned to group "{dup_jid.name}".'})
+
+        link = str(attrs.get('group_link', getattr(self.instance, 'group_link', '')) or '').strip()
+        if link:
+            m = re.search(r'chat\.whatsapp\.com/([A-Za-z0-9]+)', link)
+            code = m.group(1) if m else link
+            dup_link = qs.filter(group_link__icontains=code).first()
+            if dup_link:
+                raise serializers.ValidationError({'group_link': f'Invite link already assigned to group "{dup_link.name}".'})
+
+        return attrs
 
 
 class CustomerWABAGroupSerializer(serializers.ModelSerializer):

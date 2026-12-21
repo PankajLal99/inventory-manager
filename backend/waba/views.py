@@ -16,7 +16,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from backend.catalog.models import Brand, Category
-from backend.credit.models import CreditInvoice
+from backend.credit.models import CreditCustomer, CreditInvoice
+from backend.pos.models import Invoice
 from backend.parties.models import Customer, PaymentReminder
 from backend.salary_book.models import Attendance, Employee
 from .models import CustomerWABAGroup, WABADispatchLog, WABAGroup
@@ -30,7 +31,9 @@ from .services import (
     build_stock_message_for_filter,
     count_invoice_photo_targets,
     dispatch_credit_invoice_image,
+    dispatch_credit_ledger_images,
     dispatch_payment_reminder,
+    dispatch_pos_invoice_images,
     notify_attendance_event,
     save_invoice_snapshots,
     sync_mt_group_customers_and_employees,
@@ -422,6 +425,86 @@ def credit_invoice_photo_view(request, invoice_id: int):
     )
 
 
+def _read_png_uploads(request) -> tuple[list[bytes] | None, Response | None]:
+    uploads = request.FILES.getlist('image')
+    if not uploads:
+        return None, Response(
+            {'detail': 'Attach the Photo page(s) as multipart field "image".'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    if len(uploads) > 10:
+        return None, Response({'detail': 'At most 10 pages per dispatch.'}, status=status.HTTP_400_BAD_REQUEST)
+    pages = [u.read() for u in uploads]
+    for png in pages:
+        if not png.startswith(b'\x89PNG\r\n\x1a\n'):
+            return None, Response({'detail': 'Every page must be a PNG image.'}, status=status.HTTP_400_BAD_REQUEST)
+        if len(png) > 5_000_000:
+            return None, Response({'detail': 'A page exceeds the 5 MB limit.'}, status=status.HTTP_400_BAD_REQUEST)
+    return pages, None
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+@parser_classes([MultiPartParser, FormParser, JSONParser])
+def credit_ledger_photo_view(request, customer_id: int):
+    """Upload multi-page Credit Ledger Photo PNG(s) and send them to the customer's linked WhatsApp group(s)."""
+    credit_customer = get_object_or_404(CreditCustomer, pk=customer_id)
+    pages, err = _read_png_uploads(request)
+    if err is not None:
+        return err
+    gid = request.data.get('waba_group_id')
+    dry_run = str(request.data.get('dry_run', False)).strip().lower() in {'1', 'true', 'yes'}
+    force = str(request.data.get('force', True)).strip().lower() in {'1', 'true', 'yes'}
+    logs = dispatch_credit_ledger_images(
+        credit_customer,
+        pages=pages,
+        waba_group_id=int(gid) if gid else None,
+        dry_run=dry_run,
+        force=force,
+    )
+    return Response(
+        {
+            'customer_id': credit_customer.id,
+            'customer_name': credit_customer.name,
+            'pages': len(pages),
+            'dispatched_count': len(logs),
+            'logs': WABADispatchLogSerializer(logs, many=True).data,
+        },
+        status=status.HTTP_201_CREATED,
+    )
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+@parser_classes([MultiPartParser, FormParser, JSONParser])
+def pos_invoice_photo_view(request, invoice_id: int):
+    """Upload multi-page POS Invoice Photo PNG(s) and send them to the customer's linked WhatsApp group(s)."""
+    invoice = get_object_or_404(Invoice.objects.select_related('customer'), pk=invoice_id)
+    pages, err = _read_png_uploads(request)
+    if err is not None:
+        return err
+    gid = request.data.get('waba_group_id')
+    dry_run = str(request.data.get('dry_run', False)).strip().lower() in {'1', 'true', 'yes'}
+    force = str(request.data.get('force', True)).strip().lower() in {'1', 'true', 'yes'}
+    logs = dispatch_pos_invoice_images(
+        invoice,
+        pages=pages,
+        waba_group_id=int(gid) if gid else None,
+        dry_run=dry_run,
+        force=force,
+    )
+    return Response(
+        {
+            'invoice_id': invoice.id,
+            'invoice_number': invoice.invoice_number,
+            'pages': len(pages),
+            'dispatched_count': len(logs),
+            'logs': WABADispatchLogSerializer(logs, many=True).data,
+        },
+        status=status.HTTP_201_CREATED,
+    )
+
+
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def credit_invoice_image_view(request, invoice_id: int):
@@ -473,6 +556,86 @@ def credit_invoice_send_to_group_view(request, invoice_id: int):
             'dispatched_count': len(logs),
             'logs': WABADispatchLogSerializer(logs, many=True).data,
         }
+    )
+
+
+def _read_png_uploads(request) -> tuple[list[bytes] | None, Response | None]:
+    uploads = request.FILES.getlist('image')
+    if not uploads:
+        return None, Response(
+            {'detail': 'Attach the Photo page(s) as multipart field "image".'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    if len(uploads) > 10:
+        return None, Response({'detail': 'At most 10 pages per dispatch.'}, status=status.HTTP_400_BAD_REQUEST)
+    pages = [u.read() for u in uploads]
+    for png in pages:
+        if not png.startswith(b'\x89PNG\r\n\x1a\n'):
+            return None, Response({'detail': 'Every page must be a PNG image.'}, status=status.HTTP_400_BAD_REQUEST)
+        if len(png) > 5_000_000:
+            return None, Response({'detail': 'A page exceeds the 5 MB limit.'}, status=status.HTTP_400_BAD_REQUEST)
+    return pages, None
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+@parser_classes([MultiPartParser, FormParser, JSONParser])
+def credit_ledger_photo_view(request, customer_id: int):
+    """Upload multi-page Credit Ledger Photo PNG(s) and send them to the customer's linked WhatsApp group(s)."""
+    credit_customer = get_object_or_404(CreditCustomer, pk=customer_id)
+    pages, err = _read_png_uploads(request)
+    if err is not None:
+        return err
+    gid = request.data.get('waba_group_id')
+    dry_run = str(request.data.get('dry_run', False)).strip().lower() in {'1', 'true', 'yes'}
+    force = str(request.data.get('force', True)).strip().lower() in {'1', 'true', 'yes'}
+    logs = dispatch_credit_ledger_images(
+        credit_customer,
+        pages=pages,
+        waba_group_id=int(gid) if gid else None,
+        dry_run=dry_run,
+        force=force,
+    )
+    return Response(
+        {
+            'customer_id': credit_customer.id,
+            'customer_name': credit_customer.name,
+            'pages': len(pages),
+            'dispatched_count': len(logs),
+            'logs': WABADispatchLogSerializer(logs, many=True).data,
+        },
+        status=status.HTTP_201_CREATED,
+    )
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+@parser_classes([MultiPartParser, FormParser, JSONParser])
+def pos_invoice_photo_view(request, invoice_id: int):
+    """Upload multi-page POS Invoice Photo PNG(s) and send them to the customer's linked WhatsApp group(s)."""
+    invoice = get_object_or_404(Invoice.objects.select_related('customer'), pk=invoice_id)
+    pages, err = _read_png_uploads(request)
+    if err is not None:
+        return err
+    gid = request.data.get('waba_group_id')
+    dry_run = str(request.data.get('dry_run', False)).strip().lower() in {'1', 'true', 'yes'}
+    force = str(request.data.get('force', True)).strip().lower() in {'1', 'true', 'yes'}
+    logs = dispatch_pos_invoice_images(
+        invoice,
+        pages=pages,
+        waba_group_id=int(gid) if gid else None,
+        dry_run=dry_run,
+        force=force,
+    )
+    return Response(
+        {
+            'invoice_id': invoice.id,
+            'invoice_number': invoice.invoice_number,
+            'pages': len(pages),
+            'dispatched_count': len(logs),
+            'logs': WABADispatchLogSerializer(logs, many=True).data,
+        },
+        status=status.HTTP_201_CREATED,
     )
 
 

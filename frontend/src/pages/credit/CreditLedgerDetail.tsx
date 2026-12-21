@@ -16,6 +16,7 @@ import {
   Plus,
   Printer,
   Search,
+  Send,
   SlidersHorizontal,
   Trash2,
   X,
@@ -23,7 +24,7 @@ import {
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
-import { creditApi } from '../../lib/api';
+import { creditApi, wabaApi } from '../../lib/api';
 import { dateStringWithCurrentTimeISO, formatNumber, getTodayDateString, toLocalDateString } from '../../lib/utils';
 import { toast } from '../../lib/toast';
 import Button from '../../components/ui/Button';
@@ -1311,6 +1312,52 @@ export default function CreditLedgerDetail() {
     }
   };
 
+  const [sendingLedgerToGroup, setSendingLedgerToGroup] = useState(false);
+
+  const sendLedgerToCustomer = async (split: LedgerExportSplit = flushCopySettings()) => {
+    const targetCustomerId = selectedCustomer?.id;
+    if (!statement || !targetCustomerId) return;
+    const iframe = pictureCopyFrameRef.current;
+    if (!iframe) {
+      toast('Ledger preview is not ready. Try again.', 'error');
+      return;
+    }
+    setSendingLedgerToGroup(true);
+    try {
+      const blobs =
+        pictureBlobsRef.current.length > 0
+          ? pictureBlobsRef.current
+          : await buildCreditLedgerSnapshotBlobs(
+              iframe,
+              {
+                ...statement,
+                rows,
+                includeTime: showTime,
+              },
+              split
+            );
+      if (!blobs.length) {
+        toast('Could not create ledger picture', 'error');
+        return;
+      }
+      pictureBlobsRef.current = blobs;
+      const res = await wabaApi.uploadCreditLedgerPhoto(Number(targetCustomerId), blobs, { force: true });
+      const dispatched = Number(res.data?.dispatched_count || 0);
+      if (dispatched === 0) {
+        toast('No active WhatsApp group linked to this customer for ledger/invoices.', 'info');
+      } else {
+        toast(
+          `Credit ledger sent to customer WhatsApp group (${blobs.length} page${blobs.length > 1 ? 's' : ''})`,
+          'success'
+        );
+      }
+    } catch (e: any) {
+      toast(e?.response?.data?.detail || e?.message || 'Failed to send ledger to customer', 'error');
+    } finally {
+      setSendingLedgerToGroup(false);
+    }
+  };
+
   const picturePageMeta = useMemo(() => {
     const chunks = chunkLedgerRowsForExport(rows, exportSplit);
     let start = 1;
@@ -1552,6 +1599,16 @@ export default function CreditLedgerDetail() {
               >
                 <Camera className="h-4 w-4 mr-1.5" />
                 {pictureButtonLabel}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void sendLedgerToCustomer()}
+                disabled={sendingLedgerToGroup}
+                title="Send all ledger photo pages to customer's WhatsApp group"
+              >
+                <Send className="h-4 w-4 mr-1.5" />
+                {sendingLedgerToGroup ? 'Sending…' : 'Send to Customer'}
               </Button>
               <Button
                 variant="outline"
@@ -2343,6 +2400,16 @@ export default function CreditLedgerDetail() {
               >
                 <Camera className="h-4 w-4 mr-1" />
                 {pictureButtonLabel}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void sendLedgerToCustomer()}
+                disabled={sendingLedgerToGroup}
+                title="Send all ledger photo pages to customer's WhatsApp group"
+              >
+                <Send className="h-4 w-4 mr-1" />
+                {sendingLedgerToGroup ? 'Sending…' : 'Send to Customer'}
               </Button>
               <Button
                 variant="outline"

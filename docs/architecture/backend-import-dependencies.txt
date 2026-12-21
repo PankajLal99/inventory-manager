@@ -1,0 +1,3635 @@
+{
+    "backend": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.attendance.admin",
+            "backend.attendance.api_views",
+            "backend.attendance.apps",
+            "backend.attendance.management.commands.repair_hardware_attendance",
+            "backend.attendance.services.attendance",
+            "backend.attendance.services.commands",
+            "backend.attendance.services.devices",
+            "backend.attendance.tests.test_adms",
+            "backend.attendance.tests.test_api_and_sync",
+            "backend.attendance.tests.test_commands",
+            "backend.attendance.urls",
+            "backend.attendance.views",
+            "backend.catalog.apps",
+            "backend.catalog.barcode_resolution",
+            "backend.catalog.defective_supplier",
+            "backend.catalog.filters",
+            "backend.catalog.global_search_vocab",
+            "backend.catalog.management.commands.backfill_short_codes",
+            "backend.catalog.management.commands.check_warehouse_total",
+            "backend.catalog.models",
+            "backend.catalog.product_name_relevance",
+            "backend.catalog.purchase_label_generation",
+            "backend.catalog.serializers",
+            "backend.catalog.test_barcode_resolution",
+            "backend.catalog.test_product_name_search",
+            "backend.catalog.test_soft_delete",
+            "backend.catalog.tests",
+            "backend.catalog.utils",
+            "backend.catalog.validators",
+            "backend.catalog.views",
+            "backend.catalog.views_optimized",
+            "backend.config.urls",
+            "backend.core.admin",
+            "backend.core.apps",
+            "backend.core.cache_signals",
+            "backend.core.emergency_mask",
+            "backend.core.management.commands.add_brands",
+            "backend.core.management.commands.add_categories",
+            "backend.core.management.commands.audit_recover_barcodes",
+            "backend.core.management.commands.check_stock_sync",
+            "backend.core.management.commands.clear_data",
+            "backend.core.management.commands.fix_in_cart_barcodes",
+            "backend.core.management.commands.import_customers",
+            "backend.core.management.commands.investigate_barcodes",
+            "backend.core.management.commands.sync_stock_from_barcodes",
+            "backend.core.management.commands.test_cache",
+            "backend.core.mcp_authentication",
+            "backend.core.middleware",
+            "backend.core.model_cache",
+            "backend.core.models",
+            "backend.core.permissions",
+            "backend.core.renderers",
+            "backend.core.storage",
+            "backend.core.test_utils",
+            "backend.core.tests",
+            "backend.core.views",
+            "backend.credit.apps",
+            "backend.credit.customer_sync",
+            "backend.credit.ledger_sync",
+            "backend.credit.models",
+            "backend.credit.serializers",
+            "backend.credit.signals",
+            "backend.credit.tests",
+            "backend.credit.urls",
+            "backend.credit.views",
+            "backend.inventory.models",
+            "backend.inventory.serializers",
+            "backend.inventory.tests_warehouse",
+            "backend.inventory.views",
+            "backend.inventory.views_optimized",
+            "backend.locations.views",
+            "backend.parties.internal_ledger_utils",
+            "backend.parties.models",
+            "backend.parties.serializers",
+            "backend.parties.tests",
+            "backend.parties.views",
+            "backend.pos.cart_discard",
+            "backend.pos.invoice_credit_service",
+            "backend.pos.management.commands.adjust_credit_invoice_unit_price_delta",
+            "backend.pos.management.commands.backfill_invoice_item_sold_barcode_value",
+            "backend.pos.management.commands.backfill_payments",
+            "backend.pos.management.commands.bulk_unpriced_pending_to_credit",
+            "backend.pos.management.commands.check_invoice_data",
+            "backend.pos.management.commands.cleanup_abandoned_carts",
+            "backend.pos.management.commands.fix_pending_invoice_status_history",
+            "backend.pos.management.commands.reconcile_barcode_tags",
+            "backend.pos.management.commands.reconcile_repair_delivery_dates",
+            "backend.pos.management.commands.report_pending_cleared_credit_by_shop",
+            "backend.pos.management.commands.revert_bulk_credit_wrong_shops",
+            "backend.pos.management.commands.validate_cart_invoice_barcodes",
+            "backend.pos.models",
+            "backend.pos.replacement_pos",
+            "backend.pos.serializers",
+            "backend.pos.test_invoice_barcode_resolve",
+            "backend.pos.tests",
+            "backend.pos.views",
+            "backend.pricing.models",
+            "backend.purchasing.barcode_sync",
+            "backend.purchasing.management.commands.backfill_purchase_barcodes",
+            "backend.purchasing.management.commands.backfill_purchase_quantities",
+            "backend.purchasing.management.commands.backfill_warehouse_stock",
+            "backend.purchasing.management.commands.check_purchase_item_discrepancies",
+            "backend.purchasing.models",
+            "backend.purchasing.serializers",
+            "backend.purchasing.tests",
+            "backend.purchasing.views",
+            "backend.reports.stock_alerts",
+            "backend.reports.test_dashboard_comprehensive",
+            "backend.reports.tests",
+            "backend.reports.urls",
+            "backend.reports.views",
+            "backend.reports.views_optimized",
+            "backend.salary_book.management.commands.seed_salary_book",
+            "backend.salary_book.models",
+            "backend.salary_book.serializers",
+            "backend.salary_book.services.attendance_evaluator",
+            "backend.salary_book.services.attendance_gps",
+            "backend.salary_book.services.machine_time",
+            "backend.salary_book.services.mtshop_advances",
+            "backend.salary_book.services.salary_calculator",
+            "backend.salary_book.services.schedule_utils",
+            "backend.salary_book.tests",
+            "backend.salary_book.urls",
+            "backend.salary_book.views",
+            "backend.waba.apps",
+            "backend.waba.management.commands.send_morning_stock_updates",
+            "backend.waba.management.commands.sync_mt_employees",
+            "backend.waba.services",
+            "backend.waba.signals",
+            "backend.waba.tests",
+            "backend.waba.urls",
+            "backend.waba.views"
+        ],
+        "name": "backend",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/__init__.py"
+    },
+    "backend.attendance": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.attendance.admin",
+            "backend.attendance.api_views",
+            "backend.attendance.apps",
+            "backend.attendance.management.commands.repair_hardware_attendance",
+            "backend.attendance.services.attendance",
+            "backend.attendance.services.commands",
+            "backend.attendance.services.devices",
+            "backend.attendance.tests.test_adms",
+            "backend.attendance.tests.test_api_and_sync",
+            "backend.attendance.tests.test_commands",
+            "backend.attendance.urls",
+            "backend.attendance.views",
+            "backend.config.urls",
+            "backend.salary_book.urls",
+            "backend.salary_book.views"
+        ],
+        "name": "backend.attendance",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/attendance/__init__.py"
+    },
+    "backend.attendance.admin": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.attendance.apps"
+        ],
+        "imports": [
+            "backend",
+            "backend.attendance",
+            "backend.attendance.models",
+            "backend.attendance.services",
+            "backend.attendance.services.commands"
+        ],
+        "name": "backend.attendance.admin",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/attendance/admin.py"
+    },
+    "backend.attendance.api_views": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.salary_book.urls"
+        ],
+        "imports": [
+            "backend",
+            "backend.attendance",
+            "backend.attendance.models",
+            "backend.attendance.services",
+            "backend.attendance.services.commands",
+            "backend.salary_book",
+            "backend.salary_book.models",
+            "backend.salary_book.permissions"
+        ],
+        "name": "backend.attendance.api_views",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/attendance/api_views.py"
+    },
+    "backend.attendance.apps": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.attendance",
+            "backend.attendance.admin"
+        ],
+        "name": "backend.attendance.apps",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/attendance/apps.py"
+    },
+    "backend.attendance.management": {
+        "bacon": 1,
+        "name": "backend.attendance.management",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/attendance/management/__init__.py"
+    },
+    "backend.attendance.management.commands": {
+        "bacon": 1,
+        "name": "backend.attendance.management.commands",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/attendance/management/commands/__init__.py"
+    },
+    "backend.attendance.management.commands.repair_hardware_attendance": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.attendance",
+            "backend.attendance.services",
+            "backend.attendance.services.attendance"
+        ],
+        "name": "backend.attendance.management.commands.repair_hardware_attendance",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/attendance/management/commands/repair_hardware_attendance.py"
+    },
+    "backend.attendance.models": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.attendance.admin",
+            "backend.attendance.api_views",
+            "backend.attendance.services.attendance",
+            "backend.attendance.services.commands",
+            "backend.attendance.services.devices",
+            "backend.attendance.tests.test_adms",
+            "backend.attendance.tests.test_api_and_sync",
+            "backend.attendance.tests.test_commands",
+            "backend.attendance.views",
+            "backend.salary_book.views"
+        ],
+        "name": "backend.attendance.models",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/attendance/models.py"
+    },
+    "backend.attendance.services": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.attendance.admin",
+            "backend.attendance.api_views",
+            "backend.attendance.management.commands.repair_hardware_attendance",
+            "backend.attendance.services.attendance",
+            "backend.attendance.tests.test_adms",
+            "backend.attendance.tests.test_api_and_sync",
+            "backend.attendance.tests.test_commands",
+            "backend.attendance.views",
+            "backend.salary_book.views"
+        ],
+        "name": "backend.attendance.services",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/attendance/services/__init__.py"
+    },
+    "backend.attendance.services.adms": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.attendance.views"
+        ],
+        "name": "backend.attendance.services.adms",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/attendance/services/adms.py"
+    },
+    "backend.attendance.services.attendance": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.attendance.management.commands.repair_hardware_attendance",
+            "backend.attendance.tests.test_adms",
+            "backend.attendance.views",
+            "backend.salary_book.views"
+        ],
+        "imports": [
+            "backend",
+            "backend.attendance",
+            "backend.attendance.models",
+            "backend.attendance.services",
+            "backend.attendance.services.parser",
+            "backend.salary_book",
+            "backend.salary_book.models",
+            "backend.salary_book.services",
+            "backend.salary_book.services.attendance_evaluator"
+        ],
+        "name": "backend.attendance.services.attendance",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/attendance/services/attendance.py"
+    },
+    "backend.attendance.services.commands": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.attendance.admin",
+            "backend.attendance.api_views",
+            "backend.attendance.tests.test_api_and_sync",
+            "backend.attendance.tests.test_commands",
+            "backend.attendance.views",
+            "backend.salary_book.views"
+        ],
+        "imports": [
+            "backend",
+            "backend.attendance",
+            "backend.attendance.models",
+            "backend.salary_book",
+            "backend.salary_book.models"
+        ],
+        "name": "backend.attendance.services.commands",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/attendance/services/commands.py"
+    },
+    "backend.attendance.services.devices": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.attendance.views"
+        ],
+        "imports": [
+            "backend",
+            "backend.attendance",
+            "backend.attendance.models"
+        ],
+        "name": "backend.attendance.services.devices",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/attendance/services/devices.py"
+    },
+    "backend.attendance.services.parser": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.attendance.services.attendance",
+            "backend.attendance.tests.test_adms",
+            "backend.attendance.views"
+        ],
+        "name": "backend.attendance.services.parser",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/attendance/services/parser.py"
+    },
+    "backend.attendance.tests": {
+        "bacon": 1,
+        "name": "backend.attendance.tests",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/attendance/tests/__init__.py"
+    },
+    "backend.attendance.tests.test_adms": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.attendance",
+            "backend.attendance.models",
+            "backend.attendance.services",
+            "backend.attendance.services.attendance",
+            "backend.attendance.services.parser",
+            "backend.salary_book",
+            "backend.salary_book.models"
+        ],
+        "name": "backend.attendance.tests.test_adms",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/attendance/tests/test_adms.py"
+    },
+    "backend.attendance.tests.test_api_and_sync": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.attendance",
+            "backend.attendance.models",
+            "backend.attendance.services",
+            "backend.attendance.services.commands",
+            "backend.salary_book",
+            "backend.salary_book.models",
+            "backend.salary_book.permissions"
+        ],
+        "name": "backend.attendance.tests.test_api_and_sync",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/attendance/tests/test_api_and_sync.py"
+    },
+    "backend.attendance.tests.test_commands": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.attendance",
+            "backend.attendance.models",
+            "backend.attendance.services",
+            "backend.attendance.services.commands"
+        ],
+        "name": "backend.attendance.tests.test_commands",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/attendance/tests/test_commands.py"
+    },
+    "backend.attendance.urls": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.attendance",
+            "backend.attendance.views"
+        ],
+        "name": "backend.attendance.urls",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/attendance/urls.py"
+    },
+    "backend.attendance.views": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.attendance.urls",
+            "backend.config.urls"
+        ],
+        "imports": [
+            "backend",
+            "backend.attendance",
+            "backend.attendance.models",
+            "backend.attendance.services",
+            "backend.attendance.services.adms",
+            "backend.attendance.services.attendance",
+            "backend.attendance.services.commands",
+            "backend.attendance.services.devices",
+            "backend.attendance.services.parser"
+        ],
+        "name": "backend.attendance.views",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/attendance/views.py"
+    },
+    "backend.catalog": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.apps",
+            "backend.catalog.barcode_resolution",
+            "backend.catalog.defective_supplier",
+            "backend.catalog.global_search_vocab",
+            "backend.catalog.management.commands.backfill_short_codes",
+            "backend.catalog.management.commands.check_warehouse_total",
+            "backend.catalog.product_name_relevance",
+            "backend.catalog.purchase_label_generation",
+            "backend.catalog.serializers",
+            "backend.catalog.test_barcode_resolution",
+            "backend.catalog.test_soft_delete",
+            "backend.catalog.tests",
+            "backend.catalog.utils",
+            "backend.catalog.views",
+            "backend.catalog.views_optimized",
+            "backend.core.cache_signals",
+            "backend.core.management.commands.add_brands",
+            "backend.core.management.commands.add_categories",
+            "backend.core.management.commands.audit_recover_barcodes",
+            "backend.core.management.commands.check_stock_sync",
+            "backend.core.management.commands.clear_data",
+            "backend.core.management.commands.fix_in_cart_barcodes",
+            "backend.core.management.commands.investigate_barcodes",
+            "backend.core.management.commands.sync_stock_from_barcodes",
+            "backend.core.management.commands.test_cache",
+            "backend.core.storage",
+            "backend.core.test_utils",
+            "backend.core.tests",
+            "backend.core.views",
+            "backend.credit.models",
+            "backend.credit.views",
+            "backend.inventory.models",
+            "backend.inventory.serializers",
+            "backend.inventory.tests_warehouse",
+            "backend.inventory.views",
+            "backend.pos.cart_discard",
+            "backend.pos.invoice_credit_service",
+            "backend.pos.management.commands.backfill_invoice_item_sold_barcode_value",
+            "backend.pos.management.commands.check_invoice_data",
+            "backend.pos.management.commands.reconcile_barcode_tags",
+            "backend.pos.management.commands.validate_cart_invoice_barcodes",
+            "backend.pos.models",
+            "backend.pos.replacement_pos",
+            "backend.pos.serializers",
+            "backend.pos.tests",
+            "backend.pos.views",
+            "backend.pricing.models",
+            "backend.purchasing.barcode_sync",
+            "backend.purchasing.management.commands.check_purchase_item_discrepancies",
+            "backend.purchasing.models",
+            "backend.purchasing.serializers",
+            "backend.purchasing.tests",
+            "backend.purchasing.views",
+            "backend.reports.stock_alerts",
+            "backend.reports.tests",
+            "backend.reports.views",
+            "backend.reports.views_optimized",
+            "backend.salary_book.tests",
+            "backend.waba.services",
+            "backend.waba.tests",
+            "backend.waba.views"
+        ],
+        "name": "backend.catalog",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/catalog/__init__.py"
+    },
+    "backend.catalog.admin": {
+        "bacon": 1,
+        "imports": [
+            "backend.catalog.azure_label_service",
+            "backend.catalog.models"
+        ],
+        "name": "backend.catalog.admin",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/catalog/admin.py"
+    },
+    "backend.catalog.apps": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.barcode_cache",
+            "backend.catalog.global_search_vocab",
+            "backend.catalog.models"
+        ],
+        "name": "backend.catalog.apps",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/catalog/apps.py"
+    },
+    "backend.catalog.azure_label_service": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.admin",
+            "backend.catalog.purchase_label_generation",
+            "backend.catalog.views",
+            "backend.core.storage",
+            "backend.pos.views",
+            "backend.purchasing.barcode_sync",
+            "backend.purchasing.serializers"
+        ],
+        "name": "backend.catalog.azure_label_service",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/catalog/azure_label_service.py"
+    },
+    "backend.catalog.barcode_cache": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.apps",
+            "backend.catalog.filters",
+            "backend.core.management.commands.test_cache",
+            "backend.pos.cart_discard",
+            "backend.pos.invoice_credit_service",
+            "backend.pos.replacement_pos",
+            "backend.pos.views"
+        ],
+        "imports": [
+            "backend.catalog.barcode_resolution",
+            "backend.catalog.models"
+        ],
+        "name": "backend.catalog.barcode_cache",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/catalog/barcode_cache.py"
+    },
+    "backend.catalog.barcode_resolution": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.barcode_cache",
+            "backend.catalog.filters",
+            "backend.catalog.serializers",
+            "backend.catalog.test_barcode_resolution",
+            "backend.catalog.views",
+            "backend.pos.invoice_credit_service",
+            "backend.pos.replacement_pos",
+            "backend.pos.serializers",
+            "backend.pos.views"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models"
+        ],
+        "name": "backend.catalog.barcode_resolution",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/catalog/barcode_resolution.py"
+    },
+    "backend.catalog.defective_supplier": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.views",
+            "backend.pos.views"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.parties",
+            "backend.parties.models"
+        ],
+        "name": "backend.catalog.defective_supplier",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/catalog/defective_supplier.py"
+    },
+    "backend.catalog.filters": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.views",
+            "backend.catalog.views_optimized",
+            "backend.core.views",
+            "backend.credit.views"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog.barcode_cache",
+            "backend.catalog.barcode_resolution",
+            "backend.catalog.models",
+            "backend.pos",
+            "backend.pos.models",
+            "backend.purchasing",
+            "backend.purchasing.models"
+        ],
+        "name": "backend.catalog.filters",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/catalog/filters.py"
+    },
+    "backend.catalog.global_search_vocab": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.apps",
+            "backend.catalog.product_name_relevance"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models"
+        ],
+        "name": "backend.catalog.global_search_vocab",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/catalog/global_search_vocab.py"
+    },
+    "backend.catalog.label_generator": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.purchase_label_generation",
+            "backend.catalog.views",
+            "backend.purchasing.serializers"
+        ],
+        "name": "backend.catalog.label_generator",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/catalog/label_generator.py"
+    },
+    "backend.catalog.management": {
+        "bacon": 1,
+        "name": "backend.catalog.management",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/catalog/management/__init__.py"
+    },
+    "backend.catalog.management.commands": {
+        "bacon": 1,
+        "name": "backend.catalog.management.commands",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/catalog/management/commands/__init__.py"
+    },
+    "backend.catalog.management.commands.backfill_barcodes": {
+        "bacon": 1,
+        "imports": [
+            "backend.catalog.models"
+        ],
+        "name": "backend.catalog.management.commands.backfill_barcodes",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/catalog/management/commands/backfill_barcodes.py"
+    },
+    "backend.catalog.management.commands.backfill_short_codes": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.catalog.utils"
+        ],
+        "name": "backend.catalog.management.commands.backfill_short_codes",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/catalog/management/commands/backfill_short_codes.py"
+    },
+    "backend.catalog.management.commands.check_warehouse_total": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.purchasing",
+            "backend.purchasing.models"
+        ],
+        "name": "backend.catalog.management.commands.check_warehouse_total",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/catalog/management/commands/check_warehouse_total.py"
+    },
+    "backend.catalog.models": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.admin",
+            "backend.catalog.apps",
+            "backend.catalog.barcode_cache",
+            "backend.catalog.barcode_resolution",
+            "backend.catalog.defective_supplier",
+            "backend.catalog.filters",
+            "backend.catalog.global_search_vocab",
+            "backend.catalog.management.commands.backfill_barcodes",
+            "backend.catalog.management.commands.backfill_short_codes",
+            "backend.catalog.management.commands.check_warehouse_total",
+            "backend.catalog.purchase_label_generation",
+            "backend.catalog.serializers",
+            "backend.catalog.test_barcode_resolution",
+            "backend.catalog.test_soft_delete",
+            "backend.catalog.tests",
+            "backend.catalog.utils",
+            "backend.catalog.validators",
+            "backend.catalog.views",
+            "backend.catalog.views_optimized",
+            "backend.core.cache_signals",
+            "backend.core.management.commands.add_brands",
+            "backend.core.management.commands.add_categories",
+            "backend.core.management.commands.audit_recover_barcodes",
+            "backend.core.management.commands.check_stock_sync",
+            "backend.core.management.commands.clear_data",
+            "backend.core.management.commands.fix_in_cart_barcodes",
+            "backend.core.management.commands.investigate_barcodes",
+            "backend.core.management.commands.sync_stock_from_barcodes",
+            "backend.core.test_utils",
+            "backend.core.tests",
+            "backend.core.views",
+            "backend.credit.models",
+            "backend.credit.views",
+            "backend.inventory.models",
+            "backend.inventory.serializers",
+            "backend.inventory.tests_warehouse",
+            "backend.inventory.views",
+            "backend.pos.cart_discard",
+            "backend.pos.management.commands.backfill_invoice_item_sold_barcode_value",
+            "backend.pos.management.commands.check_invoice_data",
+            "backend.pos.management.commands.reconcile_barcode_tags",
+            "backend.pos.management.commands.validate_cart_invoice_barcodes",
+            "backend.pos.models",
+            "backend.pos.serializers",
+            "backend.pos.tests",
+            "backend.pos.views",
+            "backend.pricing.models",
+            "backend.purchasing.barcode_sync",
+            "backend.purchasing.management.commands.check_purchase_item_discrepancies",
+            "backend.purchasing.models",
+            "backend.purchasing.serializers",
+            "backend.purchasing.tests",
+            "backend.purchasing.views",
+            "backend.reports.stock_alerts",
+            "backend.reports.tests",
+            "backend.reports.views",
+            "backend.reports.views_optimized",
+            "backend.salary_book.tests",
+            "backend.waba.services",
+            "backend.waba.tests",
+            "backend.waba.views"
+        ],
+        "imports": [
+            "backend",
+            "backend.core",
+            "backend.core.models",
+            "backend.core.storage"
+        ],
+        "name": "backend.catalog.models",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/catalog/models.py"
+    },
+    "backend.catalog.product_name_relevance": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.views_optimized",
+            "backend.core.views",
+            "backend.credit.views"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.global_search_vocab"
+        ],
+        "name": "backend.catalog.product_name_relevance",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/catalog/product_name_relevance.py"
+    },
+    "backend.catalog.purchase_label_generation": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.purchasing.serializers",
+            "backend.purchasing.views"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.azure_label_service",
+            "backend.catalog.label_generator",
+            "backend.catalog.models",
+            "backend.purchasing",
+            "backend.purchasing.models"
+        ],
+        "name": "backend.catalog.purchase_label_generation",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/catalog/purchase_label_generation.py"
+    },
+    "backend.catalog.serializers": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.tests",
+            "backend.catalog.views",
+            "backend.catalog.views_optimized",
+            "backend.core.views",
+            "backend.inventory.serializers"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.barcode_resolution",
+            "backend.catalog.models",
+            "backend.pos",
+            "backend.pos.models",
+            "backend.purchasing",
+            "backend.purchasing.models",
+            "backend.waba",
+            "backend.waba.models"
+        ],
+        "name": "backend.catalog.serializers",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/catalog/serializers.py"
+    },
+    "backend.catalog.test_barcode_resolution": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.barcode_resolution",
+            "backend.catalog.models",
+            "backend.core",
+            "backend.core.test_utils"
+        ],
+        "name": "backend.catalog.test_barcode_resolution",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/catalog/test_barcode_resolution.py"
+    },
+    "backend.catalog.test_product_name_search": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.core",
+            "backend.core.test_utils"
+        ],
+        "name": "backend.catalog.test_product_name_search",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/catalog/test_product_name_search.py"
+    },
+    "backend.catalog.test_soft_delete": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.core",
+            "backend.core.test_utils",
+            "backend.pos",
+            "backend.pos.models",
+            "backend.pos.views",
+            "backend.purchasing",
+            "backend.purchasing.models"
+        ],
+        "name": "backend.catalog.test_soft_delete",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/catalog/test_soft_delete.py"
+    },
+    "backend.catalog.tests": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.catalog.serializers",
+            "backend.core",
+            "backend.core.test_utils",
+            "backend.parties",
+            "backend.parties.models",
+            "backend.pos",
+            "backend.pos.models"
+        ],
+        "name": "backend.catalog.tests",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/catalog/tests.py"
+    },
+    "backend.catalog.urls": {
+        "bacon": 1,
+        "imports": [
+            "backend.catalog.views",
+            "backend.catalog.views_optimized"
+        ],
+        "name": "backend.catalog.urls",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/catalog/urls.py"
+    },
+    "backend.catalog.utils": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.management.commands.backfill_short_codes",
+            "backend.catalog.views",
+            "backend.inventory.views",
+            "backend.pos.views",
+            "backend.purchasing.serializers"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models"
+        ],
+        "name": "backend.catalog.utils",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/catalog/utils.py"
+    },
+    "backend.catalog.validators": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.views"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog.models",
+            "backend.inventory",
+            "backend.inventory.models",
+            "backend.purchasing",
+            "backend.purchasing.models"
+        ],
+        "name": "backend.catalog.validators",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/catalog/validators.py"
+    },
+    "backend.catalog.views": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.urls"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.azure_label_service",
+            "backend.catalog.barcode_resolution",
+            "backend.catalog.defective_supplier",
+            "backend.catalog.filters",
+            "backend.catalog.label_generator",
+            "backend.catalog.models",
+            "backend.catalog.serializers",
+            "backend.catalog.utils",
+            "backend.catalog.validators",
+            "backend.core",
+            "backend.core.cache_signals",
+            "backend.core.cache_utils",
+            "backend.core.model_cache",
+            "backend.core.permissions",
+            "backend.core.utils",
+            "backend.inventory",
+            "backend.inventory.models",
+            "backend.locations",
+            "backend.locations.models",
+            "backend.parties",
+            "backend.parties.models",
+            "backend.pos",
+            "backend.pos.models",
+            "backend.pos.views",
+            "backend.purchasing",
+            "backend.purchasing.models",
+            "backend.purchasing.serializers"
+        ],
+        "name": "backend.catalog.views",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/catalog/views.py"
+    },
+    "backend.catalog.views_optimized": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.urls"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.filters",
+            "backend.catalog.models",
+            "backend.catalog.product_name_relevance",
+            "backend.catalog.serializers",
+            "backend.core",
+            "backend.core.cache_utils",
+            "backend.core.emoji_filters",
+            "backend.pos",
+            "backend.pos.models",
+            "backend.purchasing",
+            "backend.purchasing.models"
+        ],
+        "name": "backend.catalog.views_optimized",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/catalog/views_optimized.py"
+    },
+    "backend.config": {
+        "bacon": 1,
+        "name": "backend.config",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/config/__init__.py"
+    },
+    "backend.config.asgi": {
+        "bacon": 1,
+        "name": "backend.config.asgi",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/config/asgi.py"
+    },
+    "backend.config.logging_formatters": {
+        "bacon": 1,
+        "name": "backend.config.logging_formatters",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/config/logging_formatters.py"
+    },
+    "backend.config.settings": {
+        "bacon": 1,
+        "name": "backend.config.settings",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/config/settings.py"
+    },
+    "backend.config.urls": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.attendance",
+            "backend.attendance.views"
+        ],
+        "name": "backend.config.urls",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/config/urls.py"
+    },
+    "backend.config.wsgi": {
+        "bacon": 1,
+        "name": "backend.config.wsgi",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/config/wsgi.py"
+    },
+    "backend.core": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.models",
+            "backend.catalog.test_barcode_resolution",
+            "backend.catalog.test_product_name_search",
+            "backend.catalog.test_soft_delete",
+            "backend.catalog.tests",
+            "backend.catalog.views",
+            "backend.catalog.views_optimized",
+            "backend.core.admin",
+            "backend.core.apps",
+            "backend.core.emergency_mask",
+            "backend.core.management.commands.audit_recover_barcodes",
+            "backend.core.management.commands.check_stock_sync",
+            "backend.core.management.commands.clear_data",
+            "backend.core.management.commands.investigate_barcodes",
+            "backend.core.middleware",
+            "backend.core.models",
+            "backend.core.renderers",
+            "backend.core.test_utils",
+            "backend.core.tests",
+            "backend.credit.models",
+            "backend.credit.tests",
+            "backend.credit.views",
+            "backend.inventory.views",
+            "backend.locations.views",
+            "backend.parties.models",
+            "backend.parties.views",
+            "backend.pos.cart_discard",
+            "backend.pos.invoice_credit_service",
+            "backend.pos.management.commands.adjust_credit_invoice_unit_price_delta",
+            "backend.pos.management.commands.reconcile_repair_delivery_dates",
+            "backend.pos.models",
+            "backend.pos.replacement_pos",
+            "backend.pos.test_invoice_barcode_resolve",
+            "backend.pos.tests",
+            "backend.pos.views",
+            "backend.pricing.models",
+            "backend.purchasing.models",
+            "backend.purchasing.serializers",
+            "backend.purchasing.tests",
+            "backend.purchasing.views",
+            "backend.reports.test_dashboard_comprehensive",
+            "backend.reports.tests",
+            "backend.reports.views_optimized",
+            "backend.salary_book.models",
+            "backend.salary_book.tests",
+            "backend.salary_book.views",
+            "backend.waba.views"
+        ],
+        "name": "backend.core",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/core/__init__.py"
+    },
+    "backend.core.admin": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.core",
+            "backend.core.emergency_mask",
+            "backend.core.models"
+        ],
+        "name": "backend.core.admin",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/core/admin.py"
+    },
+    "backend.core.apps": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.core",
+            "backend.core.cache_signals",
+            "backend.core.model_cache"
+        ],
+        "name": "backend.core.apps",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/core/apps.py"
+    },
+    "backend.core.cache_signals": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.views",
+            "backend.core.apps",
+            "backend.pos.cart_discard",
+            "backend.pos.views",
+            "backend.purchasing.serializers"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.inventory",
+            "backend.inventory.models",
+            "backend.pos",
+            "backend.pos.models",
+            "backend.purchasing",
+            "backend.purchasing.models",
+            "backend.reports",
+            "backend.reports.stock_alerts"
+        ],
+        "name": "backend.core.cache_signals",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/core/cache_signals.py"
+    },
+    "backend.core.cache_utils": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.views",
+            "backend.catalog.views_optimized"
+        ],
+        "name": "backend.core.cache_utils",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/core/cache_utils.py"
+    },
+    "backend.core.emergency_mask": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.core.admin",
+            "backend.core.middleware",
+            "backend.core.renderers",
+            "backend.core.tests",
+            "backend.core.views",
+            "backend.credit.views",
+            "backend.parties.views",
+            "backend.pos.views",
+            "backend.purchasing.views",
+            "backend.reports.views_optimized"
+        ],
+        "imports": [
+            "backend",
+            "backend.core",
+            "backend.core.models"
+        ],
+        "name": "backend.core.emergency_mask",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/core/emergency_mask.py"
+    },
+    "backend.core.emoji_filters": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.views_optimized",
+            "backend.parties.views",
+            "backend.pos.views"
+        ],
+        "name": "backend.core.emoji_filters",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/core/emoji_filters.py"
+    },
+    "backend.core.management": {
+        "bacon": 1,
+        "name": "backend.core.management",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/core/management/__init__.py"
+    },
+    "backend.core.management.commands": {
+        "bacon": 1,
+        "name": "backend.core.management.commands",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/core/management/commands/__init__.py"
+    },
+    "backend.core.management.commands.add_brands": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models"
+        ],
+        "name": "backend.core.management.commands.add_brands",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/core/management/commands/add_brands.py"
+    },
+    "backend.core.management.commands.add_categories": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models"
+        ],
+        "name": "backend.core.management.commands.add_categories",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/core/management/commands/add_categories.py"
+    },
+    "backend.core.management.commands.audit_recover_barcodes": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.core",
+            "backend.core.models",
+            "backend.pos",
+            "backend.pos.models"
+        ],
+        "name": "backend.core.management.commands.audit_recover_barcodes",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/core/management/commands/audit_recover_barcodes.py"
+    },
+    "backend.core.management.commands.check_stock_sync": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.core",
+            "backend.core.models",
+            "backend.inventory",
+            "backend.inventory.models"
+        ],
+        "name": "backend.core.management.commands.check_stock_sync",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/core/management/commands/check_stock_sync.py"
+    },
+    "backend.core.management.commands.clear_data": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.core",
+            "backend.core.models",
+            "backend.inventory",
+            "backend.inventory.models",
+            "backend.parties",
+            "backend.parties.models",
+            "backend.pos",
+            "backend.pos.models",
+            "backend.purchasing",
+            "backend.purchasing.models"
+        ],
+        "name": "backend.core.management.commands.clear_data",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/core/management/commands/clear_data.py"
+    },
+    "backend.core.management.commands.create_user_groups": {
+        "bacon": 1,
+        "name": "backend.core.management.commands.create_user_groups",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/core/management/commands/create_user_groups.py"
+    },
+    "backend.core.management.commands.fix_in_cart_barcodes": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models"
+        ],
+        "name": "backend.core.management.commands.fix_in_cart_barcodes",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/core/management/commands/fix_in_cart_barcodes.py"
+    },
+    "backend.core.management.commands.import_customers": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.parties",
+            "backend.parties.models"
+        ],
+        "name": "backend.core.management.commands.import_customers",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/core/management/commands/import_customers.py"
+    },
+    "backend.core.management.commands.investigate_barcodes": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.core",
+            "backend.core.models",
+            "backend.inventory",
+            "backend.inventory.models",
+            "backend.pos",
+            "backend.pos.models",
+            "backend.purchasing",
+            "backend.purchasing.models"
+        ],
+        "name": "backend.core.management.commands.investigate_barcodes",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/core/management/commands/investigate_barcodes.py"
+    },
+    "backend.core.management.commands.sync_stock_from_barcodes": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.inventory",
+            "backend.inventory.models",
+            "backend.locations",
+            "backend.locations.models"
+        ],
+        "name": "backend.core.management.commands.sync_stock_from_barcodes",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/core/management/commands/sync_stock_from_barcodes.py"
+    },
+    "backend.core.management.commands.test_cache": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.barcode_cache"
+        ],
+        "name": "backend.core.management.commands.test_cache",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/core/management/commands/test_cache.py"
+    },
+    "backend.core.mcp_authentication": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.credit",
+            "backend.credit.models"
+        ],
+        "name": "backend.core.mcp_authentication",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/core/mcp_authentication.py"
+    },
+    "backend.core.middleware": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.core",
+            "backend.core.emergency_mask"
+        ],
+        "name": "backend.core.middleware",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/core/middleware.py"
+    },
+    "backend.core.model_cache": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.views",
+            "backend.core.apps",
+            "backend.locations.views",
+            "backend.parties.views",
+            "backend.pos.views",
+            "backend.waba.views"
+        ],
+        "imports": [
+            "backend",
+            "backend.locations",
+            "backend.locations.models",
+            "backend.parties",
+            "backend.parties.models"
+        ],
+        "name": "backend.core.model_cache",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/core/model_cache.py"
+    },
+    "backend.core.models": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.models",
+            "backend.core.admin",
+            "backend.core.emergency_mask",
+            "backend.core.management.commands.audit_recover_barcodes",
+            "backend.core.management.commands.check_stock_sync",
+            "backend.core.management.commands.clear_data",
+            "backend.core.management.commands.investigate_barcodes",
+            "backend.core.serializers",
+            "backend.core.test_utils",
+            "backend.core.tests",
+            "backend.core.utils",
+            "backend.core.views",
+            "backend.credit.models",
+            "backend.parties.models",
+            "backend.pos.cart_discard",
+            "backend.pos.models",
+            "backend.pos.tests",
+            "backend.pricing.models",
+            "backend.purchasing.models"
+        ],
+        "imports": [
+            "backend",
+            "backend.core",
+            "backend.core.storage"
+        ],
+        "name": "backend.core.models",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/core/models.py"
+    },
+    "backend.core.permissions": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.views"
+        ],
+        "imports": [
+            "backend",
+            "backend.purchasing",
+            "backend.purchasing.models"
+        ],
+        "name": "backend.core.permissions",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/core/permissions.py"
+    },
+    "backend.core.renderers": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.core.tests"
+        ],
+        "imports": [
+            "backend",
+            "backend.core",
+            "backend.core.emergency_mask"
+        ],
+        "name": "backend.core.renderers",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/core/renderers.py"
+    },
+    "backend.core.serializers": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.core.views"
+        ],
+        "imports": [
+            "backend.core.models"
+        ],
+        "name": "backend.core.serializers",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/core/serializers.py"
+    },
+    "backend.core.storage": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.models",
+            "backend.core.models",
+            "backend.salary_book.models",
+            "backend.salary_book.tests"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.azure_label_service"
+        ],
+        "name": "backend.core.storage",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/core/storage.py"
+    },
+    "backend.core.test_utils": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.test_barcode_resolution",
+            "backend.catalog.test_product_name_search",
+            "backend.catalog.test_soft_delete",
+            "backend.catalog.tests",
+            "backend.credit.tests",
+            "backend.pos.test_invoice_barcode_resolve",
+            "backend.purchasing.tests",
+            "backend.reports.test_dashboard_comprehensive",
+            "backend.reports.tests"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.core",
+            "backend.core.models",
+            "backend.inventory",
+            "backend.inventory.models",
+            "backend.locations",
+            "backend.locations.models",
+            "backend.parties",
+            "backend.parties.models",
+            "backend.pos",
+            "backend.pos.models",
+            "backend.purchasing",
+            "backend.purchasing.models"
+        ],
+        "name": "backend.core.test_utils",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/core/test_utils.py"
+    },
+    "backend.core.tests": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.core",
+            "backend.core.emergency_mask",
+            "backend.core.models",
+            "backend.core.renderers",
+            "backend.credit",
+            "backend.credit.models",
+            "backend.locations",
+            "backend.locations.models",
+            "backend.parties",
+            "backend.parties.models",
+            "backend.pos",
+            "backend.pos.models",
+            "backend.purchasing",
+            "backend.purchasing.models"
+        ],
+        "name": "backend.core.tests",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/core/tests.py"
+    },
+    "backend.core.urls": {
+        "bacon": 1,
+        "imports": [
+            "backend.core.views"
+        ],
+        "name": "backend.core.urls",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/core/urls.py"
+    },
+    "backend.core.utils": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.views",
+            "backend.credit.views",
+            "backend.inventory.views",
+            "backend.pos.cart_discard",
+            "backend.pos.invoice_credit_service",
+            "backend.pos.management.commands.adjust_credit_invoice_unit_price_delta",
+            "backend.pos.management.commands.reconcile_repair_delivery_dates",
+            "backend.pos.replacement_pos",
+            "backend.pos.views",
+            "backend.purchasing.serializers",
+            "backend.purchasing.views",
+            "backend.salary_book.views"
+        ],
+        "imports": [
+            "backend.core.models"
+        ],
+        "name": "backend.core.utils",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/core/utils.py"
+    },
+    "backend.core.views": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.core.urls",
+            "backend.salary_book.views"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.filters",
+            "backend.catalog.models",
+            "backend.catalog.product_name_relevance",
+            "backend.catalog.serializers",
+            "backend.core.emergency_mask",
+            "backend.core.models",
+            "backend.core.serializers",
+            "backend.locations",
+            "backend.locations.models",
+            "backend.locations.serializers",
+            "backend.parties",
+            "backend.parties.models",
+            "backend.parties.serializers",
+            "backend.pos",
+            "backend.pos.models",
+            "backend.pos.serializers",
+            "backend.purchasing",
+            "backend.purchasing.models",
+            "backend.purchasing.serializers"
+        ],
+        "name": "backend.core.views",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/core/views.py"
+    },
+    "backend.credit": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.core.mcp_authentication",
+            "backend.core.tests",
+            "backend.credit.apps",
+            "backend.credit.tests",
+            "backend.credit.urls",
+            "backend.parties.views",
+            "backend.salary_book.services.salary_calculator",
+            "backend.waba.tests",
+            "backend.waba.views"
+        ],
+        "name": "backend.credit",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/credit/__init__.py"
+    },
+    "backend.credit.admin": {
+        "bacon": 1,
+        "imports": [
+            "backend.credit.models"
+        ],
+        "name": "backend.credit.admin",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/credit/admin.py"
+    },
+    "backend.credit.apps": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.credit",
+            "backend.credit.signals"
+        ],
+        "name": "backend.credit.apps",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/credit/apps.py"
+    },
+    "backend.credit.collection_crm": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.credit.ledger_sync",
+            "backend.credit.views"
+        ],
+        "imports": [
+            "backend.credit.models"
+        ],
+        "name": "backend.credit.collection_crm",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/credit/collection_crm.py"
+    },
+    "backend.credit.customer_sync": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.credit.signals",
+            "backend.credit.tests"
+        ],
+        "imports": [
+            "backend",
+            "backend.credit.models",
+            "backend.parties",
+            "backend.parties.models"
+        ],
+        "name": "backend.credit.customer_sync",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/credit/customer_sync.py"
+    },
+    "backend.credit.ledger_sync": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.credit.tests",
+            "backend.credit.views",
+            "backend.parties.views"
+        ],
+        "imports": [
+            "backend",
+            "backend.credit.collection_crm",
+            "backend.credit.models",
+            "backend.credit.views",
+            "backend.parties",
+            "backend.parties.models"
+        ],
+        "name": "backend.credit.ledger_sync",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/credit/ledger_sync.py"
+    },
+    "backend.credit.models": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.core.mcp_authentication",
+            "backend.core.tests",
+            "backend.credit.admin",
+            "backend.credit.collection_crm",
+            "backend.credit.customer_sync",
+            "backend.credit.ledger_sync",
+            "backend.credit.serializers",
+            "backend.credit.tests",
+            "backend.credit.views",
+            "backend.salary_book.services.salary_calculator",
+            "backend.waba.tests",
+            "backend.waba.views"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.core",
+            "backend.core.models",
+            "backend.locations",
+            "backend.locations.models",
+            "backend.parties",
+            "backend.parties.models"
+        ],
+        "name": "backend.credit.models",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/credit/models.py"
+    },
+    "backend.credit.serializers": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.credit.views"
+        ],
+        "imports": [
+            "backend",
+            "backend.credit.models",
+            "backend.parties",
+            "backend.parties.models"
+        ],
+        "name": "backend.credit.serializers",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/credit/serializers.py"
+    },
+    "backend.credit.signals": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.credit.apps"
+        ],
+        "imports": [
+            "backend",
+            "backend.credit.customer_sync",
+            "backend.parties",
+            "backend.parties.models"
+        ],
+        "name": "backend.credit.signals",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/credit/signals.py"
+    },
+    "backend.credit.tests": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.core",
+            "backend.core.test_utils",
+            "backend.credit",
+            "backend.credit.customer_sync",
+            "backend.credit.ledger_sync",
+            "backend.credit.models",
+            "backend.parties",
+            "backend.parties.models"
+        ],
+        "name": "backend.credit.tests",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/credit/tests.py"
+    },
+    "backend.credit.urls": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.credit",
+            "backend.credit.views"
+        ],
+        "name": "backend.credit.urls",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/credit/urls.py"
+    },
+    "backend.credit.views": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.credit.ledger_sync",
+            "backend.credit.urls"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.filters",
+            "backend.catalog.models",
+            "backend.catalog.product_name_relevance",
+            "backend.core",
+            "backend.core.emergency_mask",
+            "backend.core.utils",
+            "backend.credit.collection_crm",
+            "backend.credit.ledger_sync",
+            "backend.credit.models",
+            "backend.credit.serializers",
+            "backend.locations",
+            "backend.locations.models",
+            "backend.parties",
+            "backend.parties.models",
+            "backend.waba",
+            "backend.waba.services"
+        ],
+        "name": "backend.credit.views",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/credit/views.py"
+    },
+    "backend.inventory": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.validators",
+            "backend.catalog.views",
+            "backend.core.cache_signals",
+            "backend.core.management.commands.check_stock_sync",
+            "backend.core.management.commands.clear_data",
+            "backend.core.management.commands.investigate_barcodes",
+            "backend.core.management.commands.sync_stock_from_barcodes",
+            "backend.core.test_utils",
+            "backend.inventory.tests_warehouse",
+            "backend.inventory.views_optimized",
+            "backend.pos.cart_discard",
+            "backend.pos.replacement_pos",
+            "backend.pos.tests",
+            "backend.pos.views",
+            "backend.purchasing.management.commands.backfill_warehouse_stock",
+            "backend.purchasing.serializers",
+            "backend.purchasing.tests",
+            "backend.purchasing.views",
+            "backend.waba.services",
+            "backend.waba.tests"
+        ],
+        "name": "backend.inventory",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/inventory/__init__.py"
+    },
+    "backend.inventory.admin": {
+        "bacon": 1,
+        "imports": [
+            "backend.inventory.models"
+        ],
+        "name": "backend.inventory.admin",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/inventory/admin.py"
+    },
+    "backend.inventory.apps": {
+        "bacon": 1,
+        "name": "backend.inventory.apps",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/inventory/apps.py"
+    },
+    "backend.inventory.models": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.validators",
+            "backend.catalog.views",
+            "backend.core.cache_signals",
+            "backend.core.management.commands.check_stock_sync",
+            "backend.core.management.commands.clear_data",
+            "backend.core.management.commands.investigate_barcodes",
+            "backend.core.management.commands.sync_stock_from_barcodes",
+            "backend.core.test_utils",
+            "backend.inventory.admin",
+            "backend.inventory.serializers",
+            "backend.inventory.tests_warehouse",
+            "backend.inventory.views",
+            "backend.inventory.views_optimized",
+            "backend.pos.cart_discard",
+            "backend.pos.replacement_pos",
+            "backend.pos.tests",
+            "backend.pos.views",
+            "backend.purchasing.management.commands.backfill_warehouse_stock",
+            "backend.purchasing.serializers",
+            "backend.purchasing.tests",
+            "backend.purchasing.views",
+            "backend.waba.services",
+            "backend.waba.tests"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.locations",
+            "backend.locations.models"
+        ],
+        "name": "backend.inventory.models",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/inventory/models.py"
+    },
+    "backend.inventory.serializers": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.inventory.views",
+            "backend.inventory.views_optimized"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.catalog.serializers",
+            "backend.inventory.models"
+        ],
+        "name": "backend.inventory.serializers",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/inventory/serializers.py"
+    },
+    "backend.inventory.tests": {
+        "bacon": 1,
+        "name": "backend.inventory.tests",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/inventory/tests.py"
+    },
+    "backend.inventory.tests_warehouse": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.inventory",
+            "backend.inventory.models",
+            "backend.locations",
+            "backend.locations.models",
+            "backend.parties",
+            "backend.parties.models",
+            "backend.purchasing",
+            "backend.purchasing.models"
+        ],
+        "name": "backend.inventory.tests_warehouse",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/inventory/tests_warehouse.py"
+    },
+    "backend.inventory.urls": {
+        "bacon": 1,
+        "imports": [
+            "backend.inventory.views",
+            "backend.inventory.views_optimized"
+        ],
+        "name": "backend.inventory.urls",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/inventory/urls.py"
+    },
+    "backend.inventory.views": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.inventory.urls"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.catalog.utils",
+            "backend.core",
+            "backend.core.utils",
+            "backend.inventory.models",
+            "backend.inventory.serializers"
+        ],
+        "name": "backend.inventory.views",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/inventory/views.py"
+    },
+    "backend.inventory.views_optimized": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.inventory.urls"
+        ],
+        "imports": [
+            "backend",
+            "backend.inventory",
+            "backend.inventory.models",
+            "backend.inventory.serializers"
+        ],
+        "name": "backend.inventory.views_optimized",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/inventory/views_optimized.py"
+    },
+    "backend.locations": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.views",
+            "backend.core.management.commands.sync_stock_from_barcodes",
+            "backend.core.model_cache",
+            "backend.core.test_utils",
+            "backend.core.tests",
+            "backend.core.views",
+            "backend.credit.models",
+            "backend.credit.views",
+            "backend.inventory.models",
+            "backend.inventory.tests_warehouse",
+            "backend.pos.models",
+            "backend.pos.replacement_pos",
+            "backend.pos.tests",
+            "backend.pos.views",
+            "backend.purchasing.management.commands.backfill_warehouse_stock",
+            "backend.purchasing.models",
+            "backend.purchasing.serializers",
+            "backend.purchasing.tests",
+            "backend.purchasing.views",
+            "backend.reports.stock_alerts",
+            "backend.reports.test_dashboard_comprehensive",
+            "backend.reports.views_optimized",
+            "backend.salary_book.tests",
+            "backend.waba.tests"
+        ],
+        "name": "backend.locations",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/locations/__init__.py"
+    },
+    "backend.locations.admin": {
+        "bacon": 1,
+        "imports": [
+            "backend.locations.models"
+        ],
+        "name": "backend.locations.admin",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/locations/admin.py"
+    },
+    "backend.locations.apps": {
+        "bacon": 1,
+        "name": "backend.locations.apps",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/locations/apps.py"
+    },
+    "backend.locations.models": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.views",
+            "backend.core.management.commands.sync_stock_from_barcodes",
+            "backend.core.model_cache",
+            "backend.core.test_utils",
+            "backend.core.tests",
+            "backend.core.views",
+            "backend.credit.models",
+            "backend.credit.views",
+            "backend.inventory.models",
+            "backend.inventory.tests_warehouse",
+            "backend.locations.admin",
+            "backend.locations.serializers",
+            "backend.locations.views",
+            "backend.pos.models",
+            "backend.pos.replacement_pos",
+            "backend.pos.tests",
+            "backend.pos.views",
+            "backend.purchasing.management.commands.backfill_warehouse_stock",
+            "backend.purchasing.models",
+            "backend.purchasing.serializers",
+            "backend.purchasing.tests",
+            "backend.purchasing.views",
+            "backend.reports.stock_alerts",
+            "backend.reports.test_dashboard_comprehensive",
+            "backend.reports.views_optimized",
+            "backend.salary_book.tests",
+            "backend.waba.tests"
+        ],
+        "name": "backend.locations.models",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/locations/models.py"
+    },
+    "backend.locations.serializers": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.core.views",
+            "backend.locations.views"
+        ],
+        "imports": [
+            "backend.locations.models"
+        ],
+        "name": "backend.locations.serializers",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/locations/serializers.py"
+    },
+    "backend.locations.tests": {
+        "bacon": 1,
+        "name": "backend.locations.tests",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/locations/tests.py"
+    },
+    "backend.locations.urls": {
+        "bacon": 1,
+        "imports": [
+            "backend.locations.views"
+        ],
+        "name": "backend.locations.urls",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/locations/urls.py"
+    },
+    "backend.locations.views": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.locations.urls"
+        ],
+        "imports": [
+            "backend",
+            "backend.core",
+            "backend.core.model_cache",
+            "backend.locations.models",
+            "backend.locations.serializers"
+        ],
+        "name": "backend.locations.views",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/locations/views.py"
+    },
+    "backend.parties": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.defective_supplier",
+            "backend.catalog.tests",
+            "backend.catalog.views",
+            "backend.core.management.commands.clear_data",
+            "backend.core.management.commands.import_customers",
+            "backend.core.model_cache",
+            "backend.core.test_utils",
+            "backend.core.tests",
+            "backend.core.views",
+            "backend.credit.customer_sync",
+            "backend.credit.ledger_sync",
+            "backend.credit.models",
+            "backend.credit.serializers",
+            "backend.credit.signals",
+            "backend.credit.tests",
+            "backend.credit.views",
+            "backend.inventory.tests_warehouse",
+            "backend.parties.tests",
+            "backend.parties.views",
+            "backend.pos.invoice_credit_service",
+            "backend.pos.models",
+            "backend.pos.replacement_pos",
+            "backend.pos.tests",
+            "backend.pos.views",
+            "backend.pricing.models",
+            "backend.purchasing.models",
+            "backend.purchasing.tests",
+            "backend.purchasing.views",
+            "backend.reports.views",
+            "backend.reports.views_optimized",
+            "backend.salary_book.tests",
+            "backend.salary_book.views",
+            "backend.waba.services",
+            "backend.waba.signals",
+            "backend.waba.tests",
+            "backend.waba.views"
+        ],
+        "name": "backend.parties",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/parties/__init__.py"
+    },
+    "backend.parties.admin": {
+        "bacon": 1,
+        "imports": [
+            "backend.parties.models"
+        ],
+        "name": "backend.parties.admin",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/parties/admin.py"
+    },
+    "backend.parties.apps": {
+        "bacon": 1,
+        "name": "backend.parties.apps",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/parties/apps.py"
+    },
+    "backend.parties.backend": {
+        "bacon": 1,
+        "name": "backend.parties.backend",
+        "path": null
+    },
+    "backend.parties.backend.parties": {
+        "bacon": 1,
+        "name": "backend.parties.backend.parties",
+        "path": null
+    },
+    "backend.parties.backend.parties.management": {
+        "bacon": 1,
+        "name": "backend.parties.backend.parties.management",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/parties/backend/parties/management/__init__.py"
+    },
+    "backend.parties.backend.parties.management.commands": {
+        "bacon": 1,
+        "name": "backend.parties.backend.parties.management.commands",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/parties/backend/parties/management/commands/__init__.py"
+    },
+    "backend.parties.internal_ledger_utils": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.parties.views",
+            "backend.pos.invoice_credit_service",
+            "backend.pos.replacement_pos",
+            "backend.pos.views",
+            "backend.salary_book.tests"
+        ],
+        "imports": [
+            "backend",
+            "backend.parties.models",
+            "backend.pos",
+            "backend.pos.models",
+            "backend.salary_book",
+            "backend.salary_book.services",
+            "backend.salary_book.services.mtshop_advances"
+        ],
+        "name": "backend.parties.internal_ledger_utils",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/parties/internal_ledger_utils.py"
+    },
+    "backend.parties.models": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.defective_supplier",
+            "backend.catalog.tests",
+            "backend.catalog.views",
+            "backend.core.management.commands.clear_data",
+            "backend.core.management.commands.import_customers",
+            "backend.core.model_cache",
+            "backend.core.test_utils",
+            "backend.core.tests",
+            "backend.core.views",
+            "backend.credit.customer_sync",
+            "backend.credit.ledger_sync",
+            "backend.credit.models",
+            "backend.credit.serializers",
+            "backend.credit.signals",
+            "backend.credit.tests",
+            "backend.credit.views",
+            "backend.inventory.tests_warehouse",
+            "backend.parties.admin",
+            "backend.parties.internal_ledger_utils",
+            "backend.parties.serializers",
+            "backend.parties.tests",
+            "backend.parties.views",
+            "backend.pos.invoice_credit_service",
+            "backend.pos.models",
+            "backend.pos.replacement_pos",
+            "backend.pos.tests",
+            "backend.pos.views",
+            "backend.pricing.models",
+            "backend.purchasing.models",
+            "backend.purchasing.tests",
+            "backend.purchasing.views",
+            "backend.reports.views",
+            "backend.reports.views_optimized",
+            "backend.salary_book.tests",
+            "backend.salary_book.views",
+            "backend.waba.services",
+            "backend.waba.signals",
+            "backend.waba.tests",
+            "backend.waba.views"
+        ],
+        "imports": [
+            "backend",
+            "backend.core",
+            "backend.core.models"
+        ],
+        "name": "backend.parties.models",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/parties/models.py"
+    },
+    "backend.parties.serializers": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.core.views",
+            "backend.parties.views"
+        ],
+        "imports": [
+            "backend",
+            "backend.parties.models",
+            "backend.pos",
+            "backend.pos.models"
+        ],
+        "name": "backend.parties.serializers",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/parties/serializers.py"
+    },
+    "backend.parties.tests": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.parties",
+            "backend.parties.models"
+        ],
+        "name": "backend.parties.tests",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/parties/tests.py"
+    },
+    "backend.parties.urls": {
+        "bacon": 1,
+        "imports": [
+            "backend.parties.views"
+        ],
+        "name": "backend.parties.urls",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/parties/urls.py"
+    },
+    "backend.parties.views": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.parties.urls"
+        ],
+        "imports": [
+            "backend",
+            "backend.core",
+            "backend.core.emergency_mask",
+            "backend.core.emoji_filters",
+            "backend.core.model_cache",
+            "backend.credit",
+            "backend.credit.ledger_sync",
+            "backend.parties",
+            "backend.parties.internal_ledger_utils",
+            "backend.parties.models",
+            "backend.parties.serializers",
+            "backend.pos",
+            "backend.pos.models",
+            "backend.salary_book",
+            "backend.salary_book.services",
+            "backend.salary_book.services.mtshop_advances"
+        ],
+        "name": "backend.parties.views",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/parties/views.py"
+    },
+    "backend.pos": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.filters",
+            "backend.catalog.serializers",
+            "backend.catalog.test_soft_delete",
+            "backend.catalog.tests",
+            "backend.catalog.views",
+            "backend.catalog.views_optimized",
+            "backend.core.cache_signals",
+            "backend.core.management.commands.audit_recover_barcodes",
+            "backend.core.management.commands.clear_data",
+            "backend.core.management.commands.investigate_barcodes",
+            "backend.core.test_utils",
+            "backend.core.tests",
+            "backend.core.views",
+            "backend.parties.internal_ledger_utils",
+            "backend.parties.serializers",
+            "backend.parties.views",
+            "backend.pos.cart_discard",
+            "backend.pos.invoice_credit_service",
+            "backend.pos.management.commands.adjust_credit_invoice_unit_price_delta",
+            "backend.pos.management.commands.backfill_invoice_item_sold_barcode_value",
+            "backend.pos.management.commands.backfill_payments",
+            "backend.pos.management.commands.bulk_unpriced_pending_to_credit",
+            "backend.pos.management.commands.check_invoice_data",
+            "backend.pos.management.commands.cleanup_abandoned_carts",
+            "backend.pos.management.commands.fix_pending_invoice_status_history",
+            "backend.pos.management.commands.reconcile_barcode_tags",
+            "backend.pos.management.commands.reconcile_repair_delivery_dates",
+            "backend.pos.management.commands.report_pending_cleared_credit_by_shop",
+            "backend.pos.management.commands.revert_bulk_credit_wrong_shops",
+            "backend.pos.management.commands.validate_cart_invoice_barcodes",
+            "backend.pos.test_invoice_barcode_resolve",
+            "backend.pos.tests",
+            "backend.pos.views",
+            "backend.reports.stock_alerts",
+            "backend.reports.test_dashboard_comprehensive",
+            "backend.reports.tests",
+            "backend.reports.views",
+            "backend.reports.views_optimized",
+            "backend.salary_book.serializers",
+            "backend.salary_book.services.salary_calculator",
+            "backend.salary_book.tests"
+        ],
+        "name": "backend.pos",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pos/__init__.py"
+    },
+    "backend.pos.admin": {
+        "bacon": 1,
+        "imports": [
+            "backend.pos.models"
+        ],
+        "name": "backend.pos.admin",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pos/admin.py"
+    },
+    "backend.pos.apps": {
+        "bacon": 1,
+        "name": "backend.pos.apps",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pos/apps.py"
+    },
+    "backend.pos.cart_discard": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.pos.management.commands.cleanup_abandoned_carts",
+            "backend.pos.tests",
+            "backend.pos.views"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.barcode_cache",
+            "backend.catalog.models",
+            "backend.core",
+            "backend.core.cache_signals",
+            "backend.core.models",
+            "backend.core.utils",
+            "backend.inventory",
+            "backend.inventory.models",
+            "backend.pos",
+            "backend.pos.models"
+        ],
+        "name": "backend.pos.cart_discard",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pos/cart_discard.py"
+    },
+    "backend.pos.cart_scan_times": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.pos.serializers",
+            "backend.pos.views"
+        ],
+        "name": "backend.pos.cart_scan_times",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pos/cart_scan_times.py"
+    },
+    "backend.pos.invoice_credit_service": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.pos.management.commands.adjust_credit_invoice_unit_price_delta",
+            "backend.pos.management.commands.bulk_unpriced_pending_to_credit",
+            "backend.pos.management.commands.revert_bulk_credit_wrong_shops"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.barcode_cache",
+            "backend.catalog.barcode_resolution",
+            "backend.core",
+            "backend.core.utils",
+            "backend.parties",
+            "backend.parties.internal_ledger_utils",
+            "backend.parties.models",
+            "backend.pos",
+            "backend.pos.models",
+            "backend.pos.views"
+        ],
+        "name": "backend.pos.invoice_credit_service",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pos/invoice_credit_service.py"
+    },
+    "backend.pos.management": {
+        "bacon": 1,
+        "name": "backend.pos.management",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pos/management/__init__.py"
+    },
+    "backend.pos.management.commands": {
+        "bacon": 1,
+        "name": "backend.pos.management.commands",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pos/management/commands/__init__.py"
+    },
+    "backend.pos.management.commands.adjust_credit_invoice_unit_price_delta": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.core",
+            "backend.core.utils",
+            "backend.pos",
+            "backend.pos.invoice_credit_service",
+            "backend.pos.models"
+        ],
+        "name": "backend.pos.management.commands.adjust_credit_invoice_unit_price_delta",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pos/management/commands/adjust_credit_invoice_unit_price_delta.py"
+    },
+    "backend.pos.management.commands.backfill_invoice_item_sold_barcode_value": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.pos",
+            "backend.pos.models"
+        ],
+        "name": "backend.pos.management.commands.backfill_invoice_item_sold_barcode_value",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pos/management/commands/backfill_invoice_item_sold_barcode_value.py"
+    },
+    "backend.pos.management.commands.backfill_payments": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.pos",
+            "backend.pos.models"
+        ],
+        "name": "backend.pos.management.commands.backfill_payments",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pos/management/commands/backfill_payments.py"
+    },
+    "backend.pos.management.commands.bulk_unpriced_pending_to_credit": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.pos",
+            "backend.pos.invoice_credit_service",
+            "backend.pos.models"
+        ],
+        "name": "backend.pos.management.commands.bulk_unpriced_pending_to_credit",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pos/management/commands/bulk_unpriced_pending_to_credit.py"
+    },
+    "backend.pos.management.commands.check_invoice_data": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.pos",
+            "backend.pos.models"
+        ],
+        "name": "backend.pos.management.commands.check_invoice_data",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pos/management/commands/check_invoice_data.py"
+    },
+    "backend.pos.management.commands.cleanup_abandoned_carts": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.pos",
+            "backend.pos.cart_discard",
+            "backend.pos.models"
+        ],
+        "name": "backend.pos.management.commands.cleanup_abandoned_carts",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pos/management/commands/cleanup_abandoned_carts.py"
+    },
+    "backend.pos.management.commands.fix_pending_invoice_status_history": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.pos",
+            "backend.pos.models"
+        ],
+        "name": "backend.pos.management.commands.fix_pending_invoice_status_history",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pos/management/commands/fix_pending_invoice_status_history.py"
+    },
+    "backend.pos.management.commands.reconcile_barcode_tags": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.pos",
+            "backend.pos.models"
+        ],
+        "name": "backend.pos.management.commands.reconcile_barcode_tags",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pos/management/commands/reconcile_barcode_tags.py"
+    },
+    "backend.pos.management.commands.reconcile_repair_delivery_dates": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.core",
+            "backend.core.utils",
+            "backend.pos",
+            "backend.pos.models"
+        ],
+        "name": "backend.pos.management.commands.reconcile_repair_delivery_dates",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pos/management/commands/reconcile_repair_delivery_dates.py"
+    },
+    "backend.pos.management.commands.report_pending_cleared_credit_by_shop": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.pos",
+            "backend.pos.models"
+        ],
+        "name": "backend.pos.management.commands.report_pending_cleared_credit_by_shop",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pos/management/commands/report_pending_cleared_credit_by_shop.py"
+    },
+    "backend.pos.management.commands.revert_bulk_credit_wrong_shops": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.pos",
+            "backend.pos.invoice_credit_service",
+            "backend.pos.models"
+        ],
+        "name": "backend.pos.management.commands.revert_bulk_credit_wrong_shops",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pos/management/commands/revert_bulk_credit_wrong_shops.py"
+    },
+    "backend.pos.management.commands.validate_cart_invoice_barcodes": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.pos",
+            "backend.pos.models"
+        ],
+        "name": "backend.pos.management.commands.validate_cart_invoice_barcodes",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pos/management/commands/validate_cart_invoice_barcodes.py"
+    },
+    "backend.pos.models": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.filters",
+            "backend.catalog.serializers",
+            "backend.catalog.test_soft_delete",
+            "backend.catalog.tests",
+            "backend.catalog.views",
+            "backend.catalog.views_optimized",
+            "backend.core.cache_signals",
+            "backend.core.management.commands.audit_recover_barcodes",
+            "backend.core.management.commands.clear_data",
+            "backend.core.management.commands.investigate_barcodes",
+            "backend.core.test_utils",
+            "backend.core.tests",
+            "backend.core.views",
+            "backend.parties.internal_ledger_utils",
+            "backend.parties.serializers",
+            "backend.parties.views",
+            "backend.pos.admin",
+            "backend.pos.cart_discard",
+            "backend.pos.invoice_credit_service",
+            "backend.pos.management.commands.adjust_credit_invoice_unit_price_delta",
+            "backend.pos.management.commands.backfill_invoice_item_sold_barcode_value",
+            "backend.pos.management.commands.backfill_payments",
+            "backend.pos.management.commands.bulk_unpriced_pending_to_credit",
+            "backend.pos.management.commands.check_invoice_data",
+            "backend.pos.management.commands.cleanup_abandoned_carts",
+            "backend.pos.management.commands.fix_pending_invoice_status_history",
+            "backend.pos.management.commands.reconcile_barcode_tags",
+            "backend.pos.management.commands.reconcile_repair_delivery_dates",
+            "backend.pos.management.commands.report_pending_cleared_credit_by_shop",
+            "backend.pos.management.commands.revert_bulk_credit_wrong_shops",
+            "backend.pos.management.commands.validate_cart_invoice_barcodes",
+            "backend.pos.replacement_pos",
+            "backend.pos.serializers",
+            "backend.pos.test_invoice_barcode_resolve",
+            "backend.pos.tests",
+            "backend.pos.views",
+            "backend.reports.stock_alerts",
+            "backend.reports.test_dashboard_comprehensive",
+            "backend.reports.tests",
+            "backend.reports.views",
+            "backend.reports.views_optimized",
+            "backend.salary_book.serializers",
+            "backend.salary_book.services.salary_calculator",
+            "backend.salary_book.tests"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.core",
+            "backend.core.models",
+            "backend.locations",
+            "backend.locations.models",
+            "backend.parties",
+            "backend.parties.models",
+            "backend.pricing",
+            "backend.pricing.models"
+        ],
+        "name": "backend.pos.models",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pos/models.py"
+    },
+    "backend.pos.replacement_pos": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.pos.urls"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.barcode_cache",
+            "backend.catalog.barcode_resolution",
+            "backend.core",
+            "backend.core.utils",
+            "backend.inventory",
+            "backend.inventory.models",
+            "backend.locations",
+            "backend.locations.models",
+            "backend.parties",
+            "backend.parties.internal_ledger_utils",
+            "backend.parties.models",
+            "backend.pos.models",
+            "backend.pos.serializers",
+            "backend.pos.sold_price_utils",
+            "backend.pos.views"
+        ],
+        "name": "backend.pos.replacement_pos",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pos/replacement_pos.py"
+    },
+    "backend.pos.serializers": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.core.views",
+            "backend.pos.replacement_pos",
+            "backend.pos.views"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.barcode_resolution",
+            "backend.catalog.models",
+            "backend.pos.cart_scan_times",
+            "backend.pos.models",
+            "backend.pos.sold_price_utils"
+        ],
+        "name": "backend.pos.serializers",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pos/serializers.py"
+    },
+    "backend.pos.sold_price_utils": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.pos.replacement_pos",
+            "backend.pos.serializers",
+            "backend.pos.tests",
+            "backend.pos.views"
+        ],
+        "imports": [
+            "backend.pos.views"
+        ],
+        "name": "backend.pos.sold_price_utils",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pos/sold_price_utils.py"
+    },
+    "backend.pos.test_invoice_barcode_resolve": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.core",
+            "backend.core.test_utils",
+            "backend.pos",
+            "backend.pos.models",
+            "backend.pos.views"
+        ],
+        "name": "backend.pos.test_invoice_barcode_resolve",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pos/test_invoice_barcode_resolve.py"
+    },
+    "backend.pos.tests": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.core",
+            "backend.core.models",
+            "backend.inventory",
+            "backend.inventory.models",
+            "backend.locations",
+            "backend.locations.models",
+            "backend.parties",
+            "backend.parties.models",
+            "backend.pos",
+            "backend.pos.cart_discard",
+            "backend.pos.models",
+            "backend.pos.sold_price_utils",
+            "backend.purchasing",
+            "backend.purchasing.models"
+        ],
+        "name": "backend.pos.tests",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pos/tests.py"
+    },
+    "backend.pos.urls": {
+        "bacon": 1,
+        "imports": [
+            "backend.pos.replacement_pos",
+            "backend.pos.views"
+        ],
+        "name": "backend.pos.urls",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pos/urls.py"
+    },
+    "backend.pos.views": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.test_soft_delete",
+            "backend.catalog.views",
+            "backend.pos.invoice_credit_service",
+            "backend.pos.replacement_pos",
+            "backend.pos.sold_price_utils",
+            "backend.pos.test_invoice_barcode_resolve",
+            "backend.pos.urls",
+            "backend.reports.views_optimized"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.azure_label_service",
+            "backend.catalog.barcode_cache",
+            "backend.catalog.barcode_resolution",
+            "backend.catalog.defective_supplier",
+            "backend.catalog.models",
+            "backend.catalog.utils",
+            "backend.core",
+            "backend.core.cache_signals",
+            "backend.core.emergency_mask",
+            "backend.core.emoji_filters",
+            "backend.core.model_cache",
+            "backend.core.utils",
+            "backend.inventory",
+            "backend.inventory.models",
+            "backend.locations",
+            "backend.locations.models",
+            "backend.parties",
+            "backend.parties.internal_ledger_utils",
+            "backend.parties.models",
+            "backend.pos",
+            "backend.pos.cart_discard",
+            "backend.pos.cart_scan_times",
+            "backend.pos.models",
+            "backend.pos.serializers",
+            "backend.pos.sold_price_utils",
+            "backend.waba",
+            "backend.waba.services"
+        ],
+        "name": "backend.pos.views",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pos/views.py"
+    },
+    "backend.pricing": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.pos.models"
+        ],
+        "name": "backend.pricing",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pricing/__init__.py"
+    },
+    "backend.pricing.admin": {
+        "bacon": 1,
+        "imports": [
+            "backend.pricing.models"
+        ],
+        "name": "backend.pricing.admin",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pricing/admin.py"
+    },
+    "backend.pricing.apps": {
+        "bacon": 1,
+        "name": "backend.pricing.apps",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pricing/apps.py"
+    },
+    "backend.pricing.models": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.pos.models",
+            "backend.pricing.admin",
+            "backend.pricing.serializers",
+            "backend.pricing.views"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.core",
+            "backend.core.models",
+            "backend.parties",
+            "backend.parties.models"
+        ],
+        "name": "backend.pricing.models",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pricing/models.py"
+    },
+    "backend.pricing.serializers": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.pricing.views"
+        ],
+        "imports": [
+            "backend.pricing.models"
+        ],
+        "name": "backend.pricing.serializers",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pricing/serializers.py"
+    },
+    "backend.pricing.tests": {
+        "bacon": 1,
+        "name": "backend.pricing.tests",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pricing/tests.py"
+    },
+    "backend.pricing.urls": {
+        "bacon": 1,
+        "imports": [
+            "backend.pricing.views"
+        ],
+        "name": "backend.pricing.urls",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pricing/urls.py"
+    },
+    "backend.pricing.views": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.pricing.urls"
+        ],
+        "imports": [
+            "backend.pricing.models",
+            "backend.pricing.serializers"
+        ],
+        "name": "backend.pricing.views",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/pricing/views.py"
+    },
+    "backend.purchasing": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.filters",
+            "backend.catalog.management.commands.check_warehouse_total",
+            "backend.catalog.purchase_label_generation",
+            "backend.catalog.serializers",
+            "backend.catalog.test_soft_delete",
+            "backend.catalog.validators",
+            "backend.catalog.views",
+            "backend.catalog.views_optimized",
+            "backend.core.cache_signals",
+            "backend.core.management.commands.clear_data",
+            "backend.core.management.commands.investigate_barcodes",
+            "backend.core.permissions",
+            "backend.core.test_utils",
+            "backend.core.tests",
+            "backend.core.views",
+            "backend.inventory.tests_warehouse",
+            "backend.pos.tests",
+            "backend.purchasing.barcode_sync",
+            "backend.purchasing.management.commands.backfill_purchase_barcodes",
+            "backend.purchasing.management.commands.backfill_purchase_quantities",
+            "backend.purchasing.management.commands.backfill_warehouse_stock",
+            "backend.purchasing.management.commands.check_purchase_item_discrepancies",
+            "backend.purchasing.serializers",
+            "backend.purchasing.tests",
+            "backend.reports.stock_alerts"
+        ],
+        "name": "backend.purchasing",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/purchasing/__init__.py"
+    },
+    "backend.purchasing.admin": {
+        "bacon": 1,
+        "imports": [
+            "backend.purchasing.models"
+        ],
+        "name": "backend.purchasing.admin",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/purchasing/admin.py"
+    },
+    "backend.purchasing.apps": {
+        "bacon": 1,
+        "name": "backend.purchasing.apps",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/purchasing/apps.py"
+    },
+    "backend.purchasing.barcode_sync": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.purchasing.serializers",
+            "backend.purchasing.tests"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.azure_label_service",
+            "backend.catalog.models",
+            "backend.purchasing",
+            "backend.purchasing.models",
+            "backend.purchasing.serializers"
+        ],
+        "name": "backend.purchasing.barcode_sync",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/purchasing/barcode_sync.py"
+    },
+    "backend.purchasing.management": {
+        "bacon": 1,
+        "name": "backend.purchasing.management",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/purchasing/management/__init__.py"
+    },
+    "backend.purchasing.management.commands": {
+        "bacon": 1,
+        "name": "backend.purchasing.management.commands",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/purchasing/management/commands/__init__.py"
+    },
+    "backend.purchasing.management.commands.backfill_purchase_barcodes": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.purchasing",
+            "backend.purchasing.models",
+            "backend.purchasing.serializers"
+        ],
+        "name": "backend.purchasing.management.commands.backfill_purchase_barcodes",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/purchasing/management/commands/backfill_purchase_barcodes.py"
+    },
+    "backend.purchasing.management.commands.backfill_purchase_quantities": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.purchasing",
+            "backend.purchasing.models"
+        ],
+        "name": "backend.purchasing.management.commands.backfill_purchase_quantities",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/purchasing/management/commands/backfill_purchase_quantities.py"
+    },
+    "backend.purchasing.management.commands.backfill_warehouse_stock": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.inventory",
+            "backend.inventory.models",
+            "backend.locations",
+            "backend.locations.models",
+            "backend.purchasing",
+            "backend.purchasing.models"
+        ],
+        "name": "backend.purchasing.management.commands.backfill_warehouse_stock",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/purchasing/management/commands/backfill_warehouse_stock.py"
+    },
+    "backend.purchasing.management.commands.check_purchase_item_discrepancies": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.purchasing",
+            "backend.purchasing.models"
+        ],
+        "name": "backend.purchasing.management.commands.check_purchase_item_discrepancies",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/purchasing/management/commands/check_purchase_item_discrepancies.py"
+    },
+    "backend.purchasing.models": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.filters",
+            "backend.catalog.management.commands.check_warehouse_total",
+            "backend.catalog.purchase_label_generation",
+            "backend.catalog.serializers",
+            "backend.catalog.test_soft_delete",
+            "backend.catalog.validators",
+            "backend.catalog.views",
+            "backend.catalog.views_optimized",
+            "backend.core.cache_signals",
+            "backend.core.management.commands.clear_data",
+            "backend.core.management.commands.investigate_barcodes",
+            "backend.core.permissions",
+            "backend.core.test_utils",
+            "backend.core.tests",
+            "backend.core.views",
+            "backend.inventory.tests_warehouse",
+            "backend.pos.tests",
+            "backend.purchasing.admin",
+            "backend.purchasing.barcode_sync",
+            "backend.purchasing.management.commands.backfill_purchase_barcodes",
+            "backend.purchasing.management.commands.backfill_purchase_quantities",
+            "backend.purchasing.management.commands.backfill_warehouse_stock",
+            "backend.purchasing.management.commands.check_purchase_item_discrepancies",
+            "backend.purchasing.serializers",
+            "backend.purchasing.tests",
+            "backend.purchasing.views",
+            "backend.reports.stock_alerts"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.core",
+            "backend.core.models",
+            "backend.locations",
+            "backend.locations.models",
+            "backend.parties",
+            "backend.parties.models"
+        ],
+        "name": "backend.purchasing.models",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/purchasing/models.py"
+    },
+    "backend.purchasing.serializers": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.views",
+            "backend.core.views",
+            "backend.purchasing.barcode_sync",
+            "backend.purchasing.management.commands.backfill_purchase_barcodes",
+            "backend.purchasing.views"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.azure_label_service",
+            "backend.catalog.label_generator",
+            "backend.catalog.models",
+            "backend.catalog.purchase_label_generation",
+            "backend.catalog.utils",
+            "backend.core",
+            "backend.core.cache_signals",
+            "backend.core.utils",
+            "backend.inventory",
+            "backend.inventory.models",
+            "backend.locations",
+            "backend.locations.models",
+            "backend.purchasing",
+            "backend.purchasing.barcode_sync",
+            "backend.purchasing.models",
+            "backend.reports",
+            "backend.reports.stock_alerts"
+        ],
+        "name": "backend.purchasing.serializers",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/purchasing/serializers.py"
+    },
+    "backend.purchasing.tests": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.core",
+            "backend.core.test_utils",
+            "backend.inventory",
+            "backend.inventory.models",
+            "backend.locations",
+            "backend.locations.models",
+            "backend.parties",
+            "backend.parties.models",
+            "backend.purchasing",
+            "backend.purchasing.barcode_sync",
+            "backend.purchasing.models"
+        ],
+        "name": "backend.purchasing.tests",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/purchasing/tests.py"
+    },
+    "backend.purchasing.urls": {
+        "bacon": 1,
+        "imports": [
+            "backend.purchasing.views"
+        ],
+        "name": "backend.purchasing.urls",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/purchasing/urls.py"
+    },
+    "backend.purchasing.views": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.purchasing.urls"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.catalog.purchase_label_generation",
+            "backend.core",
+            "backend.core.emergency_mask",
+            "backend.core.utils",
+            "backend.inventory",
+            "backend.inventory.models",
+            "backend.locations",
+            "backend.locations.models",
+            "backend.parties",
+            "backend.parties.models",
+            "backend.purchasing.models",
+            "backend.purchasing.serializers"
+        ],
+        "name": "backend.purchasing.views",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/purchasing/views.py"
+    },
+    "backend.reports": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.core.cache_signals",
+            "backend.purchasing.serializers",
+            "backend.reports.urls",
+            "backend.reports.views"
+        ],
+        "name": "backend.reports",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/reports/__init__.py"
+    },
+    "backend.reports.admin": {
+        "bacon": 1,
+        "name": "backend.reports.admin",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/reports/admin.py"
+    },
+    "backend.reports.apps": {
+        "bacon": 1,
+        "name": "backend.reports.apps",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/reports/apps.py"
+    },
+    "backend.reports.models": {
+        "bacon": 1,
+        "name": "backend.reports.models",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/reports/models.py"
+    },
+    "backend.reports.stock_alerts": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.core.cache_signals",
+            "backend.purchasing.serializers",
+            "backend.reports.views"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.locations",
+            "backend.locations.models",
+            "backend.pos",
+            "backend.pos.models",
+            "backend.purchasing",
+            "backend.purchasing.models"
+        ],
+        "name": "backend.reports.stock_alerts",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/reports/stock_alerts.py"
+    },
+    "backend.reports.test_dashboard_comprehensive": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.core",
+            "backend.core.test_utils",
+            "backend.locations",
+            "backend.locations.models",
+            "backend.pos",
+            "backend.pos.models"
+        ],
+        "name": "backend.reports.test_dashboard_comprehensive",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/reports/test_dashboard_comprehensive.py"
+    },
+    "backend.reports.tests": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.core",
+            "backend.core.test_utils",
+            "backend.pos",
+            "backend.pos.models"
+        ],
+        "name": "backend.reports.tests",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/reports/tests.py"
+    },
+    "backend.reports.urls": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.reports",
+            "backend.reports.views",
+            "backend.reports.views_optimized"
+        ],
+        "name": "backend.reports.urls",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/reports/urls.py"
+    },
+    "backend.reports.views": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.reports.urls"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.parties",
+            "backend.parties.models",
+            "backend.pos",
+            "backend.pos.models",
+            "backend.reports",
+            "backend.reports.stock_alerts"
+        ],
+        "name": "backend.reports.views",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/reports/views.py"
+    },
+    "backend.reports.views_optimized": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.reports.urls"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.core",
+            "backend.core.emergency_mask",
+            "backend.locations",
+            "backend.locations.models",
+            "backend.parties",
+            "backend.parties.models",
+            "backend.pos",
+            "backend.pos.models",
+            "backend.pos.views"
+        ],
+        "name": "backend.reports.views_optimized",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/reports/views_optimized.py"
+    },
+    "backend.salary_book": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.attendance.api_views",
+            "backend.attendance.services.attendance",
+            "backend.attendance.services.commands",
+            "backend.attendance.tests.test_adms",
+            "backend.attendance.tests.test_api_and_sync",
+            "backend.parties.internal_ledger_utils",
+            "backend.parties.views",
+            "backend.salary_book.management.commands.seed_salary_book",
+            "backend.salary_book.serializers",
+            "backend.salary_book.services.attendance_evaluator",
+            "backend.salary_book.services.attendance_gps",
+            "backend.salary_book.services.machine_time",
+            "backend.salary_book.services.mtshop_advances",
+            "backend.salary_book.services.salary_calculator",
+            "backend.salary_book.services.schedule_utils",
+            "backend.salary_book.tests",
+            "backend.salary_book.urls",
+            "backend.salary_book.views",
+            "backend.waba.services",
+            "backend.waba.signals",
+            "backend.waba.tests",
+            "backend.waba.views"
+        ],
+        "name": "backend.salary_book",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/salary_book/__init__.py"
+    },
+    "backend.salary_book.admin": {
+        "bacon": 1,
+        "imports": [
+            "backend.salary_book.models"
+        ],
+        "name": "backend.salary_book.admin",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/salary_book/admin.py"
+    },
+    "backend.salary_book.apps": {
+        "bacon": 1,
+        "name": "backend.salary_book.apps",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/salary_book/apps.py"
+    },
+    "backend.salary_book.authentication": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.salary_book.views"
+        ],
+        "name": "backend.salary_book.authentication",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/salary_book/authentication.py"
+    },
+    "backend.salary_book.management": {
+        "bacon": 1,
+        "name": "backend.salary_book.management",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/salary_book/management/__init__.py"
+    },
+    "backend.salary_book.management.commands": {
+        "bacon": 1,
+        "name": "backend.salary_book.management.commands",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/salary_book/management/commands/__init__.py"
+    },
+    "backend.salary_book.management.commands.seed_salary_book": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.salary_book",
+            "backend.salary_book.models",
+            "backend.salary_book.services",
+            "backend.salary_book.services.salary_calculator"
+        ],
+        "name": "backend.salary_book.management.commands.seed_salary_book",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/salary_book/management/commands/seed_salary_book.py"
+    },
+    "backend.salary_book.models": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.attendance.api_views",
+            "backend.attendance.services.attendance",
+            "backend.attendance.services.commands",
+            "backend.attendance.tests.test_adms",
+            "backend.attendance.tests.test_api_and_sync",
+            "backend.salary_book.admin",
+            "backend.salary_book.management.commands.seed_salary_book",
+            "backend.salary_book.serializers",
+            "backend.salary_book.services.attendance_evaluator",
+            "backend.salary_book.services.attendance_gps",
+            "backend.salary_book.services.machine_time",
+            "backend.salary_book.services.mtshop_advances",
+            "backend.salary_book.services.salary_calculator",
+            "backend.salary_book.services.schedule_utils",
+            "backend.salary_book.tests",
+            "backend.salary_book.views",
+            "backend.waba.services",
+            "backend.waba.signals",
+            "backend.waba.tests",
+            "backend.waba.views"
+        ],
+        "imports": [
+            "backend",
+            "backend.core",
+            "backend.core.storage"
+        ],
+        "name": "backend.salary_book.models",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/salary_book/models.py"
+    },
+    "backend.salary_book.permissions": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.attendance.api_views",
+            "backend.attendance.tests.test_api_and_sync",
+            "backend.salary_book.tests",
+            "backend.salary_book.views"
+        ],
+        "name": "backend.salary_book.permissions",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/salary_book/permissions.py"
+    },
+    "backend.salary_book.serializers": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.salary_book.views"
+        ],
+        "imports": [
+            "backend",
+            "backend.pos",
+            "backend.pos.models",
+            "backend.salary_book",
+            "backend.salary_book.models",
+            "backend.salary_book.services",
+            "backend.salary_book.services.machine_time",
+            "backend.salary_book.services.salary_calculator",
+            "backend.salary_book.services.schedule_utils"
+        ],
+        "name": "backend.salary_book.serializers",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/salary_book/serializers.py"
+    },
+    "backend.salary_book.services": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.attendance.services.attendance",
+            "backend.parties.internal_ledger_utils",
+            "backend.parties.views",
+            "backend.salary_book.management.commands.seed_salary_book",
+            "backend.salary_book.serializers",
+            "backend.salary_book.services.attendance_evaluator",
+            "backend.salary_book.services.machine_time",
+            "backend.salary_book.services.salary_calculator",
+            "backend.salary_book.tests",
+            "backend.salary_book.views"
+        ],
+        "name": "backend.salary_book.services",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/salary_book/services/__init__.py"
+    },
+    "backend.salary_book.services.attendance_evaluator": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.attendance.services.attendance",
+            "backend.salary_book.services.machine_time",
+            "backend.salary_book.tests",
+            "backend.salary_book.views"
+        ],
+        "imports": [
+            "backend",
+            "backend.salary_book",
+            "backend.salary_book.models",
+            "backend.salary_book.services",
+            "backend.salary_book.services.schedule_utils"
+        ],
+        "name": "backend.salary_book.services.attendance_evaluator",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/salary_book/services/attendance_evaluator.py"
+    },
+    "backend.salary_book.services.attendance_gps": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.salary_book.views"
+        ],
+        "imports": [
+            "backend",
+            "backend.salary_book",
+            "backend.salary_book.models"
+        ],
+        "name": "backend.salary_book.services.attendance_gps",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/salary_book/services/attendance_gps.py"
+    },
+    "backend.salary_book.services.image_utils": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.salary_book.views"
+        ],
+        "name": "backend.salary_book.services.image_utils",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/salary_book/services/image_utils.py"
+    },
+    "backend.salary_book.services.machine_time": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.salary_book.serializers"
+        ],
+        "imports": [
+            "backend",
+            "backend.salary_book",
+            "backend.salary_book.models",
+            "backend.salary_book.services",
+            "backend.salary_book.services.attendance_evaluator"
+        ],
+        "name": "backend.salary_book.services.machine_time",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/salary_book/services/machine_time.py"
+    },
+    "backend.salary_book.services.mtshop_advances": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.parties.internal_ledger_utils",
+            "backend.parties.views",
+            "backend.salary_book.tests"
+        ],
+        "imports": [
+            "backend",
+            "backend.salary_book",
+            "backend.salary_book.models"
+        ],
+        "name": "backend.salary_book.services.mtshop_advances",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/salary_book/services/mtshop_advances.py"
+    },
+    "backend.salary_book.services.salary_calculator": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.salary_book.management.commands.seed_salary_book",
+            "backend.salary_book.serializers",
+            "backend.salary_book.tests",
+            "backend.salary_book.views"
+        ],
+        "imports": [
+            "backend",
+            "backend.credit",
+            "backend.credit.models",
+            "backend.pos",
+            "backend.pos.models",
+            "backend.salary_book",
+            "backend.salary_book.models",
+            "backend.salary_book.services",
+            "backend.salary_book.services.schedule_utils"
+        ],
+        "name": "backend.salary_book.services.salary_calculator",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/salary_book/services/salary_calculator.py"
+    },
+    "backend.salary_book.services.schedule_utils": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.salary_book.serializers",
+            "backend.salary_book.services.attendance_evaluator",
+            "backend.salary_book.services.salary_calculator",
+            "backend.salary_book.tests",
+            "backend.salary_book.views"
+        ],
+        "imports": [
+            "backend",
+            "backend.salary_book",
+            "backend.salary_book.models"
+        ],
+        "name": "backend.salary_book.services.schedule_utils",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/salary_book/services/schedule_utils.py"
+    },
+    "backend.salary_book.tests": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.core",
+            "backend.core.storage",
+            "backend.locations",
+            "backend.locations.models",
+            "backend.parties",
+            "backend.parties.internal_ledger_utils",
+            "backend.parties.models",
+            "backend.pos",
+            "backend.pos.models",
+            "backend.salary_book",
+            "backend.salary_book.models",
+            "backend.salary_book.permissions",
+            "backend.salary_book.services",
+            "backend.salary_book.services.attendance_evaluator",
+            "backend.salary_book.services.mtshop_advances",
+            "backend.salary_book.services.salary_calculator",
+            "backend.salary_book.services.schedule_utils"
+        ],
+        "name": "backend.salary_book.tests",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/salary_book/tests.py"
+    },
+    "backend.salary_book.urls": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.attendance",
+            "backend.attendance.api_views",
+            "backend.salary_book",
+            "backend.salary_book.views"
+        ],
+        "name": "backend.salary_book.urls",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/salary_book/urls.py"
+    },
+    "backend.salary_book.views": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.salary_book.urls"
+        ],
+        "imports": [
+            "backend",
+            "backend.attendance",
+            "backend.attendance.models",
+            "backend.attendance.services",
+            "backend.attendance.services.attendance",
+            "backend.attendance.services.commands",
+            "backend.core",
+            "backend.core.utils",
+            "backend.core.views",
+            "backend.parties",
+            "backend.parties.models",
+            "backend.salary_book",
+            "backend.salary_book.authentication",
+            "backend.salary_book.models",
+            "backend.salary_book.permissions",
+            "backend.salary_book.serializers",
+            "backend.salary_book.services",
+            "backend.salary_book.services.attendance_evaluator",
+            "backend.salary_book.services.attendance_gps",
+            "backend.salary_book.services.image_utils",
+            "backend.salary_book.services.salary_calculator",
+            "backend.salary_book.services.schedule_utils"
+        ],
+        "name": "backend.salary_book.views",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/salary_book/views.py"
+    },
+    "backend.waba": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.serializers",
+            "backend.credit.views",
+            "backend.pos.views",
+            "backend.waba.apps",
+            "backend.waba.management.commands.send_morning_stock_updates",
+            "backend.waba.management.commands.sync_mt_employees",
+            "backend.waba.urls"
+        ],
+        "name": "backend.waba",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/waba/__init__.py"
+    },
+    "backend.waba.admin": {
+        "bacon": 1,
+        "imports": [
+            "backend.waba.models"
+        ],
+        "name": "backend.waba.admin",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/waba/admin.py"
+    },
+    "backend.waba.apps": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.waba",
+            "backend.waba.signals"
+        ],
+        "name": "backend.waba.apps",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/waba/apps.py"
+    },
+    "backend.waba.management": {
+        "bacon": 1,
+        "name": "backend.waba.management",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/waba/management/__init__.py"
+    },
+    "backend.waba.management.commands": {
+        "bacon": 1,
+        "name": "backend.waba.management.commands",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/waba/management/commands/__init__.py"
+    },
+    "backend.waba.management.commands.send_morning_stock_updates": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.waba",
+            "backend.waba.services"
+        ],
+        "name": "backend.waba.management.commands.send_morning_stock_updates",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/waba/management/commands/send_morning_stock_updates.py"
+    },
+    "backend.waba.management.commands.sync_mt_employees": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.waba",
+            "backend.waba.services"
+        ],
+        "name": "backend.waba.management.commands.sync_mt_employees",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/waba/management/commands/sync_mt_employees.py"
+    },
+    "backend.waba.models": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.catalog.serializers",
+            "backend.waba.admin",
+            "backend.waba.serializers",
+            "backend.waba.services",
+            "backend.waba.tests",
+            "backend.waba.views"
+        ],
+        "name": "backend.waba.models",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/waba/models.py"
+    },
+    "backend.waba.serializers": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.waba.views"
+        ],
+        "imports": [
+            "backend.waba.models"
+        ],
+        "name": "backend.waba.serializers",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/waba/serializers.py"
+    },
+    "backend.waba.services": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.credit.views",
+            "backend.pos.views",
+            "backend.waba.management.commands.send_morning_stock_updates",
+            "backend.waba.management.commands.sync_mt_employees",
+            "backend.waba.signals",
+            "backend.waba.tests",
+            "backend.waba.views"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.inventory",
+            "backend.inventory.models",
+            "backend.parties",
+            "backend.parties.models",
+            "backend.salary_book",
+            "backend.salary_book.models",
+            "backend.waba.models"
+        ],
+        "name": "backend.waba.services",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/waba/services.py"
+    },
+    "backend.waba.signals": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.waba.apps"
+        ],
+        "imports": [
+            "backend",
+            "backend.parties",
+            "backend.parties.models",
+            "backend.salary_book",
+            "backend.salary_book.models",
+            "backend.waba.services"
+        ],
+        "name": "backend.waba.signals",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/waba/signals.py"
+    },
+    "backend.waba.tests": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.credit",
+            "backend.credit.models",
+            "backend.inventory",
+            "backend.inventory.models",
+            "backend.locations",
+            "backend.locations.models",
+            "backend.parties",
+            "backend.parties.models",
+            "backend.salary_book",
+            "backend.salary_book.models",
+            "backend.waba.models",
+            "backend.waba.services"
+        ],
+        "name": "backend.waba.tests",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/waba/tests.py"
+    },
+    "backend.waba.urls": {
+        "bacon": 1,
+        "imports": [
+            "backend",
+            "backend.waba",
+            "backend.waba.views"
+        ],
+        "name": "backend.waba.urls",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/waba/urls.py"
+    },
+    "backend.waba.views": {
+        "bacon": 1,
+        "imported_by": [
+            "backend.waba.urls"
+        ],
+        "imports": [
+            "backend",
+            "backend.catalog",
+            "backend.catalog.models",
+            "backend.core",
+            "backend.core.model_cache",
+            "backend.credit",
+            "backend.credit.models",
+            "backend.parties",
+            "backend.parties.models",
+            "backend.salary_book",
+            "backend.salary_book.models",
+            "backend.waba.models",
+            "backend.waba.serializers",
+            "backend.waba.services"
+        ],
+        "name": "backend.waba.views",
+        "path": "/Users/pankajlal/Desktop/Projects/inventory-manager/backend/waba/views.py"
+    }
+}

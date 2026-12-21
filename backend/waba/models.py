@@ -44,6 +44,10 @@ class WABAGroup(models.Model):
     )
     daily_stock_time = models.TimeField(default=time(10, 0))
     last_stock_posted_date = models.DateField(null=True, blank=True)
+    only_active_customers = models.BooleanField(
+        default=True,
+        help_text='Only send to active customers even when group links exist',
+    )
     is_active = models.BooleanField(default=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -147,6 +151,8 @@ class WABADispatchLog(models.Model):
     EVENT_STOCK = 'stock_update'
     EVENT_REMINDER = 'payment_reminder'
     EVENT_INVOICE = 'credit_invoice_image'
+    EVENT_LEDGER = 'credit_ledger_image'
+    EVENT_POS_INVOICE = 'pos_invoice_image'
 
     event_type = models.CharField(max_length=48, db_index=True)
     dedupe_key = models.CharField(max_length=160, blank=True, default='', db_index=True)

@@ -344,3 +344,92 @@ class WabaAndMcpIntegrationTests(TestCase):
                 HTTP_AUTHORIZATION=f"MCP {raw_key}",
             )
             self.assertEqual(denied.status_code, 403)
+
+    def test_only_active_customers_and_queued_dedupe_and_duplicate_link_validation(self):
+        from backend.waba.serializers import WABAGroupSerializer
+        from backend.waba.services import dispatch_to_intraflow
+
+        cust = Customer.objects.create(name="INACTIVE TEST", phone="9999900001", is_active=False)
+        grp = WABAGroup.objects.create(
+            name="ACTIVE ONLY GRP",
+            tag="attendance_checkin",
+            group_link="https://chat.whatsapp.com/AbCdEfGhIjKlMnOpQrStUv",
+            group_jid="120363999999999999@g.us",
+            only_active_customers=True,
+        )
+        CustomerWABAGroup.objects.create(customer=cust, waba_group=grp, tag="attendance_checkin", notify_on_checkin=True)
+        self.assertEqual(resolve_customer_groups_for_tag(cust, {"attendance"}, "notify_on_checkin"), [])
+
+        grp.only_active_customers = False
+        grp.save(update_fields=["only_active_customers"])
+        self.assertEqual([g.id for g in resolve_customer_groups_for_tag(cust, {"attendance"}, "notify_on_checkin")], [grp.id])
+
+        # Duplicate invite link or JID rejected
+        ser = WABAGroupSerializer(data={
+            "name": "DUP GRP",
+            "group_link": "https://chat.whatsapp.com/AbCdEfGhIjKlMnOpQrStUv?s=cl",
+            "tag": "attendance_checkin",
+        })
+        self.assertFalse(ser.is_valid())
+        self.assertIn("group_link", ser.errors)
+
+        # Queued status deduplicates subsequent dispatch_to_intraflow calls
+        with patch("backend.waba.services.urllib.request.urlopen") as mock_open:
+            mock_open.return_value = _DummyHTTPResp(b'{"status": "queued"}')
+            log1 = dispatch_to_intraflow(event_type="attendance_checkin", waba_group=grp, message_text="hi", dedupe_key="k1")
+            log2 = dispatch_to_intraflow(event_type="attendance_checkin", waba_group=grp, message_text="hi", dedupe_key="k1")
+            self.assertEqual(log1.id, log2.id)
+            self.assertEqual(mock_open.call_count, 1)
+
+    def test_multipage_credit_ledger_and_pos_invoice_photo_endpoints(self):
+        from backend.pos.models import Invoice
+
+        User = get_user_model()
+        staff = User.objects.create_user(username="ledger_staff", password="p", is_staff=True)
+        api = APIClient()
+        api.force_authenticate(user=staff)
+
+        cust = Customer.objects.create(name="LEDGER TEST", phone="9876501111", is_active=True)
+        cc = CreditCustomer.objects.create(name="LEDGER TEST", linked_customer=cust, is_active=True)
+        grp = WABAGroup.objects.create(
+            name="LEDGER GRP",
+            tag="credit_invoice",
+            group_jid="120363888888888888@g.us",
+        )
+        CustomerWABAGroup.objects.create(
+            customer=cust, waba_group=grp, tag="credit_invoice", notify_on_invoice=True, is_active=True
+        )
+        store = Store.objects.create(name="Main Store", code="MAIN")
+        pos_inv = Invoice.objects.create(invoice_number="INV-9001", customer=cust, store=store, total=Decimal("250.00"))
+
+        with patch("backend.waba.services.urllib.request.urlopen") as mock_open:
+            mock_open.return_value = _DummyHTTPResp(b'{"status": "queued"}')
+            r1 = api.post(
+                f"/api/v1/waba/credit-ledger/{cc.id}/photo/",
+                {
+                    "image": [
+                        SimpleUploadedFile("l1.png", TINY_PNG, content_type="image/png"),
+                        SimpleUploadedFile("l2.png", TINY_PNG, content_type="image/png"),
+                    ]
+                },
+                format="multipart",
+            )
+            self.assertEqual(r1.status_code, 201)
+            self.assertEqual(r1.json()["pages"], 2)
+            self.assertEqual(r1.json()["dispatched_count"], 2)
+            self.assertEqual(WABADispatchLog.objects.filter(event_type=WABADispatchLog.EVENT_LEDGER).count(), 2)
+
+            r2 = api.post(
+                f"/api/v1/waba/invoices/{pos_inv.id}/photo/",
+                {
+                    "image": [
+                        SimpleUploadedFile("i1.png", TINY_PNG, content_type="image/png"),
+                        SimpleUploadedFile("i2.png", TINY_PNG, content_type="image/png"),
+                    ]
+                },
+                format="multipart",
+            )
+            self.assertEqual(r2.status_code, 201)
+            self.assertEqual(r2.json()["pages"], 2)
+            self.assertEqual(r2.json()["dispatched_count"], 2)
+            self.assertEqual(WABADispatchLog.objects.filter(event_type=WABADispatchLog.EVENT_POS_INVOICE).count(), 2)

@@ -241,7 +241,7 @@ def dispatch_to_intraflow(
     if dedupe_key and not force and not dry_run:
         existing = WABADispatchLog.objects.filter(
             dedupe_key=dedupe_key,
-            status__in=['sent', 'simulated', 'queued_intraflow'],
+            status__in=['sent', 'simulated', 'queued', 'queued_intraflow'],
         ).first()
         if existing:
             return existing
@@ -333,6 +333,8 @@ def resolve_customer_groups_for_tag(customer, accepted_tags: set[str], flag_fiel
     groups: list[WABAGroup] = []
     seen_ids: set[int] = set()
     for link in links:
+        if link.waba_group.only_active_customers and not customer.is_active:
+            continue
         link_tag = str(link.tag or '').strip().lower()
         grp_tags = link.waba_group.all_tags_lower()
         flag_ok = bool(getattr(link, flag_field, False)) if flag_field else False
@@ -351,12 +353,18 @@ def notify_attendance_event(
     force: bool = False,
 ) -> list[WABADispatchLog]:
     """Notify linked WABAGroups when an MT Employee checks in or checks out."""
+    from backend.salary_book.models import Employee
+
     employee = attendance.employee
+    if employee.status != Employee.STATUS_ACTIVE:
+        return []
     customer = employee.mtshop_customer
     groups = resolve_customer_groups_for_tag(customer, ATTENDANCE_TAGS, flag_field='notify_on_checkin')
 
     # Also include any global auto_send_attendance WABAGroup (e.g. main MT Staff Attendance group)
     for grp in WABAGroup.objects.filter(is_active=True, auto_send_attendance=True):
+        if grp.only_active_customers and customer is not None and not customer.is_active:
+            continue
         if all(g.id != grp.id for g in groups):
             groups.append(grp)
 
@@ -672,4 +680,124 @@ def dispatch_credit_invoice_image(
                 force=force,
             )
             logs.append(log_row)
+    return logs
+
+
+def _resolve_party_customer_for_credit_customer(cred_cust):
+    from backend.parties.models import Customer
+
+    if getattr(cred_cust, 'linked_customer_id', None):
+        return cred_cust.linked_customer
+    phone = normalize_indian_phone(getattr(cred_cust, 'phone', None))
+    if phone:
+        found = Customer.objects.filter(phone__endswith=phone, is_active=True).first()
+        if found:
+            return found
+    if getattr(cred_cust, 'name', None):
+        return Customer.objects.filter(name__iexact=cred_cust.name.strip(), is_active=True).first()
+    return None
+
+
+def dispatch_credit_ledger_images(
+    credit_customer,
+    *,
+    pages: list[bytes],
+    waba_group_id: int | None = None,
+    dry_run: bool = False,
+    force: bool = True,
+) -> list[WABADispatchLog]:
+    """Send multi-page Credit Ledger PNG snapshots to the customer's linked WABAGroup(s) and log every page."""
+    if not pages:
+        return []
+    party_customer = _resolve_party_customer_for_credit_customer(credit_customer)
+    if waba_group_id:
+        groups = list(WABAGroup.objects.filter(pk=waba_group_id, is_active=True))
+    else:
+        groups = resolve_customer_groups_for_tag(
+            party_customer, INVOICE_TAGS | REMINDER_TAGS, flag_field='notify_on_invoice'
+        )
+        if not groups:
+            groups = resolve_customer_groups_for_tag(
+                party_customer, INVOICE_TAGS | REMINDER_TAGS, flag_field='notify_on_reminder'
+            )
+    if not groups:
+        return []
+
+    total = len(pages)
+    bal = Decimal(str(getattr(credit_customer, 'balance', 0) or 0))
+    base_caption = (
+        f'📒 *Credit Ledger Statement — Manish Traders*\n'
+        f'👤 Customer: *{credit_customer.name}*\n'
+        f'💰 Current Balance: *Rs. {bal:,.2f}*'
+    )
+    today_str = timezone.localdate().isoformat()
+    logs: list[WABADispatchLog] = []
+    for grp in groups:
+        for idx, png_bytes in enumerate(pages, start=1):
+            caption = base_caption if idx == 1 else f'📒 Credit Ledger ({credit_customer.name}) — page {idx} of {total}'
+            if idx == 1 and total > 1:
+                caption += f'\n📄 Page 1 of {total}'
+            logs.append(
+                dispatch_to_intraflow(
+                    event_type=WABADispatchLog.EVENT_LEDGER,
+                    waba_group=grp,
+                    message_text=caption,
+                    dedupe_key=f'credledger:{credit_customer.id}:{today_str}:grp:{grp.id}:p{idx}',
+                    customer=party_customer,
+                    fallback_phone=getattr(credit_customer, 'phone', '') or (party_customer.phone if party_customer else '') or '',
+                    image_png_bytes=png_bytes,
+                    image_filename=f'credit-ledger-{credit_customer.id}-p{idx}.png',
+                    dry_run=dry_run,
+                    force=force,
+                )
+            )
+    return logs
+
+
+def dispatch_pos_invoice_images(
+    invoice,
+    *,
+    pages: list[bytes],
+    waba_group_id: int | None = None,
+    dry_run: bool = False,
+    force: bool = True,
+) -> list[WABADispatchLog]:
+    """Send multi-page POS Invoice PNG snapshots to the customer's linked WABAGroup(s) and log every page."""
+    if not pages:
+        return []
+    party_customer = getattr(invoice, 'customer', None)
+    if waba_group_id:
+        groups = list(WABAGroup.objects.filter(pk=waba_group_id, is_active=True))
+    else:
+        groups = resolve_customer_groups_for_tag(party_customer, INVOICE_TAGS, flag_field='notify_on_invoice')
+    if not groups:
+        return []
+
+    total = len(pages)
+    cust_name = party_customer.name if party_customer else (getattr(invoice, 'customer_name', '') or 'Customer')
+    base_caption = (
+        f'🧾 *Invoice #{invoice.invoice_number} — Manish Traders*\n'
+        f'👤 Customer: *{cust_name}*\n'
+        f'💵 Invoice Amount: *Rs. {Decimal(str(invoice.total)):,.2f}*'
+    )
+    logs: list[WABADispatchLog] = []
+    for grp in groups:
+        for idx, png_bytes in enumerate(pages, start=1):
+            caption = base_caption if idx == 1 else f'🧾 Invoice #{invoice.invoice_number} — page {idx} of {total}'
+            if idx == 1 and total > 1:
+                caption += f'\n📄 Page 1 of {total}'
+            logs.append(
+                dispatch_to_intraflow(
+                    event_type=WABADispatchLog.EVENT_POS_INVOICE,
+                    waba_group=grp,
+                    message_text=caption,
+                    dedupe_key=f'posinv:{invoice.id}:grp:{grp.id}:p{idx}',
+                    customer=party_customer,
+                    fallback_phone=(party_customer.phone if party_customer else '') or '',
+                    image_png_bytes=png_bytes,
+                    image_filename=f'invoice-{invoice.invoice_number}-p{idx}.png',
+                    dry_run=dry_run,
+                    force=force,
+                )
+            )
     return logs
