@@ -977,9 +977,20 @@ export default function Customers() {
         <Modal
           isOpen={!!wabaModalCustomer}
           onClose={() => { setWabaModalCustomer(null); setShowNewWabaGroup(false); }}
-          title={`WhatsApp Groups (WABA) — ${wabaModalCustomer.name}`}
+          title={`WhatsApp Groups — ${wabaModalCustomer.name}`}
           size="lg"
         >
+          {(() => {
+            const TAG_OPTIONS = [
+              { value: 'credit_invoice', label: 'Bills & Ledger' },
+              { value: 'attendance_checkin', label: 'Attendance Check-In' },
+              { value: 'salary', label: 'Staff Salary' },
+              { value: 'mt_group', label: 'MT Group (Shop Boys / Pending)' },
+              { value: 'payment_reminder', label: 'Payment Reminders' },
+              { value: 'general', label: 'General' },
+            ];
+            const tagLabel = (t: string) => TAG_OPTIONS.find((o) => o.value === t)?.label || t;
+            return (
           <div className="space-y-5">
             {wabaModalCustomer.salary_book_employee_code && (
               <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900 flex items-center justify-between">
@@ -998,11 +1009,11 @@ export default function Customers() {
 
             <div>
               <h4 className="text-sm font-semibold text-gray-900 mb-2">
-                Linked WhatsApp Groups ({(wabaModalCustomer.waba_group_links || []).length})
+                Linked Groups ({(wabaModalCustomer.waba_group_links || []).length})
               </h4>
               {(!wabaModalCustomer.waba_group_links || wabaModalCustomer.waba_group_links.length === 0) ? (
                 <p className="text-xs text-gray-500 rounded-lg border border-gray-200 bg-gray-50 p-3">
-                  No WhatsApp groups linked to this customer yet. Link or create one below.
+                  No WhatsApp groups linked yet. Choose or create one below.
                 </p>
               ) : (
                 <div className="divide-y divide-gray-100 rounded-lg border border-gray-200">
@@ -1011,22 +1022,13 @@ export default function Customers() {
                       <div className="space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-semibold text-gray-900">{lnk.name}</span>
-                          <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700 border border-blue-200">
-                            tag: {lnk.tag}
+                          <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-medium text-blue-700 border border-blue-200">
+                            {tagLabel(lnk.tag)}
                           </span>
                           {lnk.is_active === false && (
                             <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-600 border border-gray-300">
                               Paused
                             </span>
-                          )}
-                          {lnk.notify_on_checkin && (
-                            <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">Check-in</span>
-                          )}
-                          {lnk.notify_on_invoice && (
-                            <span className="rounded-full bg-purple-50 px-2 py-0.5 text-[11px] font-medium text-purple-700">Invoice Photo</span>
-                          )}
-                          {lnk.notify_on_reminder && (
-                            <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">Reminder</span>
                           )}
                         </div>
                         {lnk.group_link && (
@@ -1053,7 +1055,7 @@ export default function Customers() {
                           }
                           disabled={linkWabaMutation.isPending}
                         >
-                          {lnk.is_active === false ? 'Enable' : 'Pause'}
+                          {lnk.is_active === false ? 'Resume' : 'Pause'}
                         </Button>
                         <Button
                           type="button"
@@ -1062,7 +1064,7 @@ export default function Customers() {
                           onClick={() => unlinkWabaMutation.mutate(lnk.id)}
                           disabled={unlinkWabaMutation.isPending}
                         >
-                          Unlink
+                          Remove
                         </Button>
                       </div>
                     </div>
@@ -1073,13 +1075,15 @@ export default function Customers() {
 
             <div className="rounded-lg border border-gray-200 bg-gray-50/70 p-4 space-y-3">
               <div className="flex items-center justify-between">
-                <h4 className="text-sm font-semibold text-gray-900">Link a WABA Group</h4>
+                <h4 className="text-sm font-semibold text-gray-900">
+                  {showNewWabaGroup ? 'Create New WhatsApp Group' : 'Link a WhatsApp Group'}
+                </h4>
                 <button
                   type="button"
                   onClick={() => setShowNewWabaGroup((v) => !v)}
                   className="text-xs font-semibold text-blue-600 hover:underline"
                 >
-                  {showNewWabaGroup ? 'Use Existing Group' : '+ Create New WhatsApp Group'}
+                  {showNewWabaGroup ? '← Choose Existing Group' : '+ Create New Group'}
                 </button>
               </div>
 
@@ -1090,70 +1094,63 @@ export default function Customers() {
                       label="Group Name *"
                       value={newWabaGroup.name}
                       onChange={(e) => setNewWabaGroup({ ...newWabaGroup, name: e.target.value })}
-                      placeholder="e.g. MT Staff Attendance"
+                      placeholder="e.g. Bills Lucky Asta"
                     />
                     <Input
-                      label="WhatsApp Group Link"
+                      label="WhatsApp Invite Link"
                       value={newWabaGroup.group_link}
                       onChange={(e) => setNewWabaGroup({ ...newWabaGroup, group_link: e.target.value })}
                       placeholder="https://chat.whatsapp.com/..."
                     />
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <Input
-                      label="Group JID / ID (optional)"
-                      value={newWabaGroup.group_jid}
-                      onChange={(e) => setNewWabaGroup({ ...newWabaGroup, group_jid: e.target.value })}
-                      placeholder="120363...@g.us"
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
                     <Select
-                      label="Primary Tag"
+                      label="Purpose"
                       value={newWabaGroup.tag}
                       onChange={(e) => setNewWabaGroup({ ...newWabaGroup, tag: e.target.value })}
                     >
-                      <option value="attendance_checkin">attendance_checkin</option>
-                      <option value="credit_invoice">credit_invoice</option>
-                      <option value="payment_reminder">payment_reminder</option>
-                      <option value="mt_group">mt_group</option>
-                      <option value="salary">salary</option>
-                      <option value="general">general</option>
+                      {TAG_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
                     </Select>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={!newWabaGroup.name.trim() || createAndLinkWabaGroupMutation.isPending}
+                      onClick={() => createAndLinkWabaGroupMutation.mutate()}
+                    >
+                      {createAndLinkWabaGroupMutation.isPending ? 'Saving…' : 'Create & Link'}
+                    </Button>
                   </div>
-                  <label className="flex items-center gap-2 text-xs text-gray-700">
-                    <input
-                      type="checkbox"
-                      checked={newWabaGroup.auto_send_attendance}
-                      onChange={(e) => setNewWabaGroup({ ...newWabaGroup, auto_send_attendance: e.target.checked })}
-                      className="rounded border-gray-300"
-                    />
-                    Auto-send all attendance check-in/out events to this group
-                  </label>
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={!newWabaGroup.name.trim() || createAndLinkWabaGroupMutation.isPending}
-                    onClick={() => createAndLinkWabaGroupMutation.mutate()}
-                  >
-                    {createAndLinkWabaGroupMutation.isPending ? 'Saving…' : 'Create & Link Group'}
-                  </Button>
                 </div>
               ) : (
                 <div className="space-y-3">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <Select
-                      label="Select WABA Group"
+                      label="WhatsApp Group"
                       value={selectedWabaGroupId}
-                      onChange={(e) => setSelectedWabaGroupId(e.target.value)}
+                      onChange={(e) => {
+                        const gid = e.target.value;
+                        setSelectedWabaGroupId(gid);
+                        const grp = wabaGroupsList.find((g: any) => String(g.id) === gid);
+                        if (grp?.tag) {
+                          const val = grp.tag;
+                          setWabaLinkTag(val);
+                          setNotifyCheckin(val === 'attendance_checkin' || val === 'mt_group' || val === 'salary');
+                          setNotifyInvoice(val === 'credit_invoice' || val === 'mt_group');
+                          setNotifyReminder(val === 'payment_reminder');
+                        }
+                      }}
                     >
                       <option value="">Choose a group…</option>
                       {wabaGroupsList.map((g: any) => (
                         <option key={g.id} value={g.id}>
-                          {g.name} [{g.tag}]
+                          {g.name} ({tagLabel(g.tag)})
                         </option>
                       ))}
                     </Select>
                     <Select
-                      label="Routing Tag"
+                      label="Purpose"
                       value={wabaLinkTag}
                       onChange={(e) => {
                         const val = e.target.value;
@@ -1163,27 +1160,10 @@ export default function Customers() {
                         setNotifyReminder(val === 'payment_reminder');
                       }}
                     >
-                      <option value="attendance_checkin">attendance_checkin</option>
-                      <option value="credit_invoice">credit_invoice</option>
-                      <option value="payment_reminder">payment_reminder</option>
-                      <option value="mt_group">mt_group</option>
-                      <option value="salary">salary</option>
-                      <option value="general">general</option>
+                      {TAG_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
                     </Select>
-                  </div>
-                  <div className="flex flex-wrap gap-4 text-xs text-gray-700">
-                    <label className="flex items-center gap-1.5">
-                      <input type="checkbox" checked={notifyCheckin} onChange={(e) => setNotifyCheckin(e.target.checked)} />
-                      Notify on Check-In
-                    </label>
-                    <label className="flex items-center gap-1.5">
-                      <input type="checkbox" checked={notifyInvoice} onChange={(e) => setNotifyInvoice(e.target.checked)} />
-                      Send Credit Invoice Photo
-                    </label>
-                    <label className="flex items-center gap-1.5">
-                      <input type="checkbox" checked={notifyReminder} onChange={(e) => setNotifyReminder(e.target.checked)} />
-                      Send Payment Reminders
-                    </label>
                   </div>
                   <Button
                     type="button"
@@ -1206,6 +1186,8 @@ export default function Customers() {
               )}
             </div>
           </div>
+            );
+          })()}
         </Modal>
       )}
     </div>
