@@ -29,6 +29,7 @@ from .serializers import (
 from .services import (
     build_and_dispatch_stock_updates,
     build_stock_message_for_filter,
+    check_group_membership_via_intraflow,
     count_invoice_photo_targets,
     dispatch_credit_invoice_image,
     dispatch_credit_ledger_images,
@@ -73,9 +74,34 @@ def waba_group_list_create(request):
     serializer.is_valid(raise_exception=True)
     grp = serializer.save()
     _apply_catalog_links(grp, data)
+    if grp.group_link and not grp.group_jid:
+        check_res = check_group_membership_via_intraflow(grp.group_link, grp.name)
+        if check_res.get('is_member') and check_res.get('group_jid'):
+            grp.group_jid = str(check_res['group_jid']).strip()
+            grp.save(update_fields=['group_jid', 'updated_at'])
     return Response(
         WABAGroupSerializer(grp).data,
         status=status.HTTP_200_OK if existing else status.HTTP_201_CREATED,
+    )
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def waba_group_check_membership_view(request, pk: int):
+    """Check if our WhatsApp session is already added to this group and extract its @g.us JID."""
+    grp = get_object_or_404(WABAGroup, pk=pk)
+    res = check_group_membership_via_intraflow(grp.group_link, grp.name)
+    if res.get('is_member') and res.get('group_jid'):
+        grp.group_jid = str(res['group_jid']).strip()
+        grp.save(update_fields=['group_jid', 'updated_at'])
+    return Response(
+        {
+            'waba_group_id': grp.id,
+            'is_member': bool(res.get('is_member')),
+            'group_jid': grp.group_jid,
+            'group_name': res.get('group_name') or grp.name,
+            'message': res.get('message') or '',
+        }
     )
 
 

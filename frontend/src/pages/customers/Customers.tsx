@@ -165,12 +165,17 @@ export default function Customers() {
       }
       return createdGrp;
     },
-    onSuccess: async () => {
+    onSuccess: async (createdGrp: any) => {
       await queryClient.invalidateQueries({ queryKey: ['waba-groups'] });
       await queryClient.invalidateQueries({ queryKey: ['customers'] });
+      const hadLink = Boolean(newWabaGroup.group_link.trim());
       setShowNewWabaGroup(false);
-      setNewWabaGroup({ name: '', group_link: '', group_jid: '', tag: 'attendance_checkin', auto_send_attendance: false });
-      toast('WhatsApp group created & linked', 'success');
+      setNewWabaGroup({ name: '', group_link: '', group_jid: '', tag: 'credit_invoice', auto_send_attendance: false });
+      if (hadLink && !createdGrp?.group_jid) {
+        toast('Group linked, but our WhatsApp number is not added to this group yet. Please add our number to the group.', 'error');
+      } else {
+        toast('WhatsApp group created & verified', 'success');
+      }
       if (wabaModalCustomer) {
         const fresh = await customersApi.get(wabaModalCustomer.id);
         setWabaModalCustomer(fresh.data);
@@ -1025,6 +1030,18 @@ export default function Customers() {
                           <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-medium text-blue-700 border border-blue-200">
                             {tagLabel(lnk.tag)}
                           </span>
+                          {lnk.group_jid ? (
+                            <span
+                              className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 border border-emerald-200"
+                              title={lnk.group_jid}
+                            >
+                              ID Verified
+                            </span>
+                          ) : (
+                            <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 border border-amber-200">
+                              Number Not Added
+                            </span>
+                          )}
                           {lnk.is_active === false && (
                             <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-600 border border-gray-300">
                               Paused
@@ -1038,6 +1055,31 @@ export default function Customers() {
                         )}
                       </div>
                       <div className="flex items-center gap-2">
+                        {!lnk.group_jid && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={async () => {
+                              try {
+                                const res = await wabaApi.groups.checkMembership(lnk.waba_group_id);
+                                if (res.data?.is_member && res.data?.group_jid) {
+                                  toast(`Verified! Group ID extracted: ${res.data.group_jid}`, 'success');
+                                  await queryClient.invalidateQueries({ queryKey: ['customers'] });
+                                  await queryClient.invalidateQueries({ queryKey: ['waba-groups'] });
+                                  const fresh = await customersApi.get(wabaModalCustomer.id);
+                                  setWabaModalCustomer(fresh.data);
+                                } else {
+                                  toast(res.data?.message || 'Our WhatsApp number is not added to this group yet.', 'error');
+                                }
+                              } catch (e: any) {
+                                toast(e?.response?.data?.detail || 'Could not check group membership', 'error');
+                              }
+                            }}
+                          >
+                            Verify Group
+                          </Button>
+                        )}
                         <Button
                           type="button"
                           variant="outline"

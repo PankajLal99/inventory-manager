@@ -637,6 +637,7 @@ export const wabaApi = {
     create: (data: any) => api.post('/waba/groups/', data),
     update: (id: number, data: any) => api.patch(`/waba/groups/${id}/`, data),
     delete: (id: number) => api.delete(`/waba/groups/${id}/`),
+    checkMembership: (id: number) => api.post(`/waba/groups/${id}/check-membership/`),
   },
   customerLinks: {
     list: (params?: { customer_id?: number; waba_group_id?: number; tag?: string }) =>

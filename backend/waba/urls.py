@@ -4,6 +4,7 @@ from . import views
 urlpatterns = [
     path('groups/', views.waba_group_list_create, name='waba-group-list-create'),
     path('groups/<int:pk>/', views.waba_group_detail, name='waba-group-detail'),
+    path('groups/<int:pk>/check-membership/', views.waba_group_check_membership_view, name='waba-group-check-membership'),
     path('customer-groups/', views.customer_waba_group_links, name='waba-customer-groups'),
     path('catalog-links/', views.link_catalog_to_waba_group, name='waba-catalog-links'),
     path('sync-mt-employees/', views.sync_mt_employees_view, name='waba-sync-mt-employees'),

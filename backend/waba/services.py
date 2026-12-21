@@ -333,6 +333,30 @@ REMINDER_TAGS = {'payment_reminder', 'reminder', 'collection', 'payment', 'ledge
 STOCK_TAGS = {'stock', 'stock_update', 'morning_stock', 'catalog'}
 
 
+def check_group_membership_via_intraflow(group_link: str = '', group_name: str = '') -> dict[str, Any]:
+    """Ask IntraFlow if our WhatsApp session is already a member of the group and extract its @g.us JID."""
+    base_url, pat = _intraflow_config()
+    headers = {'Content-Type': 'application/json', 'Accept': 'application/json'}
+    if pat:
+        headers['Authorization'] = f'Bearer {pat}'
+    req = urllib.request.Request(
+        f'{base_url}/api/v1/whatsapp/groups/check-invite',
+        data=json.dumps({'group_link': group_link or '', 'group_name': group_name or ''}).encode('utf-8'),
+        headers=headers,
+        method='POST',
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return json.loads(resp.read().decode('utf-8') or '{}')
+    except Exception as exc:
+        return {
+            'is_member': False,
+            'group_jid': '',
+            'group_name': group_name,
+            'message': f'Could not reach IntraFlow to check group membership: {exc}',
+        }
+
+
 def resolve_customer_groups_for_tag(customer, accepted_tags: set[str], flag_field: str | None = None) -> list[WABAGroup]:
     """Return active WABAGroups linked to `customer` matching `accepted_tags` or boolean `flag_field`."""
     if not customer:
