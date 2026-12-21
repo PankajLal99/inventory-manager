@@ -328,7 +328,7 @@ def dispatch_to_intraflow(
 ATTENDANCE_TAGS = {'attendance', 'checkin', 'check_in', 'attendance_checkin', 'mt_attendance', 'mt_group', 'salary'}
 SALARY_TAGS = {'salary'}
 MT_GROUP_TAGS = {'mt_group'}
-INVOICE_TAGS = {'credit_invoice', 'invoice', 'bill', 'billing', 'ledger', 'mt_group'}
+INVOICE_TAGS = {'credit_invoice', 'invoice', 'bill', 'billing', 'ledger'}
 REMINDER_TAGS = {'payment_reminder', 'reminder', 'collection', 'payment', 'ledger'}
 STOCK_TAGS = {'stock', 'stock_update', 'morning_stock', 'catalog'}
 
@@ -664,7 +664,9 @@ def dispatch_credit_invoice_image(
     if waba_group_id:
         groups = list(WABAGroup.objects.filter(pk=waba_group_id, is_active=True))
     else:
-        groups = resolve_customer_groups_for_tag(party_customer, INVOICE_TAGS, flag_field='notify_on_invoice')
+        groups = resolve_customer_groups_for_tag(party_customer, INVOICE_TAGS)
+        if not groups:
+            groups = resolve_customer_groups_for_tag(party_customer, MT_GROUP_TAGS, flag_field='notify_on_invoice')
 
     if not groups:
         return []
@@ -801,7 +803,9 @@ def dispatch_pos_invoice_images(
     if waba_group_id:
         groups = list(WABAGroup.objects.filter(pk=waba_group_id, is_active=True))
     else:
-        groups = resolve_customer_groups_for_tag(party_customer, INVOICE_TAGS, flag_field='notify_on_invoice')
+        groups = resolve_customer_groups_for_tag(party_customer, INVOICE_TAGS)
+        if not groups:
+            groups = resolve_customer_groups_for_tag(party_customer, MT_GROUP_TAGS, flag_field='notify_on_invoice')
     if not groups:
         return []
 
