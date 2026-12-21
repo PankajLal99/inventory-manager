@@ -249,9 +249,21 @@ def dispatch_to_intraflow(
     recipient = ''
     if waba_group:
         recipient = (waba_group.group_jid or waba_group.group_link or '').strip()
-    if not recipient and fallback_phone:
-        digits = normalize_indian_phone(fallback_phone)
-        recipient = f'91{digits}' if digits else fallback_phone
+    if not waba_group or not recipient:
+        return WABADispatchLog.objects.create(
+            event_type=event_type,
+            dedupe_key=dedupe_key,
+            waba_group=waba_group,
+            customer=customer,
+            employee=employee,
+            credit_invoice=credit_invoice,
+            payment_reminder=payment_reminder,
+            recipient='',
+            message_text=message_text,
+            has_image=bool(image_png_bytes),
+            status='skipped',
+            provider_response={'reason': 'group_only_no_1to1_fallback'},
+        )
 
     log_row = WABADispatchLog.objects.create(
         event_type=event_type,
@@ -278,7 +290,7 @@ def dispatch_to_intraflow(
         'group_jid': (waba_group.group_jid if waba_group else '') or '',
         'group_link': (waba_group.group_link if waba_group else '') or '',
         'tag': (waba_group.tag if waba_group else '') or event_type,
-        'fallback_phone': fallback_phone or '',
+        'fallback_phone': '',
         'message': message_text,
     }
     if image_png_bytes:
@@ -416,7 +428,7 @@ def notify_attendance_event(
             dedupe_key=dedupe,
             customer=customer,
             employee=employee,
-            fallback_phone=employee.mobile,
+            fallback_phone='',
             dry_run=dry_run,
             force=force,
         )
@@ -565,9 +577,10 @@ def dispatch_payment_reminder(reminder, *, dry_run: bool = False, force: bool = 
         f'Kindly arrange payment at your earliest convenience or reply with payment confirmation. Thank you!'
     )
     logs: list[WABADispatchLog] = []
-    targets = groups or [None]
-    for grp in targets:
-        dedupe = f'rem:{reminder.id}:{date.today().isoformat()}:grp:{grp.id if grp else "direct"}'
+    if not groups:
+        return []
+    for grp in groups:
+        dedupe = f'rem:{reminder.id}:{date.today().isoformat()}:grp:{grp.id}'
         log_row = dispatch_to_intraflow(
             event_type=WABADispatchLog.EVENT_REMINDER,
             waba_group=grp,
@@ -575,7 +588,7 @@ def dispatch_payment_reminder(reminder, *, dry_run: bool = False, force: bool = 
             dedupe_key=dedupe,
             customer=customer,
             payment_reminder=reminder,
-            fallback_phone=customer.phone or '',
+            fallback_phone='',
             dry_run=dry_run,
             force=force,
         )
