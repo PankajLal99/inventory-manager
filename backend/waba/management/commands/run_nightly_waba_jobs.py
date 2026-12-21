@@ -25,6 +25,15 @@ from backend.waba.services import (
 )
 
 
+WHOLESALE_PENDING_USERNAMES = {'wholesale', 'wholesale1', 'wholesale2'}
+
+
+def _is_wholesale_pending_creator(user) -> bool:
+    if not user:
+        return False
+    return (getattr(user, 'username', '') or '').strip().lower() in WHOLESALE_PENDING_USERNAMES
+
+
 def _day_bounds(target_date):
     tz = timezone.get_current_timezone()
     start = timezone.make_aware(datetime.combine(target_date, time.min), tz)
@@ -101,26 +110,34 @@ class Command(BaseCommand):
         start_dt, end_dt = _day_bounds(target_date)
         date_str = target_date.isoformat()
 
-        # 1. Convert unattended zero-rate carts from target_date into pending invoices
+        # 1. Convert unattended zero-rate carts from target_date into pending invoices (wholesale/wholesale2 only)
         converted = 0
-        carts = Cart.objects.filter(
-            status__in=['active', 'held'],
-            customer__isnull=False,
-            created_at__range=(start_dt, end_dt),
-        ).prefetch_related('items')
+        carts = (
+            Cart.objects.filter(
+                status__in=['active', 'held'],
+                customer__isnull=False,
+                created_at__range=(start_dt, end_dt),
+            )
+            .select_related('created_by')
+            .prefetch_related('items')
+        )
         for cart in carts:
+            if not _is_wholesale_pending_creator(cart.created_by):
+                continue
             if _convert_unattended_cart_to_pending(cart):
                 converted += 1
 
-        # 2. Dispatch quantity-only PNGs for today's pending invoices not yet sent to mt_group
+        # 2. Dispatch quantity-only PNGs for today's pending invoices not yet sent to mt_group (wholesale/wholesale2 only)
         pending_sent = 0
         pending_invoices = (
             Invoice.objects.filter(invoice_type='pending', created_at__range=(start_dt, end_dt))
             .exclude(status='void')
-            .select_related('customer', 'store')
+            .select_related('customer', 'store', 'created_by')
             .prefetch_related('items__product__brand')
         )
         for inv in pending_invoices:
+            if not _is_wholesale_pending_creator(inv.created_by):
+                continue
             already_sent = WABADispatchLog.objects.filter(
                 event_type=WABADispatchLog.EVENT_POS_PENDING,
                 dedupe_key__startswith=f'pospending:{inv.id}:{date_str}:',
