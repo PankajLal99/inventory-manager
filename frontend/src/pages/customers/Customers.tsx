@@ -158,7 +158,7 @@ export default function Customers() {
           customer_id: wabaModalCustomer.id,
           waba_group_id: createdGrp.id,
           tag: newWabaGroup.tag,
-          notify_on_checkin: newWabaGroup.tag === 'attendance_checkin' || newWabaGroup.tag === 'mt_group',
+          notify_on_checkin: newWabaGroup.tag === 'attendance_checkin' || newWabaGroup.tag === 'mt_group' || newWabaGroup.tag === 'salary',
           notify_on_invoice: newWabaGroup.tag === 'credit_invoice',
           notify_on_reminder: newWabaGroup.tag === 'payment_reminder',
         });
@@ -1115,6 +1115,7 @@ export default function Customers() {
                       <option value="credit_invoice">credit_invoice</option>
                       <option value="payment_reminder">payment_reminder</option>
                       <option value="mt_group">mt_group</option>
+                      <option value="salary">salary</option>
                       <option value="general">general</option>
                     </Select>
                   </div>
@@ -1157,7 +1158,7 @@ export default function Customers() {
                       onChange={(e) => {
                         const val = e.target.value;
                         setWabaLinkTag(val);
-                        setNotifyCheckin(val === 'attendance_checkin' || val === 'mt_group');
+                        setNotifyCheckin(val === 'attendance_checkin' || val === 'mt_group' || val === 'salary');
                         setNotifyInvoice(val === 'credit_invoice');
                         setNotifyReminder(val === 'payment_reminder');
                       }}
@@ -1166,6 +1167,7 @@ export default function Customers() {
                       <option value="credit_invoice">credit_invoice</option>
                       <option value="payment_reminder">payment_reminder</option>
                       <option value="mt_group">mt_group</option>
+                      <option value="salary">salary</option>
                       <option value="general">general</option>
                     </Select>
                   </div>

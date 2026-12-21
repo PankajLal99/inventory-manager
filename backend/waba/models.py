@@ -11,6 +11,7 @@ class WABAGroup(models.Model):
     TAG_INVOICE = 'credit_invoice'
     TAG_REMINDER = 'payment_reminder'
     TAG_MT_GROUP = 'mt_group'
+    TAG_SALARY = 'salary'
 
     name = models.CharField(max_length=200)
     group_link = models.URLField(
