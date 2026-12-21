@@ -124,7 +124,12 @@ class Command(BaseCommand):
         for cart in carts:
             if not _is_wholesale_pending_creator(cart.created_by):
                 continue
-            if _convert_unattended_cart_to_pending(cart):
+            items = list(cart.items.all())
+            if not items or any(Decimal(str(it.unit_price or 0)) > 0 or Decimal(str(it.manual_unit_price or 0)) > 0 for it in items):
+                continue
+            if dry_run:
+                converted += 1
+            elif _convert_unattended_cart_to_pending(cart):
                 converted += 1
 
         # 2. Dispatch quantity-only PNGs for today's pending invoices not yet sent to mt_group (wholesale/wholesale2 only)
