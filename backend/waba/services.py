@@ -310,7 +310,11 @@ def dispatch_to_intraflow(
     try:
         with urllib.request.urlopen(req, timeout=45) as resp:
             resp_body = json.loads(resp.read().decode('utf-8') or '{}')
-            log_row.status = str(resp_body.get('status') or 'sent')
+            inner = resp_body.get('provider_response') if isinstance(resp_body.get('provider_response'), dict) else {}
+            if inner.get('queued') is False or inner.get('openwa_note'):
+                log_row.status = 'skipped' if 'not in group' in str(inner.get('openwa_note') or '') else 'failed'
+            else:
+                log_row.status = str(resp_body.get('status') or 'sent')
             log_row.provider_response = resp_body
             log_row.save(update_fields=['status', 'provider_response'])
     except urllib.error.HTTPError as exc:
@@ -831,7 +835,18 @@ def dispatch_pos_invoice_images(
         if not groups:
             groups = resolve_customer_groups_for_tag(party_customer, MT_GROUP_TAGS, flag_field='notify_on_invoice')
     if not groups:
-        return []
+        return [
+            WABADispatchLog.objects.create(
+                event_type=WABADispatchLog.EVENT_POS_INVOICE,
+                dedupe_key=f'posinv:{invoice.id}:skipped:no_group',
+                customer=party_customer,
+                recipient='',
+                message_text='',
+                has_image=bool(pages),
+                status='skipped',
+                provider_response={'reason': 'no_active_credit_invoice_or_mt_group', 'invoice_number': invoice.invoice_number},
+            )
+        ]
 
     total = len(pages)
     cust_name = party_customer.name if party_customer else (getattr(invoice, 'customer_name', '') or 'Customer')
@@ -884,7 +899,18 @@ def dispatch_pos_pending_images(
     else:
         groups = resolve_global_mt_groups()
     if not groups:
-        return []
+        return [
+            WABADispatchLog.objects.create(
+                event_type=WABADispatchLog.EVENT_POS_PENDING,
+                dedupe_key=f'pospending:{invoice.id}:skipped:no_mt_group',
+                customer=party_customer,
+                recipient='',
+                message_text='',
+                has_image=bool(pages),
+                status='skipped',
+                provider_response={'reason': 'no_active_global_mt_group', 'invoice_number': invoice.invoice_number},
+            )
+        ]
 
     today_str = timezone.localdate().isoformat()
     logs: list[WABADispatchLog] = []

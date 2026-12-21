@@ -697,10 +697,29 @@ def pos_invoice_auto_dispatch_view(request, invoice_id: int):
 
     if is_replacement and not replacement_enabled:
         pages = []
-        logs = []
+        logs = [
+            WABADispatchLog.objects.create(
+                event_type=WABADispatchLog.EVENT_POS_INVOICE,
+                dedupe_key=f'posinv:{invoice.id}:skipped:replacement_disabled',
+                customer=invoice.customer,
+                status='skipped',
+                provider_response={'reason': 'replacement_pos_disabled_in_waba_config', 'invoice_number': invoice.invoice_number},
+            )
+        ]
     elif is_pending and (is_wholesale_pending_user or is_replacement):
         pages = render_pos_invoice_pngs(invoice, quantity_only=True)
         logs = dispatch_pos_pending_images(invoice, pages=pages, dry_run=dry_run, force=force)
+    elif is_pending and not is_wholesale_pending_user:
+        pages = []
+        logs = [
+            WABADispatchLog.objects.create(
+                event_type=WABADispatchLog.EVENT_POS_PENDING,
+                dedupe_key=f'pospending:{invoice.id}:skipped:non_wholesale',
+                customer=invoice.customer,
+                status='skipped',
+                provider_response={'reason': 'pending_restricted_to_wholesale_users', 'created_by': creator_username, 'invoice_number': invoice.invoice_number},
+            )
+        ]
     elif str(invoice.invoice_type or '').lower() == 'credit' or str(invoice.status or '').lower() == 'credit' or is_replacement:
         pages = render_pos_invoice_pngs(invoice, quantity_only=False)
         logs = dispatch_pos_invoice_images(invoice, pages=pages, include_caption=False, dry_run=dry_run, force=force)
