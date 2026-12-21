@@ -5000,6 +5000,9 @@ def invoice_reopen_in_pos(request, pk):
     from backend.parties.models import LedgerEntry
     from backend.catalog.models import Barcode
 
+    if not _user_in_admin_group(request.user):
+        return Response({'error': 'Only Admin users can reopen invoices in POS'}, status=status.HTTP_403_FORBIDDEN)
+
     with transaction.atomic():
         invoice = get_object_or_404(
             Invoice.objects.select_for_update().select_related('customer', 'store', 'cart'),

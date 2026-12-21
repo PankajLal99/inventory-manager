@@ -995,7 +995,7 @@ export default function Invoices() {
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center gap-1.5">
-                        {invoice.status !== 'void' && invoice.invoice_type !== 'defective' && !invoice.is_replacement_return && !invoice.repair && (
+                        {groupContainsAdmin && invoice.status !== 'void' && invoice.invoice_type !== 'defective' && !invoice.is_replacement_return && !invoice.repair && (
                           <Button
                             variant="outline"
                             size="sm"
@@ -1122,7 +1122,7 @@ export default function Invoices() {
                             {invoice.invoice_number}
                           </span>
                         </div>
-                        {invoice.status !== 'void' && invoice.invoice_type !== 'defective' && !invoice.is_replacement_return && !invoice.repair && (
+                        {groupContainsAdmin && invoice.status !== 'void' && invoice.invoice_type !== 'defective' && !invoice.is_replacement_return && !invoice.repair && (
                           <Button
                             variant="outline"
                             size="sm"
