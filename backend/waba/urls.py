@@ -16,5 +16,7 @@ urlpatterns = [
     path('credit-invoices/<int:invoice_id>/send-to-group/', views.credit_invoice_send_to_group_view, name='waba-credit-invoice-send'),
     path('credit-ledger/<int:customer_id>/photo/', views.credit_ledger_photo_view, name='waba-credit-ledger-photo'),
     path('invoices/<int:invoice_id>/photo/', views.pos_invoice_photo_view, name='waba-pos-invoice-photo'),
+    path('invoices/<int:invoice_id>/auto-dispatch/', views.pos_invoice_auto_dispatch_view, name='waba-pos-invoice-auto-dispatch'),
+    path('payments/send-to-bills-group/', views.payment_send_ledger_to_bills_group_view, name='waba-payment-send-ledger'),
     path('logs/', views.waba_dispatch_logs_view, name='waba-dispatch-logs'),
 ]

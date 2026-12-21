@@ -204,7 +204,19 @@ export default function Repairs() {
   const [editForm, setEditForm] = useState({ contact_no: '', model_name: '', description: '', booking_amount: '', delivery_date: '' });
   const [editingCustomerInvoice, setEditingCustomerInvoice] = useState<RepairInvoice | null>(null);
   const [customerEditForm, setCustomerEditForm] = useState({ name: '', phone: '' });
+  const [customerSearch, setCustomerSearch] = useState('');
+  const [selectedExistingCustomerId, setSelectedExistingCustomerId] = useState<number | null>(null);
   const [syncRepairContactNo, setSyncRepairContactNo] = useState(true);
+
+  const { data: customerListData } = useQuery({
+    queryKey: ['repair-customer-picker', customerSearch],
+    queryFn: async () => {
+      const res = await customersApi.list({ search: customerSearch.trim() || undefined, limit: 25 });
+      const rows = res.data?.results || res.data || [];
+      return Array.isArray(rows) ? rows : [];
+    },
+    enabled: Boolean(editingCustomerInvoice),
+  });
   // Regenerate barcode: which invoice is currently regenerating (for min 5s loading)
   const [regeneratingInvoiceId, setRegeneratingInvoiceId] = useState<number | null>(null);
   const [regenerateStartedAt, setRegenerateStartedAt] = useState<number>(0);
@@ -538,14 +550,20 @@ export default function Repairs() {
       name,
       phone,
       syncContact,
+      targetCustomerId,
     }: {
       invoice: RepairInvoice;
       name: string;
       phone: string;
       syncContact: boolean;
+      targetCustomerId: number | null;
     }) => {
-      if (!invoice.customer) {
-        throw new Error('No registered customer linked to this repair');
+      let resolvedCustomerId = targetCustomerId || invoice.customer;
+      if (!resolvedCustomerId) {
+        throw new Error('No registered customer selected or linked to this repair');
+      }
+      if (targetCustomerId && targetCustomerId !== invoice.customer) {
+        await posApi.invoices.update(invoice.id, { customer: targetCustomerId });
       }
       const customerPayload: Record<string, any> = { name };
       if (phone) {
@@ -553,7 +571,7 @@ export default function Repairs() {
       } else {
         customerPayload.phone = null;
       }
-      await customersApi.update(invoice.customer, customerPayload);
+      await customersApi.update(resolvedCustomerId, customerPayload);
       if (syncContact && invoice.repair) {
         await posApi.repair.update(invoice.id, {
           contact_no: phone,
@@ -596,6 +614,8 @@ export default function Repairs() {
   const openEditCustomerModal = (invoice: RepairInvoice, e: React.MouseEvent) => {
     e.stopPropagation();
     setEditingCustomerInvoice(invoice);
+    setSelectedExistingCustomerId(invoice.customer || null);
+    setCustomerSearch('');
     setCustomerEditForm({
       name: invoice.customer_name || '',
       phone: invoice.customer_phone || invoice.repair?.contact_no || '',
@@ -1762,6 +1782,7 @@ export default function Repairs() {
                   ? normalizeMobileNumber(customerEditForm.phone)
                   : '',
                 syncContact: syncRepairContactNo,
+                targetCustomerId: selectedExistingCustomerId,
               });
             }}
             className="space-y-4"
@@ -1769,6 +1790,43 @@ export default function Repairs() {
             <p className="text-sm text-gray-600">
               Invoice <span className="font-mono font-semibold">{editingCustomerInvoice.invoice_number}</span>
             </p>
+            <div className="space-y-2 rounded-lg border border-gray-200 bg-gray-50 p-3">
+              <label className="block text-xs font-semibold text-gray-700">
+                Select Existing Customer (for Credit Ledger)
+              </label>
+              <Input
+                value={customerSearch}
+                onChange={(e) => setCustomerSearch(e.target.value)}
+                placeholder="Search customer by name or mobile..."
+              />
+              <div className="max-h-36 overflow-y-auto divide-y divide-gray-200 rounded border border-gray-200 bg-white">
+                {(customerListData || []).map((c: any) => {
+                  const isSelected = selectedExistingCustomerId === c.id;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedExistingCustomerId(c.id);
+                        setCustomerEditForm({
+                          name: c.name || '',
+                          phone: c.phone || '',
+                        });
+                      }}
+                      className={`w-full text-left px-3 py-1.5 text-xs flex items-center justify-between hover:bg-blue-50 ${
+                        isSelected ? 'bg-blue-50 font-semibold text-blue-700' : 'text-gray-800'
+                      }`}
+                    >
+                      <span>{c.name}</span>
+                      <span className="text-gray-500 font-mono">{c.phone || ''}</span>
+                    </button>
+                  );
+                })}
+                {(customerListData || []).length === 0 && (
+                  <div className="px-3 py-2 text-xs text-gray-400">No matching customers</div>
+                )}
+              </div>
+            </div>
             <Input
               label="Customer Name *"
               value={customerEditForm.name}

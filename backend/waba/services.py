@@ -315,7 +315,8 @@ def dispatch_to_intraflow(
 
 ATTENDANCE_TAGS = {'attendance', 'checkin', 'check_in', 'attendance_checkin', 'mt_attendance', 'mt_group', 'salary'}
 SALARY_TAGS = {'salary'}
-INVOICE_TAGS = {'credit_invoice', 'invoice', 'bill', 'billing', 'ledger'}
+MT_GROUP_TAGS = {'mt_group'}
+INVOICE_TAGS = {'credit_invoice', 'invoice', 'bill', 'billing', 'ledger', 'mt_group'}
 REMINDER_TAGS = {'payment_reminder', 'reminder', 'collection', 'payment', 'ledger'}
 STOCK_TAGS = {'stock', 'stock_update', 'morning_stock', 'catalog'}
 
@@ -699,11 +700,21 @@ def _resolve_party_customer_for_credit_customer(cred_cust):
     return None
 
 
+def resolve_global_mt_groups() -> list[WABAGroup]:
+    """Return all active WABAGroups tagged with `mt_group` (primary or extra_tags)."""
+    groups: list[WABAGroup] = []
+    for grp in WABAGroup.objects.filter(is_active=True).order_by('id'):
+        if grp.all_tags_lower() & MT_GROUP_TAGS:
+            groups.append(grp)
+    return groups
+
+
 def dispatch_credit_ledger_images(
     credit_customer,
     *,
     pages: list[bytes],
     waba_group_id: int | None = None,
+    custom_caption: str | None = None,
     dry_run: bool = False,
     force: bool = True,
 ) -> list[WABADispatchLog]:
@@ -726,18 +737,24 @@ def dispatch_credit_ledger_images(
 
     total = len(pages)
     bal = Decimal(str(getattr(credit_customer, 'balance', 0) or 0))
-    base_caption = (
-        f'📒 *Credit Ledger Statement — Manish Traders*\n'
-        f'👤 Customer: *{credit_customer.name}*\n'
-        f'💰 Current Balance: *Rs. {bal:,.2f}*'
-    )
+    if custom_caption is not None:
+        base_caption = custom_caption
+    else:
+        base_caption = (
+            f'📒 *Credit Ledger Statement — Manish Traders*\n'
+            f'👤 Customer: *{credit_customer.name}*\n'
+            f'💰 Current Balance: *Rs. {bal:,.2f}*'
+        )
     today_str = timezone.localdate().isoformat()
     logs: list[WABADispatchLog] = []
     for grp in groups:
         for idx, png_bytes in enumerate(pages, start=1):
-            caption = base_caption if idx == 1 else f'📒 Credit Ledger ({credit_customer.name}) — page {idx} of {total}'
-            if idx == 1 and total > 1:
-                caption += f'\n📄 Page 1 of {total}'
+            if custom_caption is not None:
+                caption = base_caption if idx == 1 else ''
+            else:
+                caption = base_caption if idx == 1 else f'📒 Credit Ledger ({credit_customer.name}) — page {idx} of {total}'
+                if idx == 1 and total > 1:
+                    caption += f'\n📄 Page 1 of {total}'
             logs.append(
                 dispatch_to_intraflow(
                     event_type=WABADispatchLog.EVENT_LEDGER,
@@ -760,6 +777,7 @@ def dispatch_pos_invoice_images(
     *,
     pages: list[bytes],
     waba_group_id: int | None = None,
+    include_caption: bool = False,
     dry_run: bool = False,
     force: bool = True,
 ) -> list[WABADispatchLog]:
@@ -776,17 +794,21 @@ def dispatch_pos_invoice_images(
 
     total = len(pages)
     cust_name = party_customer.name if party_customer else (getattr(invoice, 'customer_name', '') or 'Customer')
-    base_caption = (
-        f'🧾 *Invoice #{invoice.invoice_number} — Manish Traders*\n'
-        f'👤 Customer: *{cust_name}*\n'
-        f'💵 Invoice Amount: *Rs. {Decimal(str(invoice.total)):,.2f}*'
-    )
+    base_caption = ''
+    if include_caption:
+        base_caption = (
+            f'🧾 *Invoice #{invoice.invoice_number} — Manish Traders*\n'
+            f'👤 Customer: *{cust_name}*\n'
+            f'💵 Invoice Amount: *Rs. {Decimal(str(invoice.total)):,.2f}*'
+        )
     logs: list[WABADispatchLog] = []
     for grp in groups:
         for idx, png_bytes in enumerate(pages, start=1):
-            caption = base_caption if idx == 1 else f'🧾 Invoice #{invoice.invoice_number} — page {idx} of {total}'
-            if idx == 1 and total > 1:
-                caption += f'\n📄 Page 1 of {total}'
+            caption = ''
+            if include_caption:
+                caption = base_caption if idx == 1 else f'🧾 Invoice #{invoice.invoice_number} — page {idx} of {total}'
+                if idx == 1 and total > 1:
+                    caption += f'\n📄 Page 1 of {total}'
             logs.append(
                 dispatch_to_intraflow(
                     event_type=WABADispatchLog.EVENT_POS_INVOICE,
@@ -797,6 +819,46 @@ def dispatch_pos_invoice_images(
                     fallback_phone=(party_customer.phone if party_customer else '') or '',
                     image_png_bytes=png_bytes,
                     image_filename=f'invoice-{invoice.invoice_number}-p{idx}.png',
+                    dry_run=dry_run,
+                    force=force,
+                )
+            )
+    return logs
+
+
+def dispatch_pos_pending_images(
+    invoice,
+    *,
+    pages: list[bytes],
+    waba_group_id: int | None = None,
+    dry_run: bool = False,
+    force: bool = False,
+) -> list[WABADispatchLog]:
+    """Send quantity-only Pending POS Invoice PNG(s) to global `mt_group` WABAGroup(s), deduped per day."""
+    if not pages:
+        return []
+    party_customer = getattr(invoice, 'customer', None)
+    if waba_group_id:
+        groups = list(WABAGroup.objects.filter(pk=waba_group_id, is_active=True))
+    else:
+        groups = resolve_global_mt_groups()
+    if not groups:
+        return []
+
+    today_str = timezone.localdate().isoformat()
+    logs: list[WABADispatchLog] = []
+    for grp in groups:
+        for idx, png_bytes in enumerate(pages, start=1):
+            logs.append(
+                dispatch_to_intraflow(
+                    event_type=WABADispatchLog.EVENT_POS_PENDING,
+                    waba_group=grp,
+                    message_text='',
+                    dedupe_key=f'pospending:{invoice.id}:{today_str}:grp:{grp.id}:p{idx}',
+                    customer=party_customer,
+                    fallback_phone=(party_customer.phone if party_customer else '') or '',
+                    image_png_bytes=png_bytes,
+                    image_filename=f'pending-{invoice.invoice_number}-p{idx}.png',
                     dry_run=dry_run,
                     force=force,
                 )

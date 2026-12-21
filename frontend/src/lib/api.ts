@@ -620,6 +620,12 @@ export const wabaApi = {
   /** Upload multi-page POS Invoice Photo PNG(s) and post them to linked WhatsApp groups. */
   uploadPosInvoicePhoto: (invoiceId: number, pages: Blob[], opts: { force?: boolean; dryRun?: boolean } = {}) =>
     uploadWabaPhotoPages(`/waba/invoices/${invoiceId}/photo/`, pages, opts),
+  /** Server-render and auto-dispatch a POS/Repair invoice (credit -> credit_invoice/mt_group, pending -> mt_group). */
+  autoDispatchPosInvoice: (invoiceId: number, opts: { force?: boolean; dryRun?: boolean } = {}) =>
+    api.post(`/waba/invoices/${invoiceId}/auto-dispatch/`, opts),
+  /** Render customer Credit Ledger PNG(s) and send to bills group with Summary + Last 5 Transactions caption. */
+  sendPaymentLedgerToBillsGroup: (customerId: number) =>
+    api.post('/waba/payments/send-to-bills-group/', { customer_id: customerId }),
   invoicePhotoInfo: (invoiceId: number) => api.get(`/waba/credit-invoices/${invoiceId}/photo/`),
   groups: {
     list: (params?: { tag?: string; active_only?: boolean }) => api.get('/waba/groups/', { params }),

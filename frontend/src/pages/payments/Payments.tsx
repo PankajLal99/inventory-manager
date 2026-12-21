@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import { BookOpen, Coins, Pencil, Plus, Search, Trash2, Users } from 'lucide-react';
-import { customersApi, creditApi } from '../../lib/api';
+import { BookOpen, Coins, Pencil, Plus, Search, Send, Trash2, Users } from 'lucide-react';
+import { customersApi, creditApi, wabaApi } from '../../lib/api';
 import { formatAmountINR, formatDateDDMMYYYY, toLocalDateString } from '../../lib/utils';
 import { usePersistedListDateRange } from '../../lib/listDateRangePersistence';
 import { toast } from '../../lib/toast';
@@ -67,6 +67,7 @@ export default function Payments() {
   const [editingEntry, setEditingEntry] = useState<ManualCreditEntry | null>(null);
   const [deletingEntry, setDeletingEntry] = useState<ManualCreditEntry | null>(null);
   const [openingLedgerCustomerId, setOpeningLedgerCustomerId] = useState<number | null>(null);
+  const [sendingBillsGroupCustomerId, setSendingBillsGroupCustomerId] = useState<number | null>(null);
   const [customerSearch, setCustomerSearch] = useState('');
   const [selectedCustomer, setSelectedCustomer] = useState<any>(null);
   const [form, setForm] = useState({
@@ -308,6 +309,23 @@ export default function Payments() {
     }
   };
 
+  const sendToBillsGroup = async (partiesCustomerId: number) => {
+    setSendingBillsGroupCustomerId(partiesCustomerId);
+    try {
+      const res = await wabaApi.sendPaymentLedgerToBillsGroup(partiesCustomerId);
+      const count = Number(res.data?.dispatched_count || 0);
+      if (count > 0) {
+        toast('Ledger + summary sent to bills group', 'success');
+      } else {
+        toast('No active bills group linked to this customer', 'error');
+      }
+    } catch (err: any) {
+      toast(err?.response?.data?.detail || 'Failed to send ledger to bills group', 'error');
+    } finally {
+      setSendingBillsGroupCustomerId(null);
+    }
+  };
+
   const handleCreatePayment = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedCustomer) {
@@ -540,6 +558,21 @@ export default function Payments() {
                     >
                       <BookOpen className="h-4 w-4" />
                       {openingLedgerCustomerId === entry.customer ? 'Opening...' : 'Ledger'}
+                    </Button>
+                  )}
+                  {canAccessLedger && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="gap-1.5 text-emerald-700 border-emerald-200 hover:bg-emerald-50"
+                      disabled={entry.customer == null || sendingBillsGroupCustomerId === entry.customer}
+                      title={entry.customer == null ? 'No customer on this entry' : 'Send ledger + summary & last 5 transactions to bills group'}
+                      onClick={() => {
+                        if (entry.customer != null) void sendToBillsGroup(entry.customer);
+                      }}
+                    >
+                      <Send className="h-4 w-4" />
+                      {sendingBillsGroupCustomerId === entry.customer ? 'Sending...' : 'Send to bills group'}
                     </Button>
                   )}
                   {canEditPayments && (

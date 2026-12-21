@@ -639,6 +639,94 @@ def pos_invoice_photo_view(request, invoice_id: int):
     )
 
 
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def pos_invoice_auto_dispatch_view(request, invoice_id: int):
+    """Render POS/Repair Invoice PNG(s) via Playwright and dispatch to credit_invoice or mt_group."""
+    from .renderer import render_pos_invoice_pngs
+    from .services import dispatch_pos_invoice_images, dispatch_pos_pending_images
+
+    invoice = get_object_or_404(
+        Invoice.objects.select_related('customer', 'store').prefetch_related('items__product__brand'),
+        pk=invoice_id,
+    )
+    data = request.data if isinstance(request.data, dict) else {}
+    dry_run = bool(data.get('dry_run', False))
+    force = bool(data.get('force', False))
+    is_pending = str(invoice.invoice_type or '').lower() == 'pending'
+
+    pages = render_pos_invoice_pngs(invoice, quantity_only=is_pending)
+    if is_pending:
+        logs = dispatch_pos_pending_images(invoice, pages=pages, dry_run=dry_run, force=force)
+    elif str(invoice.invoice_type or '').lower() == 'credit' or str(invoice.status or '').lower() == 'credit':
+        logs = dispatch_pos_invoice_images(invoice, pages=pages, include_caption=False, dry_run=dry_run, force=force)
+    else:
+        logs = []
+
+    return Response(
+        {
+            'invoice_id': invoice.id,
+            'invoice_number': invoice.invoice_number,
+            'mode': 'pending_mt_group' if is_pending else 'credit_invoice',
+            'pages': len(pages),
+            'dispatched_count': len(logs),
+            'logs': WABADispatchLogSerializer(logs, many=True).data,
+        },
+        status=status.HTTP_201_CREATED if logs else status.HTTP_200_OK,
+    )
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def payment_send_ledger_to_bills_group_view(request):
+    """Render customer Credit Ledger PNG(s) as-is and dispatch with Summary + Last 5 Transactions caption."""
+    from backend.parties.models import Customer
+    from .renderer import build_payment_ledger_caption, render_credit_ledger_pngs
+    from .services import dispatch_credit_ledger_images
+
+    data = request.data if isinstance(request.data, dict) else {}
+    parties_customer_id = data.get('customer_id')
+    credit_customer_id = data.get('credit_customer_id')
+    credit_customer = None
+    if credit_customer_id:
+        credit_customer = get_object_or_404(CreditCustomer, pk=int(credit_customer_id))
+    elif parties_customer_id:
+        party_customer = get_object_or_404(Customer, pk=int(parties_customer_id))
+        credit_customer = CreditCustomer.objects.filter(linked_customer=party_customer).first()
+        if not credit_customer and party_customer.phone:
+            credit_customer = CreditCustomer.objects.filter(phone=party_customer.phone).first()
+        if not credit_customer:
+            credit_customer = CreditCustomer.objects.filter(name__iexact=party_customer.name.strip()).first()
+        if not credit_customer:
+            credit_customer = CreditCustomer.objects.create(
+                name=party_customer.name,
+                phone=party_customer.phone or '',
+                linked_customer=party_customer,
+            )
+    else:
+        return Response({'detail': 'customer_id is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    pages = render_credit_ledger_pngs(credit_customer)
+    caption = build_payment_ledger_caption(credit_customer)
+    logs = dispatch_credit_ledger_images(
+        credit_customer,
+        pages=pages,
+        custom_caption=caption,
+        dry_run=bool(data.get('dry_run', False)),
+        force=True,
+    )
+    return Response(
+        {
+            'credit_customer_id': credit_customer.id,
+            'customer_name': credit_customer.name,
+            'pages': len(pages),
+            'dispatched_count': len(logs),
+            'logs': WABADispatchLogSerializer(logs, many=True).data,
+        },
+        status=status.HTTP_201_CREATED if logs else status.HTTP_200_OK,
+    )
+
+
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def waba_dispatch_logs_view(request):

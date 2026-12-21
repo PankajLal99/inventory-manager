@@ -701,6 +701,11 @@ export default function InvoiceDetail() {
       const updatedInvoice = response?.data;
       if (updatedInvoice) {
         queryClient.setQueryData(['invoice', invoiceId], updatedInvoice);
+        const updType = String(updatedInvoice.invoice_type || '').toLowerCase();
+        const updStatus = String(updatedInvoice.status || '').toLowerCase();
+        if (updatedInvoice.id && (updType === 'credit' || updType === 'pending' || updStatus === 'credit')) {
+          wabaApi.autoDispatchPosInvoice(Number(updatedInvoice.id)).catch(() => {});
+        }
       }
       // Invalidate and refetch so totals and related data are in sync
       await queryClient.invalidateQueries({ queryKey: ['invoice', invoiceId] });
@@ -731,6 +736,7 @@ export default function InvoiceDetail() {
         ...(payload.repair_status ? { repair_status: payload.repair_status } : {}),
       }),
     onSuccess: async () => {
+      wabaApi.autoDispatchPosInvoice(Number(invoiceId)).catch(() => {});
       await queryClient.invalidateQueries({ queryKey: ['invoice', invoiceId] });
       await queryClient.refetchQueries({ queryKey: ['invoice', invoiceId] });
       queryClient.invalidateQueries({ queryKey: ['invoices'] });
@@ -819,6 +825,7 @@ export default function InvoiceDetail() {
     mutationFn: (data: { repair_status: string }) =>
       posApi.repair.updateStatus(invoiceId, data),
     onSuccess: async () => {
+      wabaApi.autoDispatchPosInvoice(Number(invoiceId)).catch(() => {});
       await queryClient.invalidateQueries({ queryKey: ['invoice', invoiceId] });
       queryClient.invalidateQueries({ queryKey: ['repair-invoices'] });
       setShowRepairStatusModal(false);
@@ -940,6 +947,7 @@ export default function InvoiceDetail() {
       });
     },
     onSuccess: async () => {
+      wabaApi.autoDispatchPosInvoice(Number(invoiceId)).catch(() => {});
       await queryClient.invalidateQueries({ queryKey: ['invoice', invoiceId] });
       await queryClient.refetchQueries({ queryKey: ['invoice', invoiceId] });
       const latestInvoice = (queryClient.getQueryData(['invoice', invoiceId]) as any)?.data;
@@ -2056,7 +2064,7 @@ export default function InvoiceDetail() {
         <tr>
           <td style="vertical-align:middle;">
             <div style="font-size:24px;font-weight:800;letter-spacing:1px;text-transform:uppercase;line-height:1.2;color:${T.white};">${escapeHtml(shopName)}</div>
-            <div style="font-size:11px;font-weight:600;margin-top:5px;letter-spacing:0.5px;text-transform:uppercase;color:${T.white};">${escapeHtml(printableInvoiceTitle)}</div>
+            ${!isRepairInvoice ? `<div style="font-size:11px;font-weight:600;margin-top:5px;letter-spacing:0.5px;text-transform:uppercase;color:${T.white};">${escapeHtml(printableInvoiceTitle)}</div>` : ''}
             <div style="font-size:11px;margin-top:6px;color:rgba(255,255,255,0.9);font-weight:500;line-height:1.35;">${escapeHtml(companyAddress)}</div>
           </td>
           <td style="vertical-align:middle;text-align:right;width:240px;color:${T.white};">
@@ -2065,6 +2073,7 @@ export default function InvoiceDetail() {
           </td>
         </tr>
       </table>
+      ${isRepairInvoice ? `<div style="position:relative;z-index:1;text-align:center;margin-top:10px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.28);font-size:18px;font-weight:800;letter-spacing:1.8px;text-transform:uppercase;color:${T.white};">REPAIR INVOICE</div>` : ''}
     </div>
 
     <table style="width:100%;border-collapse:collapse;table-layout:fixed;background:${T.primaryPale};border-bottom:2px solid ${T.primaryBorder};font-size:12px;">

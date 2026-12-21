@@ -154,6 +154,7 @@ class WABADispatchLog(models.Model):
     EVENT_INVOICE = 'credit_invoice_image'
     EVENT_LEDGER = 'credit_ledger_image'
     EVENT_POS_INVOICE = 'pos_invoice_image'
+    EVENT_POS_PENDING = 'pos_pending_image'
 
     event_type = models.CharField(max_length=48, db_index=True)
     dedupe_key = models.CharField(max_length=160, blank=True, default='', db_index=True)

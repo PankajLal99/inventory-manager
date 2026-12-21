@@ -159,7 +159,7 @@ export default function Customers() {
           waba_group_id: createdGrp.id,
           tag: newWabaGroup.tag,
           notify_on_checkin: newWabaGroup.tag === 'attendance_checkin' || newWabaGroup.tag === 'mt_group' || newWabaGroup.tag === 'salary',
-          notify_on_invoice: newWabaGroup.tag === 'credit_invoice',
+          notify_on_invoice: newWabaGroup.tag === 'credit_invoice' || newWabaGroup.tag === 'mt_group',
           notify_on_reminder: newWabaGroup.tag === 'payment_reminder',
         });
       }
@@ -1159,7 +1159,7 @@ export default function Customers() {
                         const val = e.target.value;
                         setWabaLinkTag(val);
                         setNotifyCheckin(val === 'attendance_checkin' || val === 'mt_group' || val === 'salary');
-                        setNotifyInvoice(val === 'credit_invoice');
+                        setNotifyInvoice(val === 'credit_invoice' || val === 'mt_group');
                         setNotifyReminder(val === 'payment_reminder');
                       }}
                     >
