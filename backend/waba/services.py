@@ -890,14 +890,14 @@ def dispatch_pos_pending_images(
     dry_run: bool = False,
     force: bool = False,
 ) -> list[WABADispatchLog]:
-    """Send quantity-only Pending POS Invoice PNG(s) to global `mt_group` WABAGroup(s), deduped per day."""
+    """Send quantity-only Pending POS Invoice PNG(s) to the customer's linked `mt_group` WABAGroup(s) (1:1, never global broadcast)."""
     if not pages:
         return []
     party_customer = getattr(invoice, 'customer', None)
     if waba_group_id:
         groups = list(WABAGroup.objects.filter(pk=waba_group_id, is_active=True))
     else:
-        groups = resolve_global_mt_groups()
+        groups = resolve_customer_groups_for_tag(party_customer, MT_GROUP_TAGS)
     if not groups:
         return [
             WABADispatchLog.objects.create(
@@ -908,7 +908,7 @@ def dispatch_pos_pending_images(
                 message_text='',
                 has_image=bool(pages),
                 status='skipped',
-                provider_response={'reason': 'no_active_global_mt_group', 'invoice_number': invoice.invoice_number},
+                provider_response={'reason': 'no_active_linked_mt_group_for_customer', 'invoice_number': invoice.invoice_number},
             )
         ]
 
