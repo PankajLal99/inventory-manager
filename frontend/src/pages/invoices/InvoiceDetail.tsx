@@ -355,6 +355,7 @@ export default function InvoiceDetail() {
   const pictureBlobsRef = useRef<Blob[]>([]);
   const [pictureCopied, setPictureCopied] = useState<boolean[]>([]);
   const [copyingPhoto, setCopyingPhoto] = useState(false);
+  const [sendingToCustomer, setSendingToCustomer] = useState(false);
   const [preparingPictures, setPreparingPictures] = useState(false);
   const [showCopySettings, setShowCopySettings] = useState(false);
   const exportSplit = useInvoiceExportSplit();
@@ -2303,8 +2304,6 @@ export default function InvoiceDetail() {
       setCopyingPhoto(false);
     }
   };
-
-  const [sendingToCustomer, setSendingToCustomer] = useState(false);
 
   const handleSendToCustomer = async (split: InvoiceExportSplit = flushCopySettings()) => {
     const targetInvoiceId = Number(invoice?.data?.id || id);
