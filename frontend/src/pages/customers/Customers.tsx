@@ -57,6 +57,8 @@ export default function Customers() {
   const [notifyInvoice, setNotifyInvoice] = useState(false);
   const [notifyReminder, setNotifyReminder] = useState(false);
   const [showNewWabaGroup, setShowNewWabaGroup] = useState(false);
+  const [editingWabaLink, setEditingWabaLink] = useState<any | null>(null);
+  const [editWabaLinkForm, setEditWabaLinkForm] = useState({ name: '', group_link: '' });
   const [newWabaGroup, setNewWabaGroup] = useState({
     name: '',
     group_link: '',
@@ -141,6 +143,64 @@ export default function Customers() {
       }
     },
     onError: () => toast('Failed to unlink group', 'error'),
+  });
+
+  const editWabaLinkMutation = useMutation({
+    mutationFn: async () => {
+      if (!editingWabaLink || !wabaModalCustomer) return null;
+      const nextName = editWabaLinkForm.name.trim();
+      const nextLink = editWabaLinkForm.group_link.trim();
+      if (!nextName) throw new Error('Group name is required');
+
+      // 1. Auto-unlink the previous group link from this customer
+      await wabaApi.customerLinks.delete(editingWabaLink.id);
+
+      // 2. Reuse matching existing group by invite code/link, or create a new group
+      const linkCodeMatch = nextLink.match(/chat\.whatsapp\.com\/([A-Za-z0-9]+)/);
+      const linkCode = linkCodeMatch ? linkCodeMatch[1] : nextLink;
+      const existingGrp = nextLink
+        ? wabaGroupsList.find(
+            (g: any) => linkCode && String(g.group_link || '').toLowerCase().includes(linkCode.toLowerCase()),
+          )
+        : wabaGroupsList.find((g: any) => g.id === editingWabaLink.waba_group_id && g.name === nextName);
+
+      const targetGrp = existingGrp
+        ? existingGrp
+        : (
+            await wabaApi.groups.create({
+              name: nextName,
+              group_link: nextLink,
+              tag: editingWabaLink.tag || 'credit_invoice',
+            })
+          ).data;
+
+      // 3. Link the new/updated group to this customer preserving tag & notification flags
+      await wabaApi.customerLinks.upsert({
+        customer_id: wabaModalCustomer.id,
+        waba_group_id: targetGrp.id,
+        tag: editingWabaLink.tag,
+        notify_on_checkin: editingWabaLink.notify_on_checkin,
+        notify_on_invoice: editingWabaLink.notify_on_invoice,
+        notify_on_reminder: editingWabaLink.notify_on_reminder,
+      });
+      return targetGrp;
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['waba-groups'] });
+      await queryClient.invalidateQueries({ queryKey: ['customers'] });
+      setEditingWabaLink(null);
+      setEditWabaLinkForm({ name: '', group_link: '' });
+      toast('Old group unlinked and new group linked', 'success');
+      if (wabaModalCustomer) {
+        const fresh = await customersApi.get(wabaModalCustomer.id);
+        setWabaModalCustomer(fresh.data);
+      }
+    },
+    onError: (err: any) => {
+      const d = err?.response?.data;
+      const msg = d?.detail || d?.group_link?.[0] || d?.group_jid?.[0] || err?.message || 'Failed to update group link';
+      toast(msg, 'error');
+    },
   });
 
   const createAndLinkWabaGroupMutation = useMutation({
@@ -996,7 +1056,7 @@ export default function Customers() {
       {wabaModalCustomer && (
         <Modal
           isOpen={!!wabaModalCustomer}
-          onClose={() => { setWabaModalCustomer(null); setShowNewWabaGroup(false); }}
+          onClose={() => { setWabaModalCustomer(null); setShowNewWabaGroup(false); setEditingWabaLink(null); }}
           title={`WhatsApp Groups — ${wabaModalCustomer.name}`}
           size="lg"
         >
@@ -1099,6 +1159,20 @@ export default function Customers() {
                           type="button"
                           variant="outline"
                           size="sm"
+                          onClick={() => {
+                            setEditingWabaLink(lnk);
+                            setEditWabaLinkForm({
+                              name: lnk.name || '',
+                              group_link: lnk.group_link || '',
+                            });
+                          }}
+                        >
+                          Edit
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
                           onClick={() =>
                             linkWabaMutation.mutate({
                               customer_id: wabaModalCustomer.id,
@@ -1126,6 +1200,56 @@ export default function Customers() {
                       </div>
                     </div>
                   ))}
+                </div>
+              )}
+
+              {editingWabaLink && (
+                <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50/70 p-3.5 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h5 className="text-xs font-semibold text-blue-900">
+                      Edit Group — {editingWabaLink.name} (auto-unlinks old group)
+                    </h5>
+                    <button
+                      type="button"
+                      onClick={() => setEditingWabaLink(null)}
+                      className="text-xs text-blue-700 hover:underline"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <Input
+                      label="Group Name *"
+                      value={editWabaLinkForm.name}
+                      onChange={(e) => setEditWabaLinkForm({ ...editWabaLinkForm, name: e.target.value })}
+                      placeholder="e.g. Bills Lucky Asta"
+                    />
+                    <Input
+                      label="WhatsApp Invite Link"
+                      value={editWabaLinkForm.group_link}
+                      onChange={(e) => setEditWabaLinkForm({ ...editWabaLinkForm, group_link: e.target.value })}
+                      placeholder="https://chat.whatsapp.com/..."
+                    />
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setEditingWabaLink(null)}
+                      disabled={editWabaLinkMutation.isPending}
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={!editWabaLinkForm.name.trim() || editWabaLinkMutation.isPending}
+                      onClick={() => editWabaLinkMutation.mutate()}
+                    >
+                      {editWabaLinkMutation.isPending ? 'Saving…' : 'Save & Re-link'}
+                    </Button>
+                  </div>
                 </div>
               )}
             </div>
