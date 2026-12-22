@@ -169,10 +169,25 @@ export default function WhatsAppGroupsModal({
     onCustomerUpdated(fresh.data);
   };
 
-  const copyText = (text: string, id: string) => {
-    navigator.clipboard?.writeText(text);
+  const copyText = async (text: string, id: string) => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        throw new Error('Clipboard API unavailable');
+      }
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
     setCopiedId(id);
-    toast('Copied to clipboard', 'success');
+    toast('Copied full link to clipboard', 'success');
     setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1500);
   };
 
@@ -495,13 +510,13 @@ export default function WhatsAppGroupsModal({
 
                                 {/* Invite Link Quick Bar */}
                                 {effectiveLink ? (
-                                  <div className="flex items-center gap-1.5 text-xs text-gray-600">
+                                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-gray-600">
                                     <Link2 className="h-3.5 w-3.5 text-[#00A884] flex-shrink-0" />
                                     <a
                                       href={effectiveLink}
                                       target="_blank"
                                       rel="noreferrer"
-                                      className="text-[#008069] hover:underline truncate max-w-[230px] sm:max-w-[300px]"
+                                      className="text-[#008069] hover:underline break-all"
                                     >
                                       {effectiveLink}
                                     </a>
