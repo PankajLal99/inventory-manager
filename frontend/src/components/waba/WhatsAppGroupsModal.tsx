@@ -121,6 +121,8 @@ export default function WhatsAppGroupsModal({
   const [verifyingId, setVerifyingId] = useState<number | null>(null);
   const [editingPurposes, setEditingPurposes] = useState(false);
   const [purposeDraft, setPurposeDraft] = useState<Record<string, { label: string; description: string }>>({});
+  const [newPurposeName, setNewPurposeName] = useState('');
+  const [newPurposeDesc, setNewPurposeDesc] = useState('');
 
   const { data: wabaConfigData } = useQuery({
     queryKey: ['waba-config'],
@@ -128,9 +130,11 @@ export default function WhatsAppGroupsModal({
     retry: false,
   });
 
+  const defaultKeys = useMemo(() => new Set(DEFAULT_TAG_OPTIONS.map((o) => o.value)), []);
+
   const tagOptions = useMemo(() => {
     const custom = wabaConfigData?.rules?.purpose_options || {};
-    return DEFAULT_TAG_OPTIONS.map((opt) => ({
+    const builtIn = DEFAULT_TAG_OPTIONS.map((opt) => ({
       value: opt.value,
       label: String(custom?.[opt.value]?.label || '').trim() || opt.label,
       description:
@@ -138,7 +142,15 @@ export default function WhatsAppGroupsModal({
           ? String(custom[opt.value].description)
           : opt.description,
     }));
-  }, [wabaConfigData]);
+    const extra = Object.entries(custom)
+      .filter(([key, val]: [string, any]) => !defaultKeys.has(key) && val && String(val.label || '').trim())
+      .map(([key, val]: [string, any]) => ({
+        value: key,
+        label: String(val.label).trim(),
+        description: String(val.description || '').trim(),
+      }));
+    return [...builtIn, ...extra];
+  }, [wabaConfigData, defaultKeys]);
 
   const tagLabel = (t: string) => tagOptions.find((o) => o.value === t)?.label || t || 'General';
   const tagDescription = (t: string) => tagOptions.find((o) => o.value === t)?.description || '';
@@ -1195,12 +1207,29 @@ export default function WhatsAppGroupsModal({
                   </div>
 
                   <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
-                    {DEFAULT_TAG_OPTIONS.map((opt) => {
-                      const entry = purposeDraft[opt.value] || { label: opt.label, description: opt.description };
+                    {Object.entries(purposeDraft).map(([key, entry]) => {
+                      const isBuiltIn = defaultKeys.has(key);
+                      const fallback = DEFAULT_TAG_OPTIONS.find((o) => o.value === key);
                       return (
-                        <div key={opt.value} className="rounded-lg bg-white border border-gray-200 p-2.5 space-y-1.5">
+                        <div key={key} className="rounded-lg bg-white border border-gray-200 p-2.5 space-y-1.5">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-[10px] font-mono uppercase text-gray-400">{opt.value}</span>
+                            <span className="text-[10px] font-mono uppercase text-gray-400">{key}</span>
+                            {!isBuiltIn && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPurposeDraft((d) => {
+                                    const copy = { ...d };
+                                    delete copy[key];
+                                    return copy;
+                                  })
+                                }
+                                className="text-red-500 hover:text-red-700 p-0.5"
+                                title="Remove custom purpose"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            )}
                           </div>
                           <input
                             type="text"
@@ -1208,10 +1237,10 @@ export default function WhatsAppGroupsModal({
                             onChange={(e) =>
                               setPurposeDraft((d) => ({
                                 ...d,
-                                [opt.value]: { ...entry, label: e.target.value },
+                                [key]: { ...entry, label: e.target.value },
                               }))
                             }
-                            placeholder={opt.label}
+                            placeholder={fallback?.label || 'Purpose name'}
                             className="w-full rounded border border-gray-200 px-2.5 py-1 text-xs font-medium text-gray-900 focus:outline-none focus:ring-1 focus:ring-[#00A884] focus:border-[#00A884]"
                           />
                           <input
@@ -1220,15 +1249,65 @@ export default function WhatsAppGroupsModal({
                             onChange={(e) =>
                               setPurposeDraft((d) => ({
                                 ...d,
-                                [opt.value]: { ...entry, description: e.target.value },
+                                [key]: { ...entry, description: e.target.value },
                               }))
                             }
-                            placeholder={opt.description}
+                            placeholder={fallback?.description || 'Helper description (optional)'}
                             className="w-full rounded border border-gray-200 px-2.5 py-1 text-[11px] text-gray-600 focus:outline-none focus:ring-1 focus:ring-[#00A884] focus:border-[#00A884]"
                           />
                         </div>
                       );
                     })}
+                  </div>
+
+                  {/* Add New Custom Purpose */}
+                  <div className="rounded-lg border border-dashed border-[#00A884]/50 bg-[#E7FCE8]/40 p-2.5 space-y-2">
+                    <div className="text-[11px] font-semibold text-[#075E54]">+ Add New Purpose</div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={newPurposeName}
+                        onChange={(e) => setNewPurposeName(e.target.value)}
+                        placeholder="Purpose name (e.g. Dispatch Updates)"
+                        className="w-full rounded border border-gray-200 bg-white px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-[#00A884] focus:border-[#00A884]"
+                      />
+                      <input
+                        type="text"
+                        value={newPurposeDesc}
+                        onChange={(e) => setNewPurposeDesc(e.target.value)}
+                        placeholder="Short description (optional)"
+                        className="w-full rounded border border-gray-200 bg-white px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-[#00A884] focus:border-[#00A884]"
+                      />
+                    </div>
+                    <div className="flex justify-end">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={!newPurposeName.trim()}
+                        onClick={() => {
+                          const label = newPurposeName.trim();
+                          if (!label) return;
+                          const slug =
+                            label
+                              .toLowerCase()
+                              .replace(/[^a-z0-9]+/g, '_')
+                              .replace(/^_+|_+$/g, '')
+                              .slice(0, 48) || `custom_${Date.now()}`;
+                          const key = purposeDraft[slug] ? `${slug}_${Date.now().toString().slice(-4)}` : slug;
+                          setPurposeDraft((d) => ({
+                            ...d,
+                            [key]: { label, description: newPurposeDesc.trim() },
+                          }));
+                          setNewPurposeName('');
+                          setNewPurposeDesc('');
+                        }}
+                        className="bg-white"
+                      >
+                        <Plus className="h-3.5 w-3.5 mr-1" />
+                        Add to List
+                      </Button>
+                    </div>
                   </div>
 
                   <div className="flex justify-end gap-2">
