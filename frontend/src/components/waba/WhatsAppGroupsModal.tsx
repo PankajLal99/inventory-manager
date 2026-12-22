@@ -69,6 +69,18 @@ const extractInviteCode = (url: string) => {
   return match ? match[1] : url.trim();
 };
 
+const normalizeWhatsAppLink = (raw: string): string => {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const waMatch = trimmed.match(/(?:https?:\/\/)?chat\.whatsapp\.com\/([^\s]+)/i);
+  if (waMatch) {
+    const path = waMatch[1].replace(/[.,;!?]+$/, '');
+    return `https://chat.whatsapp.com/${path}`;
+  }
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `https://${trimmed}`;
+};
+
 const getInitials = (name: string) => {
   const parts = String(name || 'WA').trim().split(/\s+/);
   return parts.slice(0, 2).map((p) => p[0]?.toUpperCase() || '').join('') || 'WA';
@@ -204,7 +216,9 @@ export default function WhatsAppGroupsModal({
     }) => {
       const { attachLink, ...upsertPayload } = payload;
       if (attachLink && attachLink.trim()) {
-        await wabaApi.groups.update(upsertPayload.waba_group_id, { group_link: attachLink.trim() });
+        await wabaApi.groups.update(upsertPayload.waba_group_id, {
+          group_link: normalizeWhatsAppLink(attachLink),
+        });
       }
       return wabaApi.customerLinks.upsert(upsertPayload);
     },
@@ -231,7 +245,7 @@ export default function WhatsAppGroupsModal({
 
   const saveQuickLinkMutation = useMutation({
     mutationFn: async ({ groupId, link }: { groupId: number; link: string }) =>
-      wabaApi.groups.update(groupId, { group_link: link.trim() }),
+      wabaApi.groups.update(groupId, { group_link: normalizeWhatsAppLink(link) }),
     onSuccess: async () => {
       setQuickLinkEditId(null);
       setQuickLinkValue('');
@@ -247,7 +261,7 @@ export default function WhatsAppGroupsModal({
   const editLinkMutation = useMutation({
     mutationFn: async (lnk: any) => {
       const nextName = editForm.name.trim();
-      const nextLink = editForm.group_link.trim();
+      const nextLink = normalizeWhatsAppLink(editForm.group_link);
       const nextTag = editForm.tag;
       if (!nextName) throw new Error('Group name is required');
 
@@ -305,7 +319,7 @@ export default function WhatsAppGroupsModal({
 
   const createAndLinkMutation = useMutation({
     mutationFn: async () => {
-      const linkTrimmed = newGroup.group_link.trim();
+      const linkTrimmed = normalizeWhatsAppLink(newGroup.group_link);
       const targetGrp = matchedNewLinkGroup
         ? matchedNewLinkGroup
         : (

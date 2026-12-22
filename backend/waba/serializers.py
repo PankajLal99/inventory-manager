@@ -53,6 +53,17 @@ class WABAGroupSerializer(serializers.ModelSerializer):
     def get_customers_count(self, obj):
         return obj.customer_links.filter(is_active=True).count()
 
+    def to_internal_value(self, data):
+        if isinstance(data, dict) and data.get('group_link'):
+            raw_link = str(data['group_link']).strip()
+            m = re.search(r'(?:https?://)?chat\.whatsapp\.com/([^\s]+)', raw_link, re.IGNORECASE)
+            if m:
+                path = m.group(1).rstrip('.,;!?')
+                data = {**data, 'group_link': f'https://chat.whatsapp.com/{path}'}
+            elif raw_link and not re.match(r'^https?://', raw_link, re.IGNORECASE):
+                data = {**data, 'group_link': f'https://{raw_link}'}
+        return super().to_internal_value(data)
+
     def validate(self, attrs):
         qs = WABAGroup.objects.filter(is_active=True)
         if self.instance is not None:
