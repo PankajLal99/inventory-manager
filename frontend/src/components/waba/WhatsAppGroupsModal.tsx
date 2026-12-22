@@ -3,12 +3,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Bell,
   Check,
-  ChevronDown,
-  ChevronUp,
   Copy,
   Edit3,
   ExternalLink,
-  Info,
   Link2,
   MessageCircle,
   Pause,
@@ -74,7 +71,6 @@ export default function WhatsAppGroupsModal({
     tag: 'credit_invoice',
   });
 
-  const [expandedLinkId, setExpandedLinkId] = useState<number | null>(null);
   const [editingLinkId, setEditingLinkId] = useState<number | null>(null);
   const [editForm, setEditForm] = useState({ name: '', group_link: '', tag: 'credit_invoice' });
   const [quickLinkEditId, setQuickLinkEditId] = useState<number | null>(null);
@@ -333,7 +329,7 @@ export default function WhatsAppGroupsModal({
       />
       <div className="flex min-h-full sm:items-center sm:justify-center p-0 sm:p-4">
         <div
-          className="relative w-full sm:max-w-2xl bg-[#F0F2F5] sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col min-h-full sm:min-h-0 sm:max-h-[90vh]"
+          className="relative w-full sm:max-w-5xl bg-[#F0F2F5] sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col min-h-full sm:min-h-0 sm:max-h-[92vh]"
           onClick={(e) => e.stopPropagation()}
         >
           {/* WhatsApp-style Header */}
@@ -343,14 +339,20 @@ export default function WhatsAppGroupsModal({
                 <MessageCircle className="h-5 w-5" />
               </div>
               <div className="min-w-0">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <h3 className="text-base font-semibold truncate">{customer.name}</h3>
                   <span className="rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-medium whitespace-nowrap">
                     {linkedLinks.length} {linkedLinks.length === 1 ? 'group' : 'groups'}
                   </span>
+                  {customer.phone && (
+                    <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] text-emerald-100 whitespace-nowrap">
+                      {customer.phone}
+                    </span>
+                  )}
                 </div>
                 <p className="text-xs text-emerald-100/90 truncate">
                   WhatsApp Group Mapping &amp; Routing
+                  {customer.customer_group_name ? ` • ${customer.customer_group_name}` : ''}
                 </p>
               </div>
             </div>
@@ -384,8 +386,9 @@ export default function WhatsAppGroupsModal({
               </div>
             )}
 
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
             {/* Linked Groups Section */}
-            <div className="space-y-2.5">
+            <div className="lg:col-span-7 space-y-2.5">
               <div className="flex items-center justify-between px-1">
                 <h4 className="text-xs font-semibold uppercase tracking-wider text-gray-500">
                   Linked WhatsApp Groups ({linkedLinks.length})
@@ -399,14 +402,13 @@ export default function WhatsAppGroupsModal({
                   </div>
                   <p className="text-sm font-medium text-gray-900">No WhatsApp groups linked yet</p>
                   <p className="text-xs text-gray-500 mt-0.5">
-                    Pick an existing group or paste a WhatsApp invite link below.
+                    Pick an existing group or paste a WhatsApp invite link on the right.
                   </p>
                 </div>
               ) : (
-                <div className="space-y-2.5">
+                <div className="space-y-3">
                   {linkedLinks.map((lnk: any) => {
                     const groupMeta = wabaGroupsById.get(lnk.waba_group_id);
-                    const isExpanded = expandedLinkId === lnk.id;
                     const isEditing = editingLinkId === lnk.id;
                     const isQuickLinking = quickLinkEditId === lnk.id;
                     const effectiveLink = lnk.group_link || groupMeta?.group_link || '';
@@ -517,24 +519,6 @@ export default function WhatsAppGroupsModal({
                             <div className="flex items-center gap-1 flex-shrink-0">
                               <button
                                 type="button"
-                                onClick={() => setExpandedLinkId(isExpanded ? null : lnk.id)}
-                                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
-                                  isExpanded
-                                    ? 'bg-[#E7FCE8] text-[#075E54] border-[#B9F3C6]'
-                                    : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
-                                }`}
-                                title="View Group Details"
-                              >
-                                <Info className="h-3.5 w-3.5" />
-                                <span className="hidden sm:inline">Details</span>
-                                {isExpanded ? (
-                                  <ChevronUp className="h-3.5 w-3.5" />
-                                ) : (
-                                  <ChevronDown className="h-3.5 w-3.5" />
-                                )}
-                              </button>
-                              <button
-                                type="button"
                                 onClick={() => {
                                   if (isEditing) {
                                     setEditingLinkId(null);
@@ -640,109 +624,96 @@ export default function WhatsAppGroupsModal({
                           )}
                         </div>
 
-                        {/* Expandable Group Details Drawer */}
-                        {isExpanded && (
-                          <div className="border-t border-gray-100 bg-gray-50/70 px-4 py-3.5 rounded-b-xl space-y-3 text-xs">
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                              <div className="space-y-1">
-                                <div className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">
-                                  WhatsApp Group ID (JID)
-                                </div>
-                                <div className="flex items-center gap-1.5">
-                                  <code className="rounded bg-white border border-gray-200 px-2 py-1 text-[11px] text-gray-700 font-mono truncate max-w-[210px]">
-                                    {effectiveJid || 'Not verified yet'}
-                                  </code>
-                                  {effectiveJid && (
-                                    <button
-                                      type="button"
-                                      onClick={() => copyText(effectiveJid, `jid-${lnk.id}`)}
-                                      className="p-1 rounded hover:bg-gray-200/70 text-gray-500"
-                                      title="Copy Group JID"
-                                    >
-                                      {copiedId === `jid-${lnk.id}` ? (
-                                        <Check className="h-3.5 w-3.5 text-[#00A884]" />
-                                      ) : (
-                                        <Copy className="h-3.5 w-3.5" />
-                                      )}
-                                    </button>
+                        {/* Direct Group Info & Notification Triggers (Always Visible) */}
+                        <div className="border-t border-gray-100 bg-gray-50/60 px-3.5 py-3 rounded-b-xl space-y-2.5 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-gray-600">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-semibold text-gray-500">JID:</span>
+                              <code className="rounded bg-white border border-gray-200 px-1.5 py-0.5 text-[11px] text-gray-700 font-mono truncate max-w-[200px]">
+                                {effectiveJid || 'Not verified yet'}
+                              </code>
+                              {effectiveJid && (
+                                <button
+                                  type="button"
+                                  onClick={() => copyText(effectiveJid, `jid-${lnk.id}`)}
+                                  className="p-0.5 rounded hover:bg-gray-200/70 text-gray-500"
+                                  title="Copy Group JID"
+                                >
+                                  {copiedId === `jid-${lnk.id}` ? (
+                                    <Check className="h-3.5 w-3.5 text-[#00A884]" />
+                                  ) : (
+                                    <Copy className="h-3.5 w-3.5" />
                                   )}
-                                </div>
-                              </div>
-
-                              <div className="space-y-1">
-                                <div className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">
-                                  Group Memberships
-                                </div>
-                                <div className="flex items-center gap-3 text-gray-700">
-                                  <span className="inline-flex items-center gap-1">
-                                    <Users className="h-3.5 w-3.5 text-gray-400" />
-                                    <strong>{groupMeta?.customers_count ?? 1}</strong> linked customer(s)
-                                  </span>
-                                  {groupMeta?.only_active_customers && (
-                                    <span className="text-[11px] text-gray-500">• Active only</span>
-                                  )}
-                                </div>
-                              </div>
+                                </button>
+                              )}
                             </div>
 
-                            {/* Notification Triggers */}
-                            <div className="space-y-1.5">
-                              <div className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-gray-400">
-                                <Bell className="h-3 w-3" /> Notification Triggers for {customer.name}
-                              </div>
-                              <div className="flex flex-wrap gap-2">
-                                {[
-                                  { key: 'notify_on_invoice', label: 'Bills & Invoices', active: Boolean(lnk.notify_on_invoice) },
-                                  { key: 'notify_on_checkin', label: 'Attendance Check-In', active: Boolean(lnk.notify_on_checkin) },
-                                  { key: 'notify_on_reminder', label: 'Payment Reminders', active: Boolean(lnk.notify_on_reminder) },
-                                ].map((trig) => (
-                                  <button
-                                    key={trig.key}
-                                    type="button"
-                                    disabled={linkMutation.isPending}
-                                    onClick={() =>
-                                      linkMutation.mutate({
-                                        customer_id: customer.id,
-                                        waba_group_id: lnk.waba_group_id,
-                                        tag: lnk.tag,
-                                        notify_on_checkin:
-                                          trig.key === 'notify_on_checkin' ? !trig.active : lnk.notify_on_checkin,
-                                        notify_on_invoice:
-                                          trig.key === 'notify_on_invoice' ? !trig.active : lnk.notify_on_invoice,
-                                        notify_on_reminder:
-                                          trig.key === 'notify_on_reminder' ? !trig.active : lnk.notify_on_reminder,
-                                        is_active: lnk.is_active !== false,
-                                      })
-                                    }
-                                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium border transition-colors ${
-                                      trig.active
-                                        ? 'bg-[#D9FDD3] text-[#075E54] border-[#9AE6B4]'
-                                        : 'bg-white text-gray-500 border-gray-200 hover:bg-gray-100'
-                                    }`}
-                                  >
-                                    {trig.active && <Check className="h-3 w-3" />}
-                                    {trig.label}
-                                  </button>
-                                ))}
-                              </div>
+                            <div className="flex items-center gap-2.5">
+                              <span className="inline-flex items-center gap-1 text-gray-700">
+                                <Users className="h-3.5 w-3.5 text-gray-400" />
+                                <strong>{groupMeta?.customers_count ?? 1}</strong> customer(s)
+                              </span>
+                              {groupMeta?.only_active_customers && (
+                                <span className="text-gray-400">• Active only</span>
+                              )}
                             </div>
-
-                            {/* Catalog / Automation Tags if present */}
-                            {(groupMeta?.category_names?.length > 0 ||
-                              groupMeta?.brand_names?.length > 0 ||
-                              groupMeta?.description) && (
-                              <div className="pt-2 border-t border-gray-200/70 space-y-1 text-gray-600">
-                                {groupMeta?.description && <p>{groupMeta.description}</p>}
-                                {(groupMeta?.category_names?.length > 0 || groupMeta?.brand_names?.length > 0) && (
-                                  <p className="text-[11px]">
-                                    <strong>Catalog Stock Sync:</strong>{' '}
-                                    {[...(groupMeta.category_names || []), ...(groupMeta.brand_names || [])].join(', ')}
-                                  </p>
-                                )}
-                              </div>
-                            )}
                           </div>
-                        )}
+
+                          {/* Notification Triggers */}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-gray-500 mr-1">
+                              <Bell className="h-3 w-3" /> Alerts:
+                            </span>
+                            {[
+                              { key: 'notify_on_invoice', label: 'Bills & Invoices', active: Boolean(lnk.notify_on_invoice) },
+                              { key: 'notify_on_checkin', label: 'Attendance', active: Boolean(lnk.notify_on_checkin) },
+                              { key: 'notify_on_reminder', label: 'Reminders', active: Boolean(lnk.notify_on_reminder) },
+                            ].map((trig) => (
+                              <button
+                                key={trig.key}
+                                type="button"
+                                disabled={linkMutation.isPending}
+                                onClick={() =>
+                                  linkMutation.mutate({
+                                    customer_id: customer.id,
+                                    waba_group_id: lnk.waba_group_id,
+                                    tag: lnk.tag,
+                                    notify_on_checkin:
+                                      trig.key === 'notify_on_checkin' ? !trig.active : lnk.notify_on_checkin,
+                                    notify_on_invoice:
+                                      trig.key === 'notify_on_invoice' ? !trig.active : lnk.notify_on_invoice,
+                                    notify_on_reminder:
+                                      trig.key === 'notify_on_reminder' ? !trig.active : lnk.notify_on_reminder,
+                                    is_active: lnk.is_active !== false,
+                                  })
+                                }
+                                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium border transition-colors ${
+                                  trig.active
+                                    ? 'bg-[#D9FDD3] text-[#075E54] border-[#9AE6B4]'
+                                    : 'bg-white text-gray-500 border-gray-200 hover:bg-gray-100'
+                                }`}
+                              >
+                                {trig.active && <Check className="h-3 w-3" />}
+                                {trig.label}
+                              </button>
+                            ))}
+                          </div>
+
+                          {/* Catalog / Automation Tags if present */}
+                          {(groupMeta?.category_names?.length > 0 ||
+                            groupMeta?.brand_names?.length > 0 ||
+                            groupMeta?.description) && (
+                            <div className="pt-1.5 border-t border-gray-200/70 space-y-0.5 text-[11px] text-gray-600">
+                              {groupMeta?.description && <p>{groupMeta.description}</p>}
+                              {(groupMeta?.category_names?.length > 0 || groupMeta?.brand_names?.length > 0) && (
+                                <p>
+                                  <strong>Catalog Stock Sync:</strong>{' '}
+                                  {[...(groupMeta.category_names || []), ...(groupMeta.brand_names || [])].join(', ')}
+                                </p>
+                              )}
+                            </div>
+                          )}
+                        </div>
 
                         {/* Inline Edit Panel */}
                         {isEditing && (
@@ -813,8 +784,8 @@ export default function WhatsAppGroupsModal({
               )}
             </div>
 
-            {/* Add / Link Group Card */}
-            <div className="rounded-xl bg-white border border-gray-200/90 shadow-sm overflow-hidden">
+            {/* Add / Link Group Card (Right Column on Desktop) */}
+            <div className="lg:col-span-5 lg:sticky lg:top-0 rounded-xl bg-white border border-gray-200/90 shadow-sm overflow-hidden">
               {/* Segmented Mode Tabs */}
               <div className="flex border-b border-gray-200 bg-gray-50/80 p-1 gap-1">
                 <button
@@ -866,7 +837,7 @@ export default function WhatsAppGroupsModal({
                   </div>
 
                   {/* Scrollable Group Picker */}
-                  <div className="max-h-48 overflow-y-auto rounded-lg border border-gray-200 divide-y divide-gray-100">
+                  <div className="max-h-72 overflow-y-auto rounded-lg border border-gray-200 divide-y divide-gray-100">
                     {filteredExistingGroups.length === 0 ? (
                       <div className="p-4 text-center text-xs text-gray-500">
                         No matching groups.{' '}
@@ -924,12 +895,14 @@ export default function WhatsAppGroupsModal({
                                     </span>
                                   )}
                                 </div>
-                                <div className="flex items-center gap-2 text-[11px] text-gray-500">
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-gray-500">
                                   <span>{tagLabel(g.tag)}</span>
                                   <span>•</span>
                                   <span className={g.group_jid ? 'text-[#008069]' : 'text-amber-600'}>
                                     {g.group_jid ? 'Verified' : 'Unverified'}
                                   </span>
+                                  <span>•</span>
+                                  <span>{g.customers_count ?? 0} cust.</span>
                                   {g.group_link ? (
                                     <>
                                       <span>•</span>
@@ -1052,6 +1025,7 @@ export default function WhatsAppGroupsModal({
                   </div>
                 </div>
               )}
+            </div>
             </div>
           </div>
         </div>
