@@ -23,7 +23,7 @@ import Button from '../ui/Button';
 import Input from '../ui/Input';
 import Select from '../ui/Select';
 
-const TAG_OPTIONS = [
+const DEFAULT_TAG_OPTIONS = [
   {
     value: 'credit_invoice',
     label: 'Customer Bills & Ledger',
@@ -60,9 +60,6 @@ const TAG_OPTIONS = [
     description: 'Linked for reference only; no automatic dispatches',
   },
 ];
-
-const tagLabel = (t: string) => TAG_OPTIONS.find((o) => o.value === t)?.label || t || 'General';
-const tagDescription = (t: string) => TAG_OPTIONS.find((o) => o.value === t)?.description || '';
 
 const extractInviteCode = (url: string) => {
   const match = url.trim().match(/chat\.whatsapp\.com\/([A-Za-z0-9]+)/i);
@@ -122,6 +119,42 @@ export default function WhatsAppGroupsModal({
   const [quickLinkValue, setQuickLinkValue] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [verifyingId, setVerifyingId] = useState<number | null>(null);
+  const [editingPurposes, setEditingPurposes] = useState(false);
+  const [purposeDraft, setPurposeDraft] = useState<Record<string, { label: string; description: string }>>({});
+
+  const { data: wabaConfigData } = useQuery({
+    queryKey: ['waba-config'],
+    queryFn: async () => (await wabaApi.config.get()).data,
+    retry: false,
+  });
+
+  const tagOptions = useMemo(() => {
+    const custom = wabaConfigData?.rules?.purpose_options || {};
+    return DEFAULT_TAG_OPTIONS.map((opt) => ({
+      value: opt.value,
+      label: String(custom?.[opt.value]?.label || '').trim() || opt.label,
+      description:
+        custom?.[opt.value]?.description !== undefined
+          ? String(custom[opt.value].description)
+          : opt.description,
+    }));
+  }, [wabaConfigData]);
+
+  const tagLabel = (t: string) => tagOptions.find((o) => o.value === t)?.label || t || 'General';
+  const tagDescription = (t: string) => tagOptions.find((o) => o.value === t)?.description || '';
+
+  const savePurposeLabelsMutation = useMutation({
+    mutationFn: (purpose_options: Record<string, { label: string; description: string }>) =>
+      wabaApi.config.update({ rules: { purpose_options } }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['waba-config'] });
+      setEditingPurposes(false);
+      toast('Purpose menu names updated', 'success');
+    },
+    onError: (err: any) => {
+      toast(err?.response?.data?.detail || 'Failed to update purpose menu names', 'error');
+    },
+  });
 
   const { data: wabaGroupsData } = useQuery({
     queryKey: ['waba-groups'],
@@ -804,7 +837,7 @@ export default function WhatsAppGroupsModal({
                                 value={editForm.tag}
                                 onChange={(e) => setEditForm((f) => ({ ...f, tag: e.target.value }))}
                               >
-                                {TAG_OPTIONS.map((opt) => (
+                                {tagOptions.map((opt) => (
                                   <option key={opt.value} value={opt.value}>
                                     {opt.label}
                                   </option>
@@ -1002,12 +1035,31 @@ export default function WhatsAppGroupsModal({
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
                     <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="block text-xs font-medium text-gray-700">Purpose</label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!editingPurposes) {
+                              const nextDraft: Record<string, { label: string; description: string }> = {};
+                              tagOptions.forEach((o) => {
+                                nextDraft[o.value] = { label: o.label, description: o.description };
+                              });
+                              setPurposeDraft(nextDraft);
+                            }
+                            setEditingPurposes((v) => !v);
+                          }}
+                          className="text-[11px] font-medium text-[#008069] hover:underline inline-flex items-center gap-1"
+                        >
+                          <Edit3 className="h-3 w-3" />
+                          {editingPurposes ? 'Close Editor' : 'Edit Names'}
+                        </button>
+                      </div>
                       <Select
-                        label="Purpose"
                         value={linkTag}
                         onChange={(e) => setLinkTag(e.target.value)}
                       >
-                        {TAG_OPTIONS.map((opt) => (
+                        {tagOptions.map((opt) => (
                           <option key={opt.value} value={opt.value}>
                             {opt.label}
                           </option>
@@ -1064,12 +1116,31 @@ export default function WhatsAppGroupsModal({
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
                     <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="block text-xs font-medium text-gray-700">Purpose</label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!editingPurposes) {
+                              const nextDraft: Record<string, { label: string; description: string }> = {};
+                              tagOptions.forEach((o) => {
+                                nextDraft[o.value] = { label: o.label, description: o.description };
+                              });
+                              setPurposeDraft(nextDraft);
+                            }
+                            setEditingPurposes((v) => !v);
+                          }}
+                          className="text-[11px] font-medium text-[#008069] hover:underline inline-flex items-center gap-1"
+                        >
+                          <Edit3 className="h-3 w-3" />
+                          {editingPurposes ? 'Close Editor' : 'Edit Names'}
+                        </button>
+                      </div>
                       <Select
-                        label="Purpose"
                         value={newGroup.tag}
                         onChange={(e) => setNewGroup((g) => ({ ...g, tag: e.target.value }))}
                       >
-                        {TAG_OPTIONS.map((opt) => (
+                        {tagOptions.map((opt) => (
                           <option key={opt.value} value={opt.value}>
                             {opt.label}
                           </option>
@@ -1093,6 +1164,91 @@ export default function WhatsAppGroupsModal({
                         : matchedNewLinkGroup
                         ? 'Link Existing Group'
                         : 'Create & Link'}
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {/* Inline Purpose Menu Names & Descriptions Editor */}
+              {editingPurposes && (
+                <div className="border-t border-gray-200 bg-gray-50 p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h5 className="text-xs font-semibold text-gray-900">Customize Purpose Menu Names</h5>
+                      <p className="text-[11px] text-gray-500">
+                        Edit the display name and helper text for each option.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const defaults: Record<string, { label: string; description: string }> = {};
+                        DEFAULT_TAG_OPTIONS.forEach((o) => {
+                          defaults[o.value] = { label: o.label, description: o.description };
+                        });
+                        setPurposeDraft(defaults);
+                      }}
+                      className="text-[11px] font-medium text-gray-600 hover:text-gray-900 hover:underline"
+                    >
+                      Reset Defaults
+                    </button>
+                  </div>
+
+                  <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
+                    {DEFAULT_TAG_OPTIONS.map((opt) => {
+                      const entry = purposeDraft[opt.value] || { label: opt.label, description: opt.description };
+                      return (
+                        <div key={opt.value} className="rounded-lg bg-white border border-gray-200 p-2.5 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[10px] font-mono uppercase text-gray-400">{opt.value}</span>
+                          </div>
+                          <input
+                            type="text"
+                            value={entry.label}
+                            onChange={(e) =>
+                              setPurposeDraft((d) => ({
+                                ...d,
+                                [opt.value]: { ...entry, label: e.target.value },
+                              }))
+                            }
+                            placeholder={opt.label}
+                            className="w-full rounded border border-gray-200 px-2.5 py-1 text-xs font-medium text-gray-900 focus:outline-none focus:ring-1 focus:ring-[#00A884] focus:border-[#00A884]"
+                          />
+                          <input
+                            type="text"
+                            value={entry.description}
+                            onChange={(e) =>
+                              setPurposeDraft((d) => ({
+                                ...d,
+                                [opt.value]: { ...entry, description: e.target.value },
+                              }))
+                            }
+                            placeholder={opt.description}
+                            className="w-full rounded border border-gray-200 px-2.5 py-1 text-[11px] text-gray-600 focus:outline-none focus:ring-1 focus:ring-[#00A884] focus:border-[#00A884]"
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex justify-end gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setEditingPurposes(false)}
+                      disabled={savePurposeLabelsMutation.isPending}
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="!bg-[#00A884] hover:!bg-[#008f70] !text-white"
+                      disabled={savePurposeLabelsMutation.isPending}
+                      onClick={() => savePurposeLabelsMutation.mutate(purposeDraft)}
+                    >
+                      {savePurposeLabelsMutation.isPending ? 'Saving…' : 'Save Menu Names'}
                     </Button>
                   </div>
                 </div>
