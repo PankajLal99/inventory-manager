@@ -145,25 +145,38 @@ export default function Customers() {
 
   const createAndLinkWabaGroupMutation = useMutation({
     mutationFn: async () => {
-      const grpRes = await wabaApi.groups.create({
-        name: newWabaGroup.name.trim(),
-        group_link: newWabaGroup.group_link.trim(),
-        group_jid: newWabaGroup.group_jid.trim(),
-        tag: newWabaGroup.tag,
-        auto_send_attendance: newWabaGroup.auto_send_attendance,
+      const linkTrimmed = newWabaGroup.group_link.trim();
+      const jidTrimmed = newWabaGroup.group_jid.trim();
+      const linkCodeMatch = linkTrimmed.match(/chat\.whatsapp\.com\/([A-Za-z0-9]+)/);
+      const linkCode = linkCodeMatch ? linkCodeMatch[1] : linkTrimmed;
+
+      const existingGrp = wabaGroupsList.find((g: any) => {
+        if (jidTrimmed && String(g.group_jid || '').trim() === jidTrimmed) return true;
+        if (linkCode && String(g.group_link || '').toLowerCase().includes(linkCode.toLowerCase())) return true;
+        return false;
       });
-      const createdGrp = grpRes.data;
-      if (wabaModalCustomer && createdGrp?.id) {
+
+      const targetGrp = existingGrp
+        ? existingGrp
+        : (await wabaApi.groups.create({
+            name: newWabaGroup.name.trim(),
+            group_link: linkTrimmed,
+            group_jid: jidTrimmed,
+            tag: newWabaGroup.tag,
+            auto_send_attendance: newWabaGroup.auto_send_attendance,
+          })).data;
+
+      if (wabaModalCustomer && targetGrp?.id) {
         await wabaApi.customerLinks.upsert({
           customer_id: wabaModalCustomer.id,
-          waba_group_id: createdGrp.id,
+          waba_group_id: targetGrp.id,
           tag: newWabaGroup.tag,
           notify_on_checkin: newWabaGroup.tag === 'attendance_checkin' || newWabaGroup.tag === 'mt_group' || newWabaGroup.tag === 'salary',
           notify_on_invoice: newWabaGroup.tag === 'credit_invoice' || newWabaGroup.tag === 'mt_group',
           notify_on_reminder: newWabaGroup.tag === 'payment_reminder',
         });
       }
-      return createdGrp;
+      return { ...targetGrp, _reused: Boolean(existingGrp) };
     },
     onSuccess: async (createdGrp: any) => {
       await queryClient.invalidateQueries({ queryKey: ['waba-groups'] });
@@ -173,6 +186,8 @@ export default function Customers() {
       setNewWabaGroup({ name: '', group_link: '', group_jid: '', tag: 'credit_invoice', auto_send_attendance: false });
       if (hadLink && !createdGrp?.group_jid) {
         toast('Group linked, but our WhatsApp number is not added to this group yet. Please add our number to the group.', 'error');
+      } else if (createdGrp?._reused) {
+        toast(`Linked existing group "${createdGrp.name}" to customer`, 'success');
       } else {
         toast('WhatsApp group created & verified', 'success');
       }
