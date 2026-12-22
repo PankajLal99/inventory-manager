@@ -39,6 +39,9 @@ export default function InternalLedgerDetail() {
   const [datePreset, setDatePreset] = useState<DateRangePreset>('custom');
   const [showEntryForm, setShowEntryForm] = useState(false);
   const [entryType, setEntryType] = useState<'credit' | 'debit'>('credit');
+  const [entryPaymentMode, setEntryPaymentMode] = useState<'' | 'cash' | 'upi' | 'mix'>('');
+  const [entryCashAmount, setEntryCashAmount] = useState('');
+  const [entryUpiAmount, setEntryUpiAmount] = useState('');
   const [entryData, setEntryData] = useState({
     amount: '',
     description: '',
@@ -125,6 +128,9 @@ export default function InternalLedgerDetail() {
 
   const handleCreateEntry = (type: 'credit' | 'debit') => {
     setEntryType(type);
+    setEntryPaymentMode('');
+    setEntryCashAmount('');
+    setEntryUpiAmount('');
     setShowEntryForm(true);
   };
 
@@ -144,6 +150,9 @@ export default function InternalLedgerDetail() {
       entry_type: entryType,
       amount: parseFloat(entryData.amount),
       description: (entryData.description || '').trim(),
+      payment_mode: entryPaymentMode || undefined,
+      cash_amount: entryPaymentMode === 'mix' && entryCashAmount ? parseFloat(entryCashAmount) : undefined,
+      upi_amount: entryPaymentMode === 'mix' && entryUpiAmount ? parseFloat(entryUpiAmount) : undefined,
       created_at: entryData.date ? dateStringWithCurrentTimeISO(entryData.date) : undefined,
     });
   };
@@ -593,6 +602,63 @@ export default function InternalLedgerDetail() {
               <p className="text-xs text-gray-500 mt-1">Phone: {customer.phone}</p>
             )}
           </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Entry Type
+            </label>
+            <Select
+              value={entryType}
+              onChange={(e) => setEntryType(e.target.value as 'credit' | 'debit')}
+            >
+              <option value="credit">Credit (+)</option>
+              <option value="debit">Debit (-)</option>
+            </Select>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Payment Mode
+            </label>
+            <Select
+              value={entryPaymentMode}
+              onChange={(e) => {
+                setEntryPaymentMode(e.target.value as '' | 'cash' | 'upi' | 'mix');
+                setEntryCashAmount('');
+                setEntryUpiAmount('');
+              }}
+            >
+              <option value="">Regular / Credit</option>
+              <option value="cash">Cash</option>
+              <option value="upi">UPI</option>
+              <option value="mix">Mix (Cash + UPI)</option>
+            </Select>
+          </div>
+
+          {entryPaymentMode === 'mix' && (
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">Cash Amount</label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  placeholder="Cash ₹"
+                  value={entryCashAmount}
+                  onChange={(e) => setEntryCashAmount(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">UPI Amount</label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  placeholder="UPI ₹"
+                  value={entryUpiAmount}
+                  onChange={(e) => setEntryUpiAmount(e.target.value)}
+                />
+              </div>
+            </div>
+          )}
 
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">

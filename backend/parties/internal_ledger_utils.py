@@ -9,6 +9,8 @@ from django.utils import timezone
 
 # Must match INTERNAL_LEDGER_NAME_CONTAINS in parties/views.py
 INTERNAL_LEDGER_NAME_CONTAINS = 'MT SHOP'
+_NON_CREDIT_DESCRIPTION_RE = re.compile(r'\((?:cash|upi|mix|mixed|pending|settlement)\b', re.I)
+_NON_CREDIT_INVOICE_TYPES = frozenset({'cash', 'upi', 'mix', 'mixed', 'pending'})
 
 _INVOICE_NUMBER_PATTERNS = (
     re.compile(r'(?:Credit\s+)?Invoice\s+(\S+)', re.I),
@@ -141,6 +143,51 @@ def _customer_is_mtshop(customer):
     return False
 
 
+def _is_non_credit_invoice_or_description(description, source_ledger_entry_id=None):
+    """Return True for cash/UPI/mix/pending/settlement entries that must not enter MT SHOP ledger."""
+    if description and _NON_CREDIT_DESCRIPTION_RE.search(description):
+        return True
+    if source_ledger_entry_id:
+        from .models import LedgerEntry
+
+        le = (
+            LedgerEntry.objects.filter(pk=source_ledger_entry_id)
+            .select_related('invoice')
+            .only('id', 'invoice_id', 'invoice__invoice_type', 'invoice__status')
+            .first()
+        )
+        if le and le.invoice_id:
+            inv_type = (le.invoice.invoice_type or '').strip().lower()
+            inv_status = (le.invoice.status or '').strip().lower()
+            if inv_type in _NON_CREDIT_INVOICE_TYPES and inv_status != 'credit':
+                return True
+    return False
+
+
+def _customer_has_whatsapp_invoice_dispatch(customer):
+    """Return True only when WABA is enabled and customer has an active invoice/mt_group WhatsApp link."""
+    if not customer:
+        return False
+    try:
+        from backend.waba.models import WABAConfig
+        from backend.waba.services import (
+            INVOICE_TAGS,
+            MT_GROUP_TAGS,
+            resolve_customer_groups_for_tag,
+        )
+
+        cfg = WABAConfig.get_manish_traders_config()
+        if not cfg.is_enabled:
+            return False
+        if resolve_customer_groups_for_tag(customer, INVOICE_TAGS):
+            return True
+        if resolve_customer_groups_for_tag(customer, MT_GROUP_TAGS, flag_field='notify_on_invoice'):
+            return True
+        return False
+    except Exception:
+        return False
+
+
 def create_internal_ledger_entry_if_mtshop(
     customer,
     entry_type,
@@ -151,13 +198,17 @@ def create_internal_ledger_entry_if_mtshop(
     source_ledger_entry_id=None,
 ):
     """
-    If customer name contains "MT SHOP", create an InternalLedgerEntry mirroring
-    main ledger activity. Does NOT update customer.credit_balance (main ledger already did).
-    Use for: invoice checkout, mark as credit, payments, returns, replacements, etc.
+    If customer is MT SHOP, entry is a credit (not cash/UPI/mix/pending/settlement),
+    and customer has active WhatsApp invoice dispatch enabled, create an InternalLedgerEntry.
+    Does NOT update customer.credit_balance (main ledger already did).
     """
     if not customer or not amount or amount <= 0:
         return
     if not _customer_is_mtshop(customer):
+        return
+    if _is_non_credit_invoice_or_description(description, source_ledger_entry_id=source_ledger_entry_id):
+        return
+    if not _customer_has_whatsapp_invoice_dispatch(customer):
         return
     from .models import InternalLedgerEntry
     entry = InternalLedgerEntry.objects.create(
@@ -176,16 +227,23 @@ def create_internal_ledger_entry_if_mtshop(
 def reverse_internal_ledger_entries_for_ledger_entries(ledger_entries, created_by, reason='Reversal'):
     """
     Before deleting main LedgerEntries (e.g. invoice type change or invoice delete),
-    create opposite InternalLedgerEntry for each if customer is MT SHOP.
+    create opposite InternalLedgerEntry for each if customer is MT SHOP and it was mirrored.
     Does NOT update customer.credit_balance (caller already reversed it).
     """
-    from .models import LedgerEntry
+    from .models import InternalLedgerEntry
     for entry in ledger_entries.select_related('customer'):
         if not entry.customer or not entry.amount or entry.amount <= 0:
             continue
         if not _customer_is_mtshop(entry.customer):
             continue
-        from .models import InternalLedgerEntry
+        has_mirrored = bool(
+            entry.id and InternalLedgerEntry.objects.filter(source_ledger_entry_id=entry.id).exists()
+        )
+        if not has_mirrored and (
+            _is_non_credit_invoice_or_description(entry.description)
+            or not _customer_has_whatsapp_invoice_dispatch(entry.customer)
+        ):
+            continue
         reverse_type = 'credit' if entry.entry_type == 'debit' else 'debit'
         reverse_entry = InternalLedgerEntry.objects.create(
             customer=entry.customer,

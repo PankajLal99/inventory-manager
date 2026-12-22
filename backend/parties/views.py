@@ -837,6 +837,22 @@ def ledger_entry_list_create(request):
                 _apply_ledger_entry_balance(entry)
             if entry.invoice_id is None and entry.entry_type == 'credit':
                 sync_main_ledger_payment(entry, request.user)
+                if (entry.payment_mode or '').strip().lower() in {'cash', 'upi', 'mix', 'mixed'}:
+                    try:
+                        from backend.waba.services import notify_salary_group_payment
+
+                        notify_salary_group_payment(
+                            entry.customer,
+                            entry_type=entry.entry_type,
+                            amount=entry.amount,
+                            payment_mode=entry.payment_mode,
+                            description=entry.description or '',
+                            cash_amount=entry.cash_amount,
+                            upi_amount=entry.upi_amount,
+                            source_key=f'le:{entry.id}',
+                        )
+                    except Exception:
+                        pass
             
             return Response(LedgerEntrySerializer(entry).data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
@@ -921,6 +937,22 @@ def ledger_entry_retrieve_update_destroy(request, entry_id):
                 _apply_ledger_entry_balance(entry)
             if entry.invoice_id is None and entry.entry_type == 'credit':
                 sync_main_ledger_payment(entry, request.user)
+                if (entry.payment_mode or '').strip().lower() in {'cash', 'upi', 'mix', 'mixed'}:
+                    try:
+                        from backend.waba.services import notify_salary_group_payment
+
+                        notify_salary_group_payment(
+                            entry.customer,
+                            entry_type=entry.entry_type,
+                            amount=entry.amount,
+                            payment_mode=entry.payment_mode,
+                            description=entry.description or '',
+                            cash_amount=entry.cash_amount,
+                            upi_amount=entry.upi_amount,
+                            source_key=f'le:{entry.id}',
+                        )
+                    except Exception:
+                        pass
             return Response(LedgerEntrySerializer(entry).data)
         if old_affects_balance:
             _apply_ledger_entry_balance(entry)  # Restore on validation error
@@ -1513,6 +1545,8 @@ def internal_ledger_entry_list_create(request):
     if request.method == 'GET':
         queryset = InternalLedgerEntry.objects.select_related('customer', 'created_by').filter(
             _internal_ledger_customer_filter()
+        ).exclude(
+            description__iregex=r'\((cash|upi|mix|mixed)\)'
         )
         customer_id = request.query_params.get('customer', None)
         date_from = request.query_params.get('date_from', None)
@@ -1556,7 +1590,25 @@ def internal_ledger_entry_list_create(request):
             if not entry.created_at:
                 entry.created_at = timezone.now()
                 entry.save(update_fields=['created_at'])
-            
+
+            raw_mode = (request.data.get('payment_mode') or '').strip().lower()
+            cash_amt = request.data.get('cash_amount')
+            upi_amt = request.data.get('upi_amount')
+            if raw_mode in {'cash', 'upi', 'mix', 'mixed'}:
+                if raw_mode in {'mix', 'mixed'}:
+                    parts = []
+                    if cash_amt not in (None, '', 0, '0'):
+                        parts.append(f'Cash ₹{cash_amt}')
+                    if upi_amt not in (None, '', 0, '0'):
+                        parts.append(f'UPI ₹{upi_amt}')
+                    tag = f"[MIX: {' + '.join(parts)}]" if parts else '[MIX]'
+                else:
+                    tag = f'[{raw_mode.upper()}]'
+                desc = (entry.description or '').strip()
+                if tag.upper() not in desc.upper():
+                    entry.description = f'{desc} {tag}'.strip() if desc else tag
+                    entry.save(update_fields=['description'])
+
             # Update customer credit_balance based on entry type
             if entry.customer:
                 if entry.entry_type == 'credit':
@@ -1567,6 +1619,23 @@ def internal_ledger_entry_list_create(request):
 
             from backend.parties.internal_ledger_utils import _sync_salary_advance
             _sync_salary_advance(entry, request.user)
+
+            if raw_mode in {'cash', 'upi', 'mix', 'mixed'} and entry.customer:
+                try:
+                    from backend.waba.services import notify_salary_group_payment
+
+                    notify_salary_group_payment(
+                        entry.customer,
+                        entry_type=entry.entry_type,
+                        amount=entry.amount,
+                        payment_mode=raw_mode,
+                        description=entry.description or '',
+                        cash_amount=cash_amt,
+                        upi_amount=upi_amt,
+                        source_key=f'ile:{entry.id}',
+                    )
+                except Exception:
+                    pass
             
             return Response(
                 InternalLedgerEntrySerializer(
@@ -1629,7 +1698,11 @@ def internal_ledger_summary(request):
     Optional query param entry_type=credit for credit-only totals."""
     if not is_admin_user(request.user):
         return Response({'error': 'Only Admin users can access internal ledger'}, status=status.HTTP_403_FORBIDDEN)
-    base_queryset = InternalLedgerEntry.objects.filter(_internal_ledger_customer_filter())
+    base_queryset = InternalLedgerEntry.objects.filter(
+        _internal_ledger_customer_filter()
+    ).exclude(
+        description__iregex=r'\((cash|upi|mix|mixed)\)'
+    )
     entry_type_filter = request.query_params.get('entry_type', None)
     if entry_type_filter:
         base_queryset = base_queryset.filter(entry_type=entry_type_filter)
@@ -1668,7 +1741,9 @@ def internal_ledger_customer_detail(request, customer_id):
     entry_type = request.query_params.get('entry_type', None)
     search = request.query_params.get('search', None)
     
-    entries = InternalLedgerEntry.objects.filter(customer=customer).select_related('customer', 'created_by')
+    entries = InternalLedgerEntry.objects.filter(customer=customer).exclude(
+        description__iregex=r'\((cash|upi|mix|mixed)\)'
+    ).select_related('customer', 'created_by')
     
     if date_from or date_to:
         date_filter = Q()

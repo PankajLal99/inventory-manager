@@ -962,6 +962,82 @@ class InternalLedgerAPITestCase(APITestCase):
         self.mtshop_customer.refresh_from_db()
         self.assertEqual(self.mtshop_customer.credit_balance, Decimal('0.00'))
 
+    def test_internal_ledger_excludes_cash_upi_mix_entries(self):
+        """GET /internal-ledger/entries/ excludes (CASH), (UPI), (MIX), (MIXED) rows."""
+        InternalLedgerEntry.objects.create(
+            customer=self.mtshop_customer,
+            entry_type='debit',
+            amount=Decimal('100.00'),
+            description='Credit Invoice INV-1',
+            created_by=self.admin,
+        )
+        for desc in [
+            'Invoice INV-2 (CASH)',
+            'Invoice INV-3 (UPI)',
+            'Invoice INV-4 (MIX)',
+            'Invoice INV-5 (MIXED)',
+        ]:
+            InternalLedgerEntry.objects.create(
+                customer=self.mtshop_customer,
+                entry_type='debit',
+                amount=Decimal('50.00'),
+                description=desc,
+                created_by=self.admin,
+            )
+        url = reverse('internal-ledger-entry-list-create')
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]['description'], 'Credit Invoice INV-1')
+
+    def test_create_internal_ledger_requires_whatsapp_and_credit_only(self):
+        """Mirroring to MT SHOP ledger requires active WhatsApp invoice group and credit-only (no cash/upi/mix/pending)."""
+        from backend.parties.internal_ledger_utils import create_internal_ledger_entry_if_mtshop
+        from backend.waba.models import CustomerWABAGroup, WABAConfig, WABAGroup
+
+        cfg = WABAConfig.get_manish_traders_config()
+        cfg.is_enabled = True
+        cfg.save()
+
+        # 1. No WhatsApp group linked -> skipped
+        entry_no_wa = create_internal_ledger_entry_if_mtshop(
+            self.mtshop_customer,
+            'debit',
+            Decimal('100.00'),
+            'Credit Invoice INV-10',
+            self.admin,
+        )
+        self.assertIsNone(entry_no_wa)
+
+        # Link active credit_invoice WABA group
+        grp = WABAGroup.objects.create(name='BILLS TEST', group_jid='120363000000000001@g.us', tag='credit_invoice', is_active=True)
+        CustomerWABAGroup.objects.create(customer=self.mtshop_customer, waba_group=grp, tag='credit_invoice', notify_on_invoice=True, is_active=True)
+
+        # 2. Cash / UPI / Mix / Pending / Settlement -> skipped even with WhatsApp link
+        for desc in [
+            'Invoice INV-11 (CASH)',
+            'Invoice INV-12 (UPI)',
+            'Invoice INV-13 (MIX)',
+            'Invoice INV-14 (PENDING)',
+            'Invoice INV-15 (CASH) (Settlement)',
+        ]:
+            self.assertIsNone(
+                create_internal_ledger_entry_if_mtshop(
+                    self.mtshop_customer, 'debit', Decimal('50.00'), desc, self.admin
+                )
+            )
+
+        # 3. Credit invoice with WhatsApp link -> created
+        entry_ok = create_internal_ledger_entry_if_mtshop(
+            self.mtshop_customer,
+            'debit',
+            Decimal('250.00'),
+            'Credit Invoice INV-16',
+            self.admin,
+        )
+        self.assertIsNotNone(entry_ok)
+        self.assertEqual(InternalLedgerEntry.objects.filter(customer=self.mtshop_customer).count(), 1)
+
 
 class LedgerEntryNotFoundTestCase(APITestCase):
     """Test 404 for invalid entry id on get/update/delete."""

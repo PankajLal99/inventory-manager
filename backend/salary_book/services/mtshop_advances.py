@@ -136,6 +136,15 @@ def _upsert_debit_advance(employee, entry, amount, created_by):
     reason = (entry.description or '').strip() or 'MT Shop purchase'
     if len(reason) > 255:
         reason = reason[:252] + '...'
+    upper_desc = (entry.description or '').upper()
+    if '[UPI]' in upper_desc:
+        adv_mode = SalaryAdvance.MODE_UPI
+    elif '[MIX' in upper_desc:
+        adv_mode = SalaryAdvance.MODE_MIXED
+    elif '[CASH]' in upper_desc:
+        adv_mode = SalaryAdvance.MODE_CASH
+    else:
+        adv_mode = SalaryAdvance.MODE_CASH
 
     existing = SalaryAdvance.objects.filter(source_internal_entry_id=entry.id).first()
     if existing:
@@ -144,6 +153,7 @@ def _upsert_debit_advance(employee, entry, amount, created_by):
         existing.amount = amount
         existing.date = _advance_date(entry.created_at)
         existing.reason = reason
+        existing.payment_mode = adv_mode
         existing.source_invoice_number = invoice_number
         existing.updated_by = created_by
         existing.save(
@@ -151,6 +161,7 @@ def _upsert_debit_advance(employee, entry, amount, created_by):
                 'amount',
                 'date',
                 'reason',
+                'payment_mode',
                 'source_invoice_number',
                 'updated_by',
                 'updated_at',
@@ -162,6 +173,7 @@ def _upsert_debit_advance(employee, entry, amount, created_by):
         employee=employee,
         date=_advance_date(entry.created_at),
         amount=amount,
+        payment_mode=adv_mode,
         reason=reason,
         remarks='Auto-deducted from MT Shop / Shop Boys ledger',
         status=SalaryAdvance.STATUS_ACTIVE,

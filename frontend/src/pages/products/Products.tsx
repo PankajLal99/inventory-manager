@@ -189,6 +189,32 @@ export default function Products() {
     return Array.isArray(list) ? list : [];
   }, [suppliersData]);
 
+  // Clear stale persisted/URL category, brand, or supplier IDs that no longer exist
+  // (e.g. when a category/brand/supplier was deleted), so the UI doesn't show "All"
+  // while querying a deleted ID and returning "No products found".
+  useEffect(() => {
+    if (!categoriesData || !categoryFilter) return;
+    const list = categoriesData?.results || categoriesData?.data || categoriesData || [];
+    if (Array.isArray(list) && !list.some((c: any) => String(c.id) === String(categoryFilter))) {
+      setCategoryFilter('');
+    }
+  }, [categoriesData, categoryFilter]);
+
+  useEffect(() => {
+    if (!brandsData || !brandFilter) return;
+    const list = brandsData?.results || brandsData?.data || brandsData || [];
+    if (Array.isArray(list) && !list.some((b: any) => String(b.id) === String(brandFilter))) {
+      setBrandFilter('');
+    }
+  }, [brandsData, brandFilter]);
+
+  useEffect(() => {
+    if (!suppliersData || !supplierFilter) return;
+    if (!supplierOptions.some((s: any) => String(s.id) === String(supplierFilter))) {
+      setSupplierFilter('');
+    }
+  }, [suppliersData, supplierOptions, supplierFilter]);
+
   const defectiveReady = tagFilter !== 'defective' || (defectiveScopeReady && Boolean(supplierFilter));
 
   useEffect(() => {

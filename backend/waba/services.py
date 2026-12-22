@@ -931,3 +931,81 @@ def dispatch_pos_pending_images(
                 )
             )
     return logs
+
+
+def notify_salary_group_payment(
+    customer,
+    *,
+    entry_type: str,
+    amount,
+    payment_mode: str,
+    description: str = '',
+    cash_amount=None,
+    upi_amount=None,
+    source_key: str = '',
+    dry_run: bool = False,
+) -> list[WABADispatchLog]:
+    """Send a Cash/UPI/Mix payment/entry notification to the customer/employee's linked `salary` WABAGroup(s)."""
+    mode = (payment_mode or '').strip().lower()
+    if mode not in {'cash', 'upi', 'mix', 'mixed'} or not customer:
+        return []
+
+    cfg = WABAConfig.get_manish_traders_config()
+    if not cfg.is_enabled:
+        return []
+
+    groups = resolve_customer_groups_for_tag(customer, SALARY_TAGS)
+    if not groups:
+        try:
+            from backend.salary_book.services.mtshop_advances import find_employee_for_mtshop_customer
+
+            emp = find_employee_for_mtshop_customer(customer)
+            if emp and emp.mtshop_customer_id and emp.mtshop_customer_id != customer.id:
+                groups = resolve_customer_groups_for_tag(emp.mtshop_customer, SALARY_TAGS)
+        except Exception:
+            groups = []
+    if not groups:
+        return []
+
+    amt = Decimal(str(amount or 0))
+    if amt <= 0:
+        return []
+
+    if mode in {'mix', 'mixed'}:
+        parts = []
+        if cash_amount is not None and Decimal(str(cash_amount or 0)) > 0:
+            parts.append(f'Cash ₹{Decimal(str(cash_amount)):,.2f}')
+        if upi_amount is not None and Decimal(str(upi_amount or 0)) > 0:
+            parts.append(f'UPI ₹{Decimal(str(upi_amount)):,.2f}')
+        mode_label = f"MIX ({' + '.join(parts)})" if parts else 'MIX'
+    else:
+        mode_label = mode.upper()
+
+    etype_label = 'Credit (+)' if (entry_type or '').lower() == 'credit' else 'Debit (-)'
+    lines = [
+        '💸 *Cash / UPI Entry — Manish Traders*',
+        f'👤 *{customer.name}*',
+        f'💰 Amount: *₹{amt:,.2f}* ({mode_label})',
+        f'📌 Type: {etype_label}',
+    ]
+    note = (description or '').strip()
+    if note:
+        lines.append(f'📝 Note: {note}')
+    msg = '\n'.join(lines)
+
+    key_base = source_key or f'{customer.id}:{timezone.now().timestamp()}'
+    logs: list[WABADispatchLog] = []
+    for grp in groups:
+        logs.append(
+            dispatch_to_intraflow(
+                event_type=WABADispatchLog.EVENT_LEDGER,
+                waba_group=grp,
+                message_text=msg,
+                dedupe_key=f'salpay:{key_base}:grp:{grp.id}',
+                customer=customer,
+                fallback_phone=getattr(customer, 'phone', '') or '',
+                dry_run=dry_run,
+                force=True,
+            )
+        )
+    return logs
