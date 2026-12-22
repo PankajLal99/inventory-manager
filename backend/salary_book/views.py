@@ -526,8 +526,9 @@ def employee_advance_history(request, pk):
     employee = get_object_or_404(Employee, pk=pk)
     qs = SalaryAdvance.objects.filter(employee=employee).select_related('employee')
     qs = _employee_history_month_filter(qs, request, 'date', employee=employee)
-    # Ledger reads oldest-first so balances read top-to-bottom.
-    qs = qs.order_by('date', 'id')
+    # Ledger reads oldest-first by default; allow order=desc for newest-first views.
+    order = (request.query_params.get('order') or '').strip().lower()
+    qs = qs.order_by('-date', '-id') if order == 'desc' else qs.order_by('date', 'id')
     total_active = qs.filter(status=SalaryAdvance.STATUS_ACTIVE).aggregate(total=Sum('amount'))['total'] or 0
     total_paid = qs.filter(status=SalaryAdvance.STATUS_PAID).aggregate(total=Sum('amount'))['total'] or 0
     start = end = end_marker = None

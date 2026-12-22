@@ -375,8 +375,9 @@ function LeaveHistory({ employeeId }: { employeeId: number }) {
 function AdvanceHistory({ employeeId, employeeName }: { employeeId: number; employeeName: string }) {
   const [open, setOpen] = useState(false);
   const { data, isLoading } = useQuery({
-    queryKey: ['salary-book', 'emp-adv', employeeId],
-    queryFn: async () => (await salaryBookApi.employees.advances(employeeId)).data as Paginated<SalaryAdvance>,
+    queryKey: ['salary-book', 'emp-adv', employeeId, 'desc'],
+    queryFn: async () =>
+      (await salaryBookApi.employees.advances(employeeId, { order: 'desc', page_size: 50 })).data as Paginated<SalaryAdvance>,
   });
   if (isLoading) return <LoadingState message="Loading advances..." />;
   if (!data?.results.length) return <EmptyState icon={Wallet} title="No salary advances recorded." />;
