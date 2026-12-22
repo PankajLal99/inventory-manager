@@ -1535,6 +1535,60 @@ def internal_customer_detail(request, pk):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+def _apply_internal_entry_payment_mode_and_notify(entry, request_data, user, *, is_update=False):
+    """Tag [CASH]/[UPI]/[MIX] on description if payment_mode is given, sync salary advance, and notify salary WABA group."""
+    raw_mode = (request_data.get('payment_mode') or '').strip().lower()
+    cash_amt = request_data.get('cash_amount')
+    upi_amt = request_data.get('upi_amount')
+
+    if raw_mode in {'cash', 'upi', 'mix', 'mixed'}:
+        if raw_mode in {'mix', 'mixed'}:
+            parts = []
+            if cash_amt not in (None, '', 0, '0'):
+                parts.append(f'Cash ₹{cash_amt}')
+            if upi_amt not in (None, '', 0, '0'):
+                parts.append(f'UPI ₹{upi_amt}')
+            tag = f"[MIX: {' + '.join(parts)}]" if parts else '[MIX]'
+        else:
+            tag = f'[{raw_mode.upper()}]'
+        desc = (entry.description or '').strip()
+        if tag.upper() not in desc.upper():
+            entry.description = f'{desc} {tag}'.strip() if desc else tag
+            entry.save(update_fields=['description'])
+
+    from backend.parties.internal_ledger_utils import _sync_salary_advance
+    _sync_salary_advance(entry, user)
+
+    notify_mode = raw_mode
+    if not notify_mode:
+        upper_desc = (entry.description or '').upper()
+        if '[UPI]' in upper_desc:
+            notify_mode = 'upi'
+        elif '[MIX' in upper_desc:
+            notify_mode = 'mix'
+        elif '[CASH]' in upper_desc:
+            notify_mode = 'cash'
+
+    if notify_mode in {'cash', 'upi', 'mix', 'mixed'} and entry.customer:
+        try:
+            from django.utils import timezone
+            from backend.waba.services import notify_salary_group_payment
+
+            key = f'ile:{entry.id}:edit:{int(timezone.now().timestamp())}' if is_update else f'ile:{entry.id}'
+            notify_salary_group_payment(
+                entry.customer,
+                entry_type=entry.entry_type,
+                amount=entry.amount,
+                payment_mode=notify_mode,
+                description=entry.description or '',
+                cash_amount=cash_amt,
+                upi_amount=upi_amt,
+                source_key=key,
+            )
+        except Exception:
+            pass
+
+
 @api_view(['GET', 'POST'])
 @permission_classes([IsAuthenticated])
 def internal_ledger_entry_list_create(request):
@@ -1591,24 +1645,6 @@ def internal_ledger_entry_list_create(request):
                 entry.created_at = timezone.now()
                 entry.save(update_fields=['created_at'])
 
-            raw_mode = (request.data.get('payment_mode') or '').strip().lower()
-            cash_amt = request.data.get('cash_amount')
-            upi_amt = request.data.get('upi_amount')
-            if raw_mode in {'cash', 'upi', 'mix', 'mixed'}:
-                if raw_mode in {'mix', 'mixed'}:
-                    parts = []
-                    if cash_amt not in (None, '', 0, '0'):
-                        parts.append(f'Cash ₹{cash_amt}')
-                    if upi_amt not in (None, '', 0, '0'):
-                        parts.append(f'UPI ₹{upi_amt}')
-                    tag = f"[MIX: {' + '.join(parts)}]" if parts else '[MIX]'
-                else:
-                    tag = f'[{raw_mode.upper()}]'
-                desc = (entry.description or '').strip()
-                if tag.upper() not in desc.upper():
-                    entry.description = f'{desc} {tag}'.strip() if desc else tag
-                    entry.save(update_fields=['description'])
-
             # Update customer credit_balance based on entry type
             if entry.customer:
                 if entry.entry_type == 'credit':
@@ -1617,25 +1653,7 @@ def internal_ledger_entry_list_create(request):
                     entry.customer.credit_balance -= entry.amount
                 entry.customer.save()
 
-            from backend.parties.internal_ledger_utils import _sync_salary_advance
-            _sync_salary_advance(entry, request.user)
-
-            if raw_mode in {'cash', 'upi', 'mix', 'mixed'} and entry.customer:
-                try:
-                    from backend.waba.services import notify_salary_group_payment
-
-                    notify_salary_group_payment(
-                        entry.customer,
-                        entry_type=entry.entry_type,
-                        amount=entry.amount,
-                        payment_mode=raw_mode,
-                        description=entry.description or '',
-                        cash_amount=cash_amt,
-                        upi_amount=upi_amt,
-                        source_key=f'ile:{entry.id}',
-                    )
-                except Exception:
-                    pass
+            _apply_internal_entry_payment_mode_and_notify(entry, request.data, request.user, is_update=False)
             
             return Response(
                 InternalLedgerEntrySerializer(
@@ -1668,9 +1686,7 @@ def internal_ledger_entry_retrieve_update_destroy(request, entry_id):
         if serializer.is_valid():
             entry = serializer.save()
             _apply_ledger_entry_balance(entry)
-            if entry.entry_type == 'debit':
-                from backend.parties.internal_ledger_utils import _sync_salary_advance
-                _sync_salary_advance(entry, request.user)
+            _apply_internal_entry_payment_mode_and_notify(entry, partial_data, request.user, is_update=True)
             invoice_map = resolve_invoices_for_internal_entries([entry])
             return Response(InternalLedgerEntrySerializer(entry, context={'invoice_map': invoice_map}).data)
         _apply_ledger_entry_balance(entry)

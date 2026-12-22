@@ -64,7 +64,7 @@ export default function InternalLedger() {
   });
   const [sortConfig, _setSortConfig] = useState<{ key: string; direction: 'asc' | 'desc' } | null>(null);
   const [editingEntry, setEditingEntry] = useState<any>(null);
-  const [editEntryData, setEditEntryData] = useState({ amount: '', description: '', date: '', entryType: 'credit' as 'credit' | 'debit' });
+  const [editEntryData, setEditEntryData] = useState({ amount: '', description: '', date: '', entryType: 'credit' as 'credit' | 'debit', paymentMode: '' as '' | 'cash' | 'upi' | 'mix' });
   const [deletingEntryId, setDeletingEntryId] = useState<number | null>(null);
 
   const navigate = useNavigate();
@@ -199,7 +199,7 @@ export default function InternalLedger() {
       queryClient.invalidateQueries({ queryKey: ['internal-ledger-summary'] });
       queryClient.invalidateQueries({ queryKey: ['internal-ledger-entries'] });
       setEditingEntry(null);
-      setEditEntryData({ amount: '', description: '', date: '', entryType: 'credit' });
+      setEditEntryData({ amount: '', description: '', date: '', entryType: 'credit', paymentMode: '' });
       toast('Entry updated successfully', 'success');
     },
     onError: (error: any) => { toast(error?.response?.data?.error || 'Failed to update entry', 'error'); },
@@ -981,14 +981,15 @@ export default function InternalLedger() {
       </div>
 
       {/* Edit Entry Modal (Admin only) */}
-      <Modal isOpen={!!editingEntry} onClose={() => { setEditingEntry(null); setEditEntryData({ amount: '', description: '', date: '', entryType: 'credit' }); }} title="Edit Shop Boys Ledger Entry">
+      <Modal isOpen={!!editingEntry} onClose={() => { setEditingEntry(null); setEditEntryData({ amount: '', description: '', date: '', entryType: 'credit', paymentMode: '' }); }} title="Edit Shop Boys Ledger Entry">
         {editingEntry && (
-          <form onSubmit={(e) => { e.preventDefault(); if (!editEntryData.amount || parseFloat(editEntryData.amount) <= 0) { toast('Please enter a valid amount', 'error'); return; } updateEntryMutation.mutate({ id: editingEntry.id, data: { entry_type: editEntryData.entryType, amount: parseFloat(editEntryData.amount), description: (editEntryData.description || '').trim(), created_at: editEntryData.date ? dateStringWithCurrentTimeISO(editEntryData.date) : undefined } }); }} className="space-y-4">
+          <form onSubmit={(e) => { e.preventDefault(); if (!editEntryData.amount || parseFloat(editEntryData.amount) <= 0) { toast('Please enter a valid amount', 'error'); return; } updateEntryMutation.mutate({ id: editingEntry.id, data: { entry_type: editEntryData.entryType, amount: parseFloat(editEntryData.amount), description: (editEntryData.description || '').trim(), payment_mode: editEntryData.paymentMode || undefined, created_at: editEntryData.date ? dateStringWithCurrentTimeISO(editEntryData.date) : undefined } }); }} className="space-y-4">
             <div><label className="block text-sm font-medium text-gray-700 mb-2">Date</label><DatePicker value={editEntryData.date} onChange={(date) => setEditEntryData({ ...editEntryData, date })} required /></div>
             <div><label className="block text-sm font-medium text-gray-700 mb-2">Entry Type</label><Select value={editEntryData.entryType} onChange={(e) => setEditEntryData({ ...editEntryData, entryType: e.target.value as 'credit' | 'debit' })}><option value="credit">Credit</option><option value="debit">Debit</option></Select></div>
+            <div><label className="block text-sm font-medium text-gray-700 mb-2">Payment Mode</label><Select value={editEntryData.paymentMode} onChange={(e) => setEditEntryData({ ...editEntryData, paymentMode: e.target.value as '' | 'cash' | 'upi' | 'mix' })}><option value="">Regular / Credit</option><option value="cash">Cash</option><option value="upi">UPI</option><option value="mix">Mix (Cash + UPI)</option></Select></div>
             <div><label className="block text-sm font-medium text-gray-700 mb-2">Amount</label><Input type="number" step="0.01" value={editEntryData.amount} onChange={(e) => setEditEntryData({ ...editEntryData, amount: e.target.value })} required /></div>
             <div><label className="block text-sm font-medium text-gray-700 mb-2">Description</label><textarea className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" rows={3} value={editEntryData.description} onChange={(e) => setEditEntryData({ ...editEntryData, description: e.target.value })} /></div>
-            <div className="flex gap-2 justify-end"><Button type="button" variant="outline" onClick={() => { setEditingEntry(null); setEditEntryData({ amount: '', description: '', date: '', entryType: 'credit' }); }}>Cancel</Button><Button type="submit" disabled={updateEntryMutation.isPending}>{updateEntryMutation.isPending ? 'Saving...' : 'Save'}</Button></div>
+            <div className="flex gap-2 justify-end"><Button type="button" variant="outline" onClick={() => { setEditingEntry(null); setEditEntryData({ amount: '', description: '', date: '', entryType: 'credit', paymentMode: '' }); }}>Cancel</Button><Button type="submit" disabled={updateEntryMutation.isPending}>{updateEntryMutation.isPending ? 'Saving...' : 'Save'}</Button></div>
           </form>
         )}
       </Modal>
