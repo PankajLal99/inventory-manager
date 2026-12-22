@@ -433,16 +433,11 @@ def notify_attendance_event(
         )
         ev_code = WABADispatchLog.EVENT_CHECKOUT
     else:
-        late_str = (
-            f'Late by {attendance.minutes_late} min'
-            if attendance.is_late and attendance.minutes_late
-            else 'On Time ✅'
-        )
         msg = (
             f'✅ *Attendance Check-In — Manish Traders*\n'
             f'👤 *{employee.name}* ({employee.employee_id})\n'
             f'📅 Date: {attendance.date.strftime("%d %b %Y")}\n'
-            f'🕘 Checked In: *{time_str}* ({late_str})'
+            f'🕘 Checked In: *{time_str}*'
         )
         ev_code = WABADispatchLog.EVENT_CHECKIN
 
