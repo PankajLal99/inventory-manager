@@ -890,6 +890,11 @@ export default function WhatsAppGroupsModal({
                             key={g.id}
                             type="button"
                             onClick={() => {
+                              if (isSelected) {
+                                setSelectedGroupId('');
+                                setAttachInviteLink('');
+                                return;
+                              }
                               setSelectedGroupId(String(g.id));
                               if (g.tag) setLinkTag(g.tag);
                               setAttachInviteLink('');
@@ -939,6 +944,11 @@ export default function WhatsAppGroupsModal({
                                 </div>
                               </div>
                             </div>
+                            {isSelected && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-semibold text-[#075E54] border border-[#9AE6B4] flex-shrink-0">
+                                Selected <X className="h-3 w-3" />
+                              </span>
+                            )}
                           </button>
                         );
                       })
