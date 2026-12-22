@@ -884,13 +884,19 @@ class PurchaseSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         items_data = self.context.get('items_data', None)
         
-        # Store old status and items for validation and stock reversal
+        # Store old status, supplier, purchase_date, and items for validation and label invalidation
         old_status = instance.status
+        old_supplier_id = instance.supplier_id
+        old_purchase_date = instance.purchase_date
         old_items = list(instance.items.all()) if items_data is not None else []
         
         # Update purchase fields
         instance = super().update(instance, validated_data)
         new_status = instance.status
+
+        if instance.supplier_id != old_supplier_id or instance.purchase_date != old_purchase_date:
+            from backend.catalog.models import BarcodeLabel
+            BarcodeLabel.objects.filter(barcode__purchase=instance).update(label_image='')
         
         # Update items if provided
         if items_data is not None:
