@@ -24,15 +24,45 @@ import Input from '../ui/Input';
 import Select from '../ui/Select';
 
 const TAG_OPTIONS = [
-  { value: 'credit_invoice', label: 'Bills & Ledger' },
-  { value: 'attendance_checkin', label: 'Attendance Check-In' },
-  { value: 'salary', label: 'Staff Salary' },
-  { value: 'mt_group', label: 'MT Group (Shop Boys / Pending)' },
-  { value: 'payment_reminder', label: 'Payment Reminders' },
-  { value: 'general', label: 'General' },
+  {
+    value: 'credit_invoice',
+    label: 'Customer Bills & Ledger',
+    description: 'Sends Credit/POS invoices, Repair bills, and Ledger photos',
+  },
+  {
+    value: 'mt_group',
+    label: 'Pending Orders & Staff (MT Group)',
+    description: 'Sends quantity-only Pending bills, Replacement POS, and attendance',
+  },
+  {
+    value: 'attendance_checkin',
+    label: 'Staff Attendance (Check-In / Out)',
+    description: 'Sends daily staff punch-in and punch-out alerts',
+  },
+  {
+    value: 'salary',
+    label: 'Staff Salary & Attendance',
+    description: 'Sends salary slips, advances, and attendance alerts',
+  },
+  {
+    value: 'payment_reminder',
+    label: 'Payment & Collection Reminders',
+    description: 'Sends due balance and overdue payment reminders',
+  },
+  {
+    value: 'stock_update',
+    label: 'Daily Stock Updates (10 AM)',
+    description: 'Sends morning category & brand stock availability updates',
+  },
+  {
+    value: 'general',
+    label: 'General (Manual Only)',
+    description: 'Linked for reference only; no automatic dispatches',
+  },
 ];
 
 const tagLabel = (t: string) => TAG_OPTIONS.find((o) => o.value === t)?.label || t || 'General';
+const tagDescription = (t: string) => TAG_OPTIONS.find((o) => o.value === t)?.description || '';
 
 const extractInviteCode = (url: string) => {
   const match = url.trim().match(/chat\.whatsapp\.com\/([A-Za-z0-9]+)/i);
@@ -939,17 +969,22 @@ export default function WhatsAppGroupsModal({
                   )}
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
-                    <Select
-                      label="Purpose"
-                      value={linkTag}
-                      onChange={(e) => setLinkTag(e.target.value)}
-                    >
-                      {TAG_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </Select>
+                    <div>
+                      <Select
+                        label="Purpose"
+                        value={linkTag}
+                        onChange={(e) => setLinkTag(e.target.value)}
+                      >
+                        {TAG_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </Select>
+                      {tagDescription(linkTag) && (
+                        <p className="mt-1 text-[11px] text-gray-500">{tagDescription(linkTag)}</p>
+                      )}
+                    </div>
                     <Button
                       type="button"
                       size="sm"
@@ -996,17 +1031,22 @@ export default function WhatsAppGroupsModal({
                   )}
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
-                    <Select
-                      label="Purpose"
-                      value={newGroup.tag}
-                      onChange={(e) => setNewGroup((g) => ({ ...g, tag: e.target.value }))}
-                    >
-                      {TAG_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </Select>
+                    <div>
+                      <Select
+                        label="Purpose"
+                        value={newGroup.tag}
+                        onChange={(e) => setNewGroup((g) => ({ ...g, tag: e.target.value }))}
+                      >
+                        {TAG_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </Select>
+                      {tagDescription(newGroup.tag) && (
+                        <p className="mt-1 text-[11px] text-gray-500">{tagDescription(newGroup.tag)}</p>
+                      )}
+                    </div>
                     <Button
                       type="button"
                       size="sm"
