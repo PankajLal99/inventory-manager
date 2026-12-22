@@ -72,13 +72,16 @@ const extractInviteCode = (url: string) => {
 const normalizeWhatsAppLink = (raw: string): string => {
   const trimmed = raw.trim();
   if (!trimmed) return '';
-  const waMatch = trimmed.match(/(?:https?:\/\/)?chat\.whatsapp\.com\/([^\s]+)/i);
+  const waMatch = trimmed.match(/(?:https?:\/\/)?chat\.whatsapp\.com\/([A-Za-z0-9_-]+(?:\?[^\s]*)?)/i);
   if (waMatch) {
     const path = waMatch[1].replace(/[.,;!?]+$/, '');
     return `https://chat.whatsapp.com/${path}`;
   }
+  if (/^[A-Za-z0-9_-]{15,32}$/.test(trimmed)) {
+    return `https://chat.whatsapp.com/${trimmed}`;
+  }
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  return `https://${trimmed}`;
+  return trimmed.includes('.') ? `https://${trimmed}` : trimmed;
 };
 
 const getInitials = (name: string) => {

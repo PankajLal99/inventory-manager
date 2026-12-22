@@ -56,11 +56,13 @@ class WABAGroupSerializer(serializers.ModelSerializer):
     def to_internal_value(self, data):
         if isinstance(data, dict) and data.get('group_link'):
             raw_link = str(data['group_link']).strip()
-            m = re.search(r'(?:https?://)?chat\.whatsapp\.com/([^\s]+)', raw_link, re.IGNORECASE)
+            m = re.search(r'(?:https?://)?chat\.whatsapp\.com/([A-Za-z0-9_-]+(?:\?[^\s]*)?)', raw_link, re.IGNORECASE)
             if m:
                 path = m.group(1).rstrip('.,;!?')
                 data = {**data, 'group_link': f'https://chat.whatsapp.com/{path}'}
-            elif raw_link and not re.match(r'^https?://', raw_link, re.IGNORECASE):
+            elif re.match(r'^[A-Za-z0-9_-]{15,32}$', raw_link):
+                data = {**data, 'group_link': f'https://chat.whatsapp.com/{raw_link}'}
+            elif raw_link and not re.match(r'^https?://', raw_link, re.IGNORECASE) and '.' in raw_link:
                 data = {**data, 'group_link': f'https://{raw_link}'}
         return super().to_internal_value(data)
 
