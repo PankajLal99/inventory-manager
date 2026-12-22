@@ -327,9 +327,9 @@ export default function WhatsAppGroupsModal({
         onClick={onClose}
         aria-hidden="true"
       />
-      <div className="flex min-h-full sm:items-center sm:justify-center p-0 sm:p-4">
+      <div className="flex min-h-full sm:items-center sm:justify-center p-0 sm:p-3">
         <div
-          className="relative w-full sm:max-w-5xl bg-[#F0F2F5] sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col min-h-full sm:min-h-0 sm:max-h-[92vh]"
+          className="relative w-full sm:max-w-[96vw] bg-[#F0F2F5] sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col min-h-full sm:min-h-0 sm:h-[94vh] sm:max-h-[94vh]"
           onClick={(e) => e.stopPropagation()}
         >
           {/* WhatsApp-style Header */}
@@ -837,7 +837,7 @@ export default function WhatsAppGroupsModal({
                   </div>
 
                   {/* Scrollable Group Picker */}
-                  <div className="max-h-72 overflow-y-auto rounded-lg border border-gray-200 divide-y divide-gray-100">
+                  <div className="max-h-[45vh] overflow-y-auto rounded-lg border border-gray-200 divide-y divide-gray-100">
                     {filteredExistingGroups.length === 0 ? (
                       <div className="p-4 text-center text-xs text-gray-500">
                         No matching groups.{' '}
