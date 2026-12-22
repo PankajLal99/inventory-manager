@@ -1693,17 +1693,15 @@ def internal_ledger_entry_retrieve_update_destroy(request, entry_id):
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     if request.method == 'DELETE':
         entry_id = entry.id
-        entry_type = entry.entry_type
         _reverse_ledger_entry_balance(entry)
         entry.delete()
-        if entry_type == 'debit':
-            try:
-                from backend.salary_book.services.mtshop_advances import (
-                    void_advance_for_internal_entry,
-                )
-                void_advance_for_internal_entry(entry_id, updated_by=request.user)
-            except Exception:
-                pass
+        try:
+            from backend.salary_book.services.mtshop_advances import (
+                void_advance_for_internal_entry,
+            )
+            void_advance_for_internal_entry(entry_id, updated_by=request.user)
+        except Exception:
+            pass
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
