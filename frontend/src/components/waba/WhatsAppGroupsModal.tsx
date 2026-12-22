@@ -1,0 +1,1051 @@
+import { useMemo, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  Bell,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Edit3,
+  ExternalLink,
+  Info,
+  Link2,
+  MessageCircle,
+  Pause,
+  Play,
+  Plus,
+  Search,
+  ShieldCheck,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react';
+import { customersApi, wabaApi } from '../../lib/api';
+import { toast } from '../../lib/toast';
+import Button from '../ui/Button';
+import Input from '../ui/Input';
+import Select from '../ui/Select';
+
+const TAG_OPTIONS = [
+  { value: 'credit_invoice', label: 'Bills & Ledger' },
+  { value: 'attendance_checkin', label: 'Attendance Check-In' },
+  { value: 'salary', label: 'Staff Salary' },
+  { value: 'mt_group', label: 'MT Group (Shop Boys / Pending)' },
+  { value: 'payment_reminder', label: 'Payment Reminders' },
+  { value: 'general', label: 'General' },
+];
+
+const tagLabel = (t: string) => TAG_OPTIONS.find((o) => o.value === t)?.label || t || 'General';
+
+const extractInviteCode = (url: string) => {
+  const match = url.trim().match(/chat\.whatsapp\.com\/([A-Za-z0-9]+)/i);
+  return match ? match[1] : url.trim();
+};
+
+const getInitials = (name: string) => {
+  const parts = String(name || 'WA').trim().split(/\s+/);
+  return parts.slice(0, 2).map((p) => p[0]?.toUpperCase() || '').join('') || 'WA';
+};
+
+interface WhatsAppGroupsModalProps {
+  customer: any;
+  onClose: () => void;
+  onCustomerUpdated: (freshCustomer: any) => void;
+  onOpenSalaryBook?: (employeeId: number) => void;
+}
+
+export default function WhatsAppGroupsModal({
+  customer,
+  onClose,
+  onCustomerUpdated,
+  onOpenSalaryBook,
+}: WhatsAppGroupsModalProps) {
+  const queryClient = useQueryClient();
+
+  const [addMode, setAddMode] = useState<'existing' | 'new'>('existing');
+  const [groupSearch, setGroupSearch] = useState('');
+  const [selectedGroupId, setSelectedGroupId] = useState('');
+  const [linkTag, setLinkTag] = useState('credit_invoice');
+  const [attachInviteLink, setAttachInviteLink] = useState('');
+
+  const [newGroup, setNewGroup] = useState({
+    name: '',
+    group_link: '',
+    tag: 'credit_invoice',
+  });
+
+  const [expandedLinkId, setExpandedLinkId] = useState<number | null>(null);
+  const [editingLinkId, setEditingLinkId] = useState<number | null>(null);
+  const [editForm, setEditForm] = useState({ name: '', group_link: '', tag: 'credit_invoice' });
+  const [quickLinkEditId, setQuickLinkEditId] = useState<number | null>(null);
+  const [quickLinkValue, setQuickLinkValue] = useState('');
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [verifyingId, setVerifyingId] = useState<number | null>(null);
+
+  const { data: wabaGroupsData } = useQuery({
+    queryKey: ['waba-groups'],
+    queryFn: async () => (await wabaApi.groups.list()).data,
+    retry: false,
+  });
+
+  const wabaGroupsList = useMemo(
+    () => (Array.isArray(wabaGroupsData?.results) ? wabaGroupsData.results : []),
+    [wabaGroupsData],
+  );
+
+  const wabaGroupsById = useMemo(() => {
+    const map = new Map<number, any>();
+    wabaGroupsList.forEach((g: any) => map.set(g.id, g));
+    return map;
+  }, [wabaGroupsList]);
+
+  const linkedLinks = useMemo(
+    () => (Array.isArray(customer?.waba_group_links) ? customer.waba_group_links : []),
+    [customer],
+  );
+
+  const linkedGroupIds = useMemo(
+    () => new Set(linkedLinks.map((l: any) => l.waba_group_id)),
+    [linkedLinks],
+  );
+
+  const filteredExistingGroups = useMemo(() => {
+    const q = groupSearch.trim().toLowerCase();
+    if (!q) return wabaGroupsList;
+    return wabaGroupsList.filter((g: any) => {
+      const name = String(g.name || '').toLowerCase();
+      const tag = tagLabel(g.tag).toLowerCase();
+      const rawTag = String(g.tag || '').toLowerCase();
+      const link = String(g.group_link || '').toLowerCase();
+      return name.includes(q) || tag.includes(q) || rawTag.includes(q) || link.includes(q);
+    });
+  }, [wabaGroupsList, groupSearch]);
+
+  const selectedGroupObj = useMemo(
+    () => wabaGroupsList.find((g: any) => String(g.id) === selectedGroupId) || null,
+    [wabaGroupsList, selectedGroupId],
+  );
+
+  const matchedNewLinkGroup = useMemo(() => {
+    const code = extractInviteCode(newGroup.group_link);
+    if (!code || code.length < 6) return null;
+    return (
+      wabaGroupsList.find(
+        (g: any) => String(g.group_link || '').toLowerCase().includes(code.toLowerCase()),
+      ) || null
+    );
+  }, [wabaGroupsList, newGroup.group_link]);
+
+  const refreshCustomerAndGroups = async () => {
+    await queryClient.invalidateQueries({ queryKey: ['waba-groups'] });
+    await queryClient.invalidateQueries({ queryKey: ['customers'] });
+    const fresh = await customersApi.get(customer.id);
+    onCustomerUpdated(fresh.data);
+  };
+
+  const copyText = (text: string, id: string) => {
+    navigator.clipboard?.writeText(text);
+    setCopiedId(id);
+    toast('Copied to clipboard', 'success');
+    setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1500);
+  };
+
+  const linkMutation = useMutation({
+    mutationFn: async (payload: {
+      customer_id: number;
+      waba_group_id: number;
+      tag: string;
+      notify_on_checkin?: boolean;
+      notify_on_invoice?: boolean;
+      notify_on_reminder?: boolean;
+      is_active?: boolean;
+      attachLink?: string;
+    }) => {
+      const { attachLink, ...upsertPayload } = payload;
+      if (attachLink && attachLink.trim()) {
+        await wabaApi.groups.update(upsertPayload.waba_group_id, { group_link: attachLink.trim() });
+      }
+      return wabaApi.customerLinks.upsert(upsertPayload);
+    },
+    onSuccess: async () => {
+      setSelectedGroupId('');
+      setAttachInviteLink('');
+      await refreshCustomerAndGroups();
+      toast('WhatsApp group updated', 'success');
+    },
+    onError: (err: any) => {
+      const d = err?.response?.data;
+      toast(d?.detail || d?.group_link?.[0] || 'Failed to update WhatsApp group', 'error');
+    },
+  });
+
+  const unlinkMutation = useMutation({
+    mutationFn: (linkId: number) => wabaApi.customerLinks.delete(linkId),
+    onSuccess: async () => {
+      await refreshCustomerAndGroups();
+      toast('WhatsApp group unlinked', 'success');
+    },
+    onError: () => toast('Failed to unlink group', 'error'),
+  });
+
+  const saveQuickLinkMutation = useMutation({
+    mutationFn: async ({ groupId, link }: { groupId: number; link: string }) =>
+      wabaApi.groups.update(groupId, { group_link: link.trim() }),
+    onSuccess: async () => {
+      setQuickLinkEditId(null);
+      setQuickLinkValue('');
+      await refreshCustomerAndGroups();
+      toast('Invite link saved', 'success');
+    },
+    onError: (err: any) => {
+      const d = err?.response?.data;
+      toast(d?.detail || d?.group_link?.[0] || 'Failed to save invite link', 'error');
+    },
+  });
+
+  const editLinkMutation = useMutation({
+    mutationFn: async (lnk: any) => {
+      const nextName = editForm.name.trim();
+      const nextLink = editForm.group_link.trim();
+      const nextTag = editForm.tag;
+      if (!nextName) throw new Error('Group name is required');
+
+      const linkCode = extractInviteCode(nextLink);
+      const matchingOtherGroup = nextLink
+        ? wabaGroupsList.find(
+            (g: any) =>
+              g.id !== lnk.waba_group_id &&
+              linkCode &&
+              String(g.group_link || '').toLowerCase().includes(linkCode.toLowerCase()),
+          )
+        : null;
+
+      if (matchingOtherGroup) {
+        await wabaApi.customerLinks.delete(lnk.id);
+        await wabaApi.customerLinks.upsert({
+          customer_id: customer.id,
+          waba_group_id: matchingOtherGroup.id,
+          tag: nextTag,
+          notify_on_checkin: lnk.notify_on_checkin,
+          notify_on_invoice: lnk.notify_on_invoice,
+          notify_on_reminder: lnk.notify_on_reminder,
+        });
+        return;
+      }
+
+      // Update current group details in place
+      await wabaApi.groups.update(lnk.waba_group_id, {
+        name: nextName,
+        group_link: nextLink,
+      });
+
+      if (nextTag !== lnk.tag) {
+        await wabaApi.customerLinks.delete(lnk.id);
+        await wabaApi.customerLinks.upsert({
+          customer_id: customer.id,
+          waba_group_id: lnk.waba_group_id,
+          tag: nextTag,
+          notify_on_checkin: nextTag === 'attendance_checkin' || nextTag === 'mt_group' || nextTag === 'salary',
+          notify_on_invoice: nextTag === 'credit_invoice' || nextTag === 'mt_group',
+          notify_on_reminder: nextTag === 'payment_reminder',
+        });
+      }
+    },
+    onSuccess: async () => {
+      setEditingLinkId(null);
+      await refreshCustomerAndGroups();
+      toast('Group details updated', 'success');
+    },
+    onError: (err: any) => {
+      const d = err?.response?.data;
+      toast(d?.detail || d?.group_link?.[0] || err?.message || 'Failed to update group', 'error');
+    },
+  });
+
+  const createAndLinkMutation = useMutation({
+    mutationFn: async () => {
+      const linkTrimmed = newGroup.group_link.trim();
+      const targetGrp = matchedNewLinkGroup
+        ? matchedNewLinkGroup
+        : (
+            await wabaApi.groups.create({
+              name: newGroup.name.trim(),
+              group_link: linkTrimmed,
+              tag: newGroup.tag,
+            })
+          ).data;
+
+      if (targetGrp?.id) {
+        await wabaApi.customerLinks.upsert({
+          customer_id: customer.id,
+          waba_group_id: targetGrp.id,
+          tag: newGroup.tag,
+          notify_on_checkin:
+            newGroup.tag === 'attendance_checkin' || newGroup.tag === 'mt_group' || newGroup.tag === 'salary',
+          notify_on_invoice: newGroup.tag === 'credit_invoice' || newGroup.tag === 'mt_group',
+          notify_on_reminder: newGroup.tag === 'payment_reminder',
+        });
+      }
+      return { ...targetGrp, _reused: Boolean(matchedNewLinkGroup) };
+    },
+    onSuccess: async (createdGrp: any) => {
+      const hadLink = Boolean(newGroup.group_link.trim());
+      setNewGroup({ name: '', group_link: '', tag: 'credit_invoice' });
+      setAddMode('existing');
+      await refreshCustomerAndGroups();
+      if (hadLink && !createdGrp?.group_jid) {
+        toast('Group linked! Add our WhatsApp number to the group and click Verify.', 'error');
+      } else if (createdGrp?._reused) {
+        toast(`Linked existing group "${createdGrp.name}"`, 'success');
+      } else {
+        toast('WhatsApp group created & linked', 'success');
+      }
+    },
+    onError: (err: any) => {
+      const d = err?.response?.data;
+      toast(d?.detail || d?.group_link?.[0] || 'Failed to create WhatsApp group', 'error');
+    },
+  });
+
+  const handleVerifyGroup = async (wabaGroupId: number) => {
+    setVerifyingId(wabaGroupId);
+    try {
+      const res = await wabaApi.groups.checkMembership(wabaGroupId);
+      if (res.data?.is_member && res.data?.group_jid) {
+        toast(`Verified! Group ID: ${res.data.group_jid}`, 'success');
+        await refreshCustomerAndGroups();
+      } else {
+        toast(res.data?.message || 'Our WhatsApp number is not added to this group yet.', 'error');
+      }
+    } catch (e: any) {
+      toast(e?.response?.data?.detail || 'Could not verify group membership', 'error');
+    } finally {
+      setVerifyingId(null);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 overflow-y-auto">
+      <div
+        className="fixed inset-0 bg-gray-900/30 backdrop-blur-[2px] transition-opacity"
+        onClick={onClose}
+        aria-hidden="true"
+      />
+      <div className="flex min-h-full sm:items-center sm:justify-center p-0 sm:p-4">
+        <div
+          className="relative w-full sm:max-w-2xl bg-[#F0F2F5] sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col min-h-full sm:min-h-0 sm:max-h-[90vh]"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {/* WhatsApp-style Header */}
+          <div className="bg-[#075E54] text-white px-5 py-4 flex items-center justify-between flex-shrink-0">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="h-10 w-10 rounded-full bg-[#00A884] flex items-center justify-center font-bold text-sm text-white shadow-inner flex-shrink-0">
+                <MessageCircle className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <h3 className="text-base font-semibold truncate">{customer.name}</h3>
+                  <span className="rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-medium whitespace-nowrap">
+                    {linkedLinks.length} {linkedLinks.length === 1 ? 'group' : 'groups'}
+                  </span>
+                </div>
+                <p className="text-xs text-emerald-100/90 truncate">
+                  WhatsApp Group Mapping &amp; Routing
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-full text-emerald-100 hover:text-white hover:bg-white/10 transition-colors"
+              aria-label="Close"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+
+          {/* Scrollable Body */}
+          <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+            {/* Salary Book Banner */}
+            {customer.salary_book_employee_code && (
+              <div className="rounded-xl border border-emerald-200 bg-[#D9FDD3]/70 px-4 py-2.5 text-xs text-[#075E54] flex items-center justify-between gap-2">
+                <span>
+                  Salary Book Employee: <strong>{customer.salary_book_employee_code}</strong>
+                </span>
+                {onOpenSalaryBook && customer.salary_book_employee_id && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenSalaryBook(customer.salary_book_employee_id)}
+                    className="font-semibold text-[#008069] hover:underline whitespace-nowrap"
+                  >
+                    Open Salary Book →
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Linked Groups Section */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between px-1">
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-gray-500">
+                  Linked WhatsApp Groups ({linkedLinks.length})
+                </h4>
+              </div>
+
+              {linkedLinks.length === 0 ? (
+                <div className="rounded-xl bg-white border border-gray-200/80 p-5 text-center shadow-sm">
+                  <div className="mx-auto h-10 w-10 rounded-full bg-[#D9FDD3] text-[#008069] flex items-center justify-center mb-2">
+                    <MessageCircle className="h-5 w-5" />
+                  </div>
+                  <p className="text-sm font-medium text-gray-900">No WhatsApp groups linked yet</p>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    Pick an existing group or paste a WhatsApp invite link below.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {linkedLinks.map((lnk: any) => {
+                    const groupMeta = wabaGroupsById.get(lnk.waba_group_id);
+                    const isExpanded = expandedLinkId === lnk.id;
+                    const isEditing = editingLinkId === lnk.id;
+                    const isQuickLinking = quickLinkEditId === lnk.id;
+                    const effectiveLink = lnk.group_link || groupMeta?.group_link || '';
+                    const effectiveJid = lnk.group_jid || groupMeta?.group_jid || '';
+
+                    return (
+                      <div
+                        key={lnk.id}
+                        className={`rounded-xl bg-white border transition-shadow shadow-sm ${
+                          lnk.is_active === false ? 'border-gray-200 opacity-80' : 'border-gray-200/90'
+                        }`}
+                      >
+                        {/* Main Card Row */}
+                        <div className="p-3.5 flex flex-col gap-3">
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="flex items-start gap-3 min-w-0">
+                              {/* WhatsApp-style Group Avatar */}
+                              <div className="relative flex-shrink-0">
+                                <div className="h-10 w-10 rounded-full bg-[#D9FDD3] text-[#075E54] flex items-center justify-center font-bold text-xs">
+                                  {getInitials(lnk.name)}
+                                </div>
+                                <span
+                                  className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-white ${
+                                    effectiveJid ? 'bg-[#00A884]' : 'bg-amber-400'
+                                  }`}
+                                  title={effectiveJid ? 'ID Verified' : 'Number Not Added'}
+                                />
+                              </div>
+
+                              <div className="min-w-0 space-y-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-semibold text-sm text-gray-900 truncate">
+                                    {lnk.name}
+                                  </span>
+                                  <span className="rounded-full bg-[#E7FCE8] px-2 py-0.5 text-[11px] font-medium text-[#008069] border border-[#B9F3C6]">
+                                    {tagLabel(lnk.tag)}
+                                  </span>
+                                  {effectiveJid ? (
+                                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 border border-emerald-200">
+                                      <ShieldCheck className="h-3 w-3" />
+                                      Verified
+                                    </span>
+                                  ) : (
+                                    <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 border border-amber-200">
+                                      Number Not Added
+                                    </span>
+                                  )}
+                                  {lnk.is_active === false && (
+                                    <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-600 border border-gray-300">
+                                      Paused
+                                    </span>
+                                  )}
+                                </div>
+
+                                {/* Invite Link Quick Bar */}
+                                {effectiveLink ? (
+                                  <div className="flex items-center gap-1.5 text-xs text-gray-600">
+                                    <Link2 className="h-3.5 w-3.5 text-[#00A884] flex-shrink-0" />
+                                    <a
+                                      href={effectiveLink}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="text-[#008069] hover:underline truncate max-w-[230px] sm:max-w-[300px]"
+                                    >
+                                      {effectiveLink}
+                                    </a>
+                                    <button
+                                      type="button"
+                                      onClick={() => copyText(effectiveLink, `link-${lnk.id}`)}
+                                      className="p-1 rounded hover:bg-gray-100 text-gray-500 hover:text-gray-800"
+                                      title="Copy invite link"
+                                    >
+                                      {copiedId === `link-${lnk.id}` ? (
+                                        <Check className="h-3.5 w-3.5 text-[#00A884]" />
+                                      ) : (
+                                        <Copy className="h-3.5 w-3.5" />
+                                      )}
+                                    </button>
+                                    <a
+                                      href={effectiveLink}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="p-1 rounded hover:bg-gray-100 text-gray-500 hover:text-gray-800"
+                                      title="Open in WhatsApp"
+                                    >
+                                      <ExternalLink className="h-3.5 w-3.5" />
+                                    </a>
+                                  </div>
+                                ) : (
+                                  <div className="flex items-center gap-2 text-xs">
+                                    <span className="text-gray-400">No invite link</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setQuickLinkEditId(isQuickLinking ? null : lnk.id);
+                                        setQuickLinkValue('');
+                                      }}
+                                      className="font-medium text-[#008069] hover:underline inline-flex items-center gap-0.5"
+                                    >
+                                      <Plus className="h-3 w-3" /> Add Link
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Card Action Buttons */}
+                            <div className="flex items-center gap-1 flex-shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => setExpandedLinkId(isExpanded ? null : lnk.id)}
+                                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                                  isExpanded
+                                    ? 'bg-[#E7FCE8] text-[#075E54] border-[#B9F3C6]'
+                                    : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
+                                }`}
+                                title="View Group Details"
+                              >
+                                <Info className="h-3.5 w-3.5" />
+                                <span className="hidden sm:inline">Details</span>
+                                {isExpanded ? (
+                                  <ChevronUp className="h-3.5 w-3.5" />
+                                ) : (
+                                  <ChevronDown className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (isEditing) {
+                                    setEditingLinkId(null);
+                                  } else {
+                                    setEditingLinkId(lnk.id);
+                                    setEditForm({
+                                      name: lnk.name || '',
+                                      group_link: effectiveLink,
+                                      tag: lnk.tag || 'credit_invoice',
+                                    });
+                                  }
+                                }}
+                                className="p-1.5 rounded-lg text-gray-600 hover:text-gray-900 hover:bg-gray-100 border border-transparent hover:border-gray-200 transition-colors"
+                                title="Edit Group"
+                              >
+                                <Edit3 className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  linkMutation.mutate({
+                                    customer_id: customer.id,
+                                    waba_group_id: lnk.waba_group_id,
+                                    tag: lnk.tag,
+                                    notify_on_checkin: lnk.notify_on_checkin,
+                                    notify_on_invoice: lnk.notify_on_invoice,
+                                    notify_on_reminder: lnk.notify_on_reminder,
+                                    is_active: lnk.is_active === false,
+                                  })
+                                }
+                                disabled={linkMutation.isPending}
+                                className="p-1.5 rounded-lg text-gray-600 hover:text-gray-900 hover:bg-gray-100 transition-colors"
+                                title={lnk.is_active === false ? 'Resume' : 'Pause'}
+                              >
+                                {lnk.is_active === false ? (
+                                  <Play className="h-3.5 w-3.5 text-[#00A884]" />
+                                ) : (
+                                  <Pause className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => unlinkMutation.mutate(lnk.id)}
+                                disabled={unlinkMutation.isPending}
+                                className="p-1.5 rounded-lg text-red-500 hover:text-red-700 hover:bg-red-50 transition-colors"
+                                title="Remove Link"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Quick Add Invite Link Inline Input */}
+                          {isQuickLinking && (
+                            <div className="flex items-center gap-2 pt-2 border-t border-gray-100">
+                              <input
+                                type="url"
+                                value={quickLinkValue}
+                                onChange={(e) => setQuickLinkValue(e.target.value)}
+                                placeholder="Paste https://chat.whatsapp.com/..."
+                                className="flex-1 rounded-lg border border-gray-300 px-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-[#00A884]/30 focus:border-[#00A884]"
+                                autoFocus
+                              />
+                              <Button
+                                type="button"
+                                size="sm"
+                                className="!bg-[#00A884] hover:!bg-[#008f70] !text-white"
+                                disabled={!quickLinkValue.trim() || saveQuickLinkMutation.isPending}
+                                onClick={() =>
+                                  saveQuickLinkMutation.mutate({
+                                    groupId: lnk.waba_group_id,
+                                    link: quickLinkValue,
+                                  })
+                                }
+                              >
+                                {saveQuickLinkMutation.isPending ? 'Saving…' : 'Save Link'}
+                              </Button>
+                              <button
+                                type="button"
+                                onClick={() => setQuickLinkEditId(null)}
+                                className="text-xs text-gray-500 hover:text-gray-800 px-1.5"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          )}
+
+                          {/* Verify Banner when number not added */}
+                          {!effectiveJid && (
+                            <div className="flex items-center justify-between gap-2 rounded-lg bg-amber-50/80 border border-amber-200/80 px-3 py-2 text-xs text-amber-900">
+                              <span>Add our WhatsApp number to this group, then verify to activate auto-sending.</span>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={verifyingId === lnk.waba_group_id}
+                                onClick={() => handleVerifyGroup(lnk.waba_group_id)}
+                                className="whitespace-nowrap bg-white"
+                              >
+                                {verifyingId === lnk.waba_group_id ? 'Checking…' : 'Verify Group'}
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Expandable Group Details Drawer */}
+                        {isExpanded && (
+                          <div className="border-t border-gray-100 bg-gray-50/70 px-4 py-3.5 rounded-b-xl space-y-3 text-xs">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              <div className="space-y-1">
+                                <div className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">
+                                  WhatsApp Group ID (JID)
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                  <code className="rounded bg-white border border-gray-200 px-2 py-1 text-[11px] text-gray-700 font-mono truncate max-w-[210px]">
+                                    {effectiveJid || 'Not verified yet'}
+                                  </code>
+                                  {effectiveJid && (
+                                    <button
+                                      type="button"
+                                      onClick={() => copyText(effectiveJid, `jid-${lnk.id}`)}
+                                      className="p-1 rounded hover:bg-gray-200/70 text-gray-500"
+                                      title="Copy Group JID"
+                                    >
+                                      {copiedId === `jid-${lnk.id}` ? (
+                                        <Check className="h-3.5 w-3.5 text-[#00A884]" />
+                                      ) : (
+                                        <Copy className="h-3.5 w-3.5" />
+                                      )}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="space-y-1">
+                                <div className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">
+                                  Group Memberships
+                                </div>
+                                <div className="flex items-center gap-3 text-gray-700">
+                                  <span className="inline-flex items-center gap-1">
+                                    <Users className="h-3.5 w-3.5 text-gray-400" />
+                                    <strong>{groupMeta?.customers_count ?? 1}</strong> linked customer(s)
+                                  </span>
+                                  {groupMeta?.only_active_customers && (
+                                    <span className="text-[11px] text-gray-500">• Active only</span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Notification Triggers */}
+                            <div className="space-y-1.5">
+                              <div className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-gray-400">
+                                <Bell className="h-3 w-3" /> Notification Triggers for {customer.name}
+                              </div>
+                              <div className="flex flex-wrap gap-2">
+                                {[
+                                  { key: 'notify_on_invoice', label: 'Bills & Invoices', active: Boolean(lnk.notify_on_invoice) },
+                                  { key: 'notify_on_checkin', label: 'Attendance Check-In', active: Boolean(lnk.notify_on_checkin) },
+                                  { key: 'notify_on_reminder', label: 'Payment Reminders', active: Boolean(lnk.notify_on_reminder) },
+                                ].map((trig) => (
+                                  <button
+                                    key={trig.key}
+                                    type="button"
+                                    disabled={linkMutation.isPending}
+                                    onClick={() =>
+                                      linkMutation.mutate({
+                                        customer_id: customer.id,
+                                        waba_group_id: lnk.waba_group_id,
+                                        tag: lnk.tag,
+                                        notify_on_checkin:
+                                          trig.key === 'notify_on_checkin' ? !trig.active : lnk.notify_on_checkin,
+                                        notify_on_invoice:
+                                          trig.key === 'notify_on_invoice' ? !trig.active : lnk.notify_on_invoice,
+                                        notify_on_reminder:
+                                          trig.key === 'notify_on_reminder' ? !trig.active : lnk.notify_on_reminder,
+                                        is_active: lnk.is_active !== false,
+                                      })
+                                    }
+                                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium border transition-colors ${
+                                      trig.active
+                                        ? 'bg-[#D9FDD3] text-[#075E54] border-[#9AE6B4]'
+                                        : 'bg-white text-gray-500 border-gray-200 hover:bg-gray-100'
+                                    }`}
+                                  >
+                                    {trig.active && <Check className="h-3 w-3" />}
+                                    {trig.label}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+
+                            {/* Catalog / Automation Tags if present */}
+                            {(groupMeta?.category_names?.length > 0 ||
+                              groupMeta?.brand_names?.length > 0 ||
+                              groupMeta?.description) && (
+                              <div className="pt-2 border-t border-gray-200/70 space-y-1 text-gray-600">
+                                {groupMeta?.description && <p>{groupMeta.description}</p>}
+                                {(groupMeta?.category_names?.length > 0 || groupMeta?.brand_names?.length > 0) && (
+                                  <p className="text-[11px]">
+                                    <strong>Catalog Stock Sync:</strong>{' '}
+                                    {[...(groupMeta.category_names || []), ...(groupMeta.brand_names || [])].join(', ')}
+                                  </p>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Inline Edit Panel */}
+                        {isEditing && (
+                          <div className="border-t border-blue-100 bg-blue-50/50 p-3.5 rounded-b-xl space-y-3">
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-semibold text-blue-950">
+                                Edit Group &amp; Invite Link
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setEditingLinkId(null)}
+                                className="text-xs text-blue-700 hover:underline"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              <Input
+                                label="Group Name *"
+                                value={editForm.name}
+                                onChange={(e) => setEditForm((f) => ({ ...f, name: e.target.value }))}
+                                placeholder="e.g. Bills Lucky Asta"
+                              />
+                              <Select
+                                label="Purpose"
+                                value={editForm.tag}
+                                onChange={(e) => setEditForm((f) => ({ ...f, tag: e.target.value }))}
+                              >
+                                {TAG_OPTIONS.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </Select>
+                            </div>
+                            <Input
+                              label="WhatsApp Invite Link"
+                              value={editForm.group_link}
+                              onChange={(e) => setEditForm((f) => ({ ...f, group_link: e.target.value }))}
+                              placeholder="https://chat.whatsapp.com/..."
+                            />
+                            <div className="flex justify-end gap-2">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => setEditingLinkId(null)}
+                                disabled={editLinkMutation.isPending}
+                              >
+                                Cancel
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                className="!bg-[#00A884] hover:!bg-[#008f70] !text-white"
+                                disabled={!editForm.name.trim() || editLinkMutation.isPending}
+                                onClick={() => editLinkMutation.mutate(lnk)}
+                              >
+                                {editLinkMutation.isPending ? 'Saving…' : 'Save Changes'}
+                              </Button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Add / Link Group Card */}
+            <div className="rounded-xl bg-white border border-gray-200/90 shadow-sm overflow-hidden">
+              {/* Segmented Mode Tabs */}
+              <div className="flex border-b border-gray-200 bg-gray-50/80 p-1 gap-1">
+                <button
+                  type="button"
+                  onClick={() => setAddMode('existing')}
+                  className={`flex-1 py-2 px-3 rounded-lg text-xs font-semibold transition-colors ${
+                    addMode === 'existing'
+                      ? 'bg-white text-[#075E54] shadow-sm border border-gray-200/70'
+                      : 'text-gray-600 hover:text-gray-900'
+                  }`}
+                >
+                  Link Existing Group
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAddMode('new')}
+                  className={`flex-1 py-2 px-3 rounded-lg text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1 ${
+                    addMode === 'new'
+                      ? 'bg-white text-[#075E54] shadow-sm border border-gray-200/70'
+                      : 'text-gray-600 hover:text-gray-900'
+                  }`}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Create New / Paste Link
+                </button>
+              </div>
+
+              {addMode === 'existing' ? (
+                <div className="p-4 space-y-3">
+                  {/* Search Input */}
+                  <div className="relative">
+                    <Search className="h-4 w-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={groupSearch}
+                      onChange={(e) => setGroupSearch(e.target.value)}
+                      placeholder="Search WhatsApp groups by name, purpose, or invite link..."
+                      className="w-full rounded-lg border border-gray-200 bg-[#F0F2F5]/60 pl-9 pr-8 py-2 text-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#00A884]/30 focus:border-[#00A884]"
+                    />
+                    {groupSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setGroupSearch('')}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Scrollable Group Picker */}
+                  <div className="max-h-48 overflow-y-auto rounded-lg border border-gray-200 divide-y divide-gray-100">
+                    {filteredExistingGroups.length === 0 ? (
+                      <div className="p-4 text-center text-xs text-gray-500">
+                        No matching groups.{' '}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNewGroup((g) => ({ ...g, name: groupSearch }));
+                            setAddMode('new');
+                          }}
+                          className="font-semibold text-[#008069] hover:underline"
+                        >
+                          Create &ldquo;{groupSearch || 'New Group'}&rdquo; →
+                        </button>
+                      </div>
+                    ) : (
+                      filteredExistingGroups.map((g: any) => {
+                        const isSelected = String(g.id) === selectedGroupId;
+                        const alreadyLinked = linkedGroupIds.has(g.id);
+                        return (
+                          <button
+                            key={g.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedGroupId(String(g.id));
+                              if (g.tag) setLinkTag(g.tag);
+                              setAttachInviteLink('');
+                            }}
+                            className={`w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left transition-colors ${
+                              isSelected ? 'bg-[#E7FCE8]' : 'hover:bg-gray-50'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div
+                                className={`h-7 w-7 rounded-full flex items-center justify-center text-[10px] font-bold flex-shrink-0 ${
+                                  isSelected
+                                    ? 'bg-[#00A884] text-white'
+                                    : 'bg-gray-100 text-gray-600'
+                                }`}
+                              >
+                                {isSelected ? <Check className="h-3.5 w-3.5" /> : getInitials(g.name)}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-xs font-semibold text-gray-900 truncate">
+                                    {g.name}
+                                  </span>
+                                  {alreadyLinked && (
+                                    <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[10px] font-medium text-gray-600">
+                                      Linked
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-2 text-[11px] text-gray-500">
+                                  <span>{tagLabel(g.tag)}</span>
+                                  <span>•</span>
+                                  <span className={g.group_jid ? 'text-[#008069]' : 'text-amber-600'}>
+                                    {g.group_jid ? 'Verified' : 'Unverified'}
+                                  </span>
+                                  {g.group_link ? (
+                                    <>
+                                      <span>•</span>
+                                      <span className="text-[#008069]">Has Link</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <span>•</span>
+                                      <span className="text-gray-400">No Link</span>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  {/* Optional Quick-Attach Invite Link if selected group has none */}
+                  {selectedGroupObj && !selectedGroupObj.group_link && (
+                    <Input
+                      label="Attach WhatsApp Invite Link (optional)"
+                      value={attachInviteLink}
+                      onChange={(e) => setAttachInviteLink(e.target.value)}
+                      placeholder="https://chat.whatsapp.com/..."
+                    />
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                    <Select
+                      label="Purpose"
+                      value={linkTag}
+                      onChange={(e) => setLinkTag(e.target.value)}
+                    >
+                      {TAG_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </Select>
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="!bg-[#00A884] hover:!bg-[#008f70] !text-white w-full sm:w-auto"
+                      disabled={!selectedGroupId || linkMutation.isPending}
+                      onClick={() =>
+                        linkMutation.mutate({
+                          customer_id: customer.id,
+                          waba_group_id: Number(selectedGroupId),
+                          tag: linkTag,
+                          notify_on_checkin:
+                            linkTag === 'attendance_checkin' || linkTag === 'mt_group' || linkTag === 'salary',
+                          notify_on_invoice: linkTag === 'credit_invoice' || linkTag === 'mt_group',
+                          notify_on_reminder: linkTag === 'payment_reminder',
+                          attachLink: attachInviteLink,
+                        })
+                      }
+                    >
+                      {linkMutation.isPending ? 'Linking…' : 'Link Selected Group'}
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-4 space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <Input
+                      label="WhatsApp Invite Link"
+                      value={newGroup.group_link}
+                      onChange={(e) => setNewGroup((g) => ({ ...g, group_link: e.target.value }))}
+                      placeholder="https://chat.whatsapp.com/..."
+                    />
+                    <Input
+                      label="Group Name *"
+                      value={newGroup.name}
+                      onChange={(e) => setNewGroup((g) => ({ ...g, name: e.target.value }))}
+                      placeholder="e.g. Bills Lucky Asta"
+                    />
+                  </div>
+
+                  {matchedNewLinkGroup && (
+                    <div className="rounded-lg bg-[#E7FCE8] border border-[#B9F3C6] px-3 py-2 text-xs text-[#075E54]">
+                      Matches existing group <strong>{matchedNewLinkGroup.name}</strong> — will link it directly.
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                    <Select
+                      label="Purpose"
+                      value={newGroup.tag}
+                      onChange={(e) => setNewGroup((g) => ({ ...g, tag: e.target.value }))}
+                    >
+                      {TAG_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </Select>
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="!bg-[#00A884] hover:!bg-[#008f70] !text-white"
+                      disabled={
+                        (!newGroup.name.trim() && !matchedNewLinkGroup) || createAndLinkMutation.isPending
+                      }
+                      onClick={() => createAndLinkMutation.mutate()}
+                    >
+                      {createAndLinkMutation.isPending
+                        ? 'Saving…'
+                        : matchedNewLinkGroup
+                        ? 'Link Existing Group'
+                        : 'Create & Link'}
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
