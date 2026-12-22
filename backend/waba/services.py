@@ -17,7 +17,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from .models import CustomerWABAGroup, WABADispatchLog, WABAGroup
+from .models import CustomerWABAGroup, WABAConfig, WABADispatchLog, WABAGroup
 
 logger = logging.getLogger('backend.waba')
 
