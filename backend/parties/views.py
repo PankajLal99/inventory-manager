@@ -156,6 +156,7 @@ def customer_list_create(request):
         exclude_group = request.query_params.get('exclude_group', None)
         exclude_group_name = request.query_params.get('exclude_group_name', None)
         exclude_repair_and_ungrouped = (request.query_params.get('exclude_repair_and_ungrouped') or '').strip().lower() in {'1', 'true', 'yes'}
+        limit_param = (request.query_params.get('limit') or '').strip().lower()
         is_active = (request.query_params.get('is_active') or '').strip().lower()
         if is_active not in {'', 'true', 'false'}:
             return Response({'is_active': ['Must be true or false.']}, status=status.HTTP_400_BAD_REQUEST)
@@ -165,7 +166,7 @@ def customer_list_create(request):
         filters = (
             search or '', customer_group or '', exclude_group or '',
             (exclude_group_name or '').strip().lower(), emoji_filter, is_active,
-            (exact_name or '').strip(), exclude_repair_and_ungrouped,
+            (exact_name or '').strip(), exclude_repair_and_ungrouped, limit_param,
         )
         filter_hash = sha256(json.dumps(filters, ensure_ascii=True).encode()).hexdigest()
         cache_key = f"{get_customer_list_cache_key()}_filters_{filter_hash}"
@@ -209,7 +210,12 @@ def customer_list_create(request):
             queryset = queryset.exclude(customer_group__name__iexact='REPAIR').exclude(
                 Q(customer_group__isnull=True) | Q(customer_group__name__isnull=True) | Q(customer_group__name__exact='')
             )
-        queryset = queryset[:100]  # Limit results for search performance
+        if limit_param == 'all':
+            pass
+        elif limit_param.isdigit() and int(limit_param) > 0:
+            queryset = queryset[:int(limit_param)]
+        else:
+            queryset = queryset[:100]  # Limit results for search performance
         serializer = CustomerSerializer(queryset, many=True)
         response_data = serializer.data
         

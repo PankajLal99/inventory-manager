@@ -108,7 +108,7 @@ export default function Customers() {
   const { data, isLoading, error } = useQuery({
     queryKey: ['customers', search, emojiFilter, statusFilter, customerGroupFilter],
     queryFn: async () => {
-      const params: Record<string, string | number> = { search, exclude_group_name: 'REPAIR' };
+      const params: Record<string, string | number> = { search, exclude_group_name: 'REPAIR', limit: 'all' };
       if (emojiFilter) params.emoji = emojiFilter;
       if (statusFilter) params.is_active = statusFilter;
       if (customerGroupFilter) params.customer_group = customerGroupFilter;
