@@ -144,7 +144,11 @@ def customer_waba_group_links(request):
         if not link_id:
             return Response({'detail': 'Provide link id to delete.'}, status=status.HTTP_400_BAD_REQUEST)
         link = get_object_or_404(CustomerWABAGroup, pk=link_id)
+        linked_customer = link.customer
         link.delete()
+        if linked_customer:
+            from backend.core.model_cache import invalidate_customer_cache
+            invalidate_customer_cache(linked_customer)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     data = request.data if isinstance(request.data, dict) else {}
