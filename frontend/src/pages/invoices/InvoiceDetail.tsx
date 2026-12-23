@@ -7,6 +7,7 @@ import { formatNumber, formatAmountINR, formatAppDate, getTodayDateString, toLoc
 import ProductName from '../../components/ProductName';
 import { formatProductNameHtml } from '../../lib/productNameColorRules';
 import { toast } from '../../lib/toast';
+import { buildCreditInvoiceHtml } from '../credit/creditInvoiceHtml';
 import Badge from '../../components/ui/Badge';
 import Button from '../../components/ui/Button';
 import Card from '../../components/ui/Card';
@@ -1923,6 +1924,36 @@ export default function InvoiceDetail() {
     const lineOffset = opts?.lineOffset ?? 0;
     const lineCount = groupedList.length;
     const subtotalBeforeTradeIn = groupedList.reduce((s, g) => s + g.totalAmount, 0);
+
+    if (!isRepairInvoice && String(inv?.invoice_type || '').toLowerCase() === 'credit') {
+      return buildCreditInvoiceHtml({
+        variant: 'invoice',
+        invoice_number: invoiceNo,
+        customer_name: customerName,
+        store_name: storeName,
+        created_at: inv.created_at,
+        subtotal: subtotalBeforeTradeIn,
+        total: totalAmount,
+        notes: inv.notes || '',
+        status: inv.status,
+        items: pageGroups.map((group) => {
+          const avgUnitPrice = group.totalQuantity > 0 ? group.totalAmount / group.totalQuantity : 0;
+          const productDisplay = group.brand ? `${group.name} (${group.brand})` : group.name;
+          return {
+            product_name: productDisplay,
+            quantity: group.totalQuantity,
+            unit_price: avgUnitPrice,
+            line_total: group.totalAmount,
+          };
+        }),
+        totalQty: totalPcs,
+        totalItems: lineCount,
+        partIndex,
+        partCount,
+        showTotals,
+        lineOffset,
+      });
+    }
 
     const bodyRows = pageGroups
       .map((group, i) => {
