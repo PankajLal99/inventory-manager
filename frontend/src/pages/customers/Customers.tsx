@@ -475,25 +475,32 @@ export default function Customers() {
             ]}>
               {filteredCustomers.map((customer: any) => (
                 <TableRow key={customer.id}>
-                  <TableCell>
+                  <TableCell className="whitespace-normal">
                     <div className="font-medium text-gray-900">{customer.name}</div>
-                    {customer.salary_book_employee_code && (
-                      <span className="mt-0.5 inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 border border-emerald-200 mr-1">
-                        Salary Book: {customer.salary_book_employee_code}
-                      </span>
+                    {(customer.salary_book_employee_code ||
+                      (Array.isArray(customer.waba_group_links) && customer.waba_group_links.length > 0)) && (
+                      <div className="mt-1 flex flex-wrap gap-1 max-w-[260px] sm:max-w-[320px] whitespace-normal">
+                        {customer.salary_book_employee_code && (
+                          <span className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 border border-emerald-200">
+                            Salary Book: {customer.salary_book_employee_code}
+                          </span>
+                        )}
+                        {Array.isArray(customer.waba_group_links) &&
+                          customer.waba_group_links.map((lnk: any) => (
+                            <span
+                              key={lnk.id}
+                              className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium border max-w-full truncate ${
+                                lnk.is_active === false
+                                  ? 'bg-gray-100 text-gray-500 border-gray-300 line-through'
+                                  : 'bg-blue-50 text-blue-700 border-blue-200'
+                              }`}
+                              title={`${lnk.name} · ${lnk.tag}`}
+                            >
+                              {lnk.name} · {lnk.tag}
+                            </span>
+                          ))}
+                      </div>
                     )}
-                    {Array.isArray(customer.waba_group_links) && customer.waba_group_links.map((lnk: any) => (
-                      <span
-                        key={lnk.id}
-                        className={`mt-0.5 inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium border mr-1 ${
-                          lnk.is_active === false
-                            ? 'bg-gray-100 text-gray-500 border-gray-300 line-through'
-                            : 'bg-blue-50 text-blue-700 border-blue-200'
-                        }`}
-                      >
-                        WABA: {lnk.name} · {lnk.tag}
-                      </span>
-                    ))}
                   </TableCell>
                   <TableCell>
                     <span className="text-gray-600">{customer.phone || '-'}</span>

@@ -177,13 +177,13 @@ export default function WabaConfig() {
   ];
 
   const ROUTING_CATEGORIES = [
-    { key: 'invoice', label: 'Credit / POS / Repair Invoices' },
-    { key: 'ledger', label: 'Credit Ledger Statements' },
-    { key: 'mt_group', label: 'Pending Bills & Replacement (MT Group)' },
-    { key: 'attendance', label: 'Attendance Check-In / Out' },
-    { key: 'salary', label: 'Staff Cash / UPI / Salary' },
-    { key: 'reminder', label: 'Payment Reminders' },
-    { key: 'stock', label: '10 AM Stock Broadcasts' },
+    { key: 'invoice', label: purposeOptionsMap.credit_invoice?.label || 'Credit / POS / Repair Invoices' },
+    { key: 'ledger', label: purposeOptionsMap.ledger?.label || 'Credit Ledger Statements' },
+    { key: 'mt_group', label: purposeOptionsMap.mt_group?.label || 'Pending Bills & Replacement (MT Group)' },
+    { key: 'attendance', label: purposeOptionsMap.attendance_checkin?.label || 'Attendance Check-In / Out' },
+    { key: 'salary', label: purposeOptionsMap.salary?.label || 'Staff Cash / UPI / Salary' },
+    { key: 'reminder', label: purposeOptionsMap.payment_reminder?.label || 'Payment Reminders' },
+    { key: 'stock', label: purposeOptionsMap.stock_update?.label || '10 AM Stock Broadcasts' },
   ];
   const routingTagsObj = rules.routing_tags || {};
   const getRoutingTagText = (catKey: string) => {
