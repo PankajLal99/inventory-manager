@@ -129,6 +129,9 @@ class InventoryAPIClient:
             "Accept": "application/json",
             **_build_auth_header(),
         }
+        loopback_https = os.environ.get("INVENTORY_LOOPBACK_FORWARDED_HTTPS", "true").strip().lower() == "true"
+        if loopback_https and url.startswith(("http://127.0.0.1", "http://localhost")):
+            headers["X-Forwarded-Proto"] = "https"
         cleaned_params = (
             {k: v for k, v in params.items() if v is not None and v != ""}
             if params
@@ -162,11 +165,12 @@ class InventoryAPIClient:
         except ValueError:
             data = {"raw": response.text}
 
-        if response.status_code >= 400:
+        if response.status_code >= 300:
             detail = (
                 data.get("detail")
                 or data.get("error")
                 or (data if isinstance(data, str) else None)
+                or response.headers.get("location")
                 or response.text
                 or response.reason_phrase
             )
