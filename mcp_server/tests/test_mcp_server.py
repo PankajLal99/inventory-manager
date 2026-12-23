@@ -163,6 +163,97 @@ class MCPServerHTTPTests(unittest.TestCase):
                 body = auth.json()
                 self.assertEqual(body["result"]["serverInfo"]["name"], "inventory-manager")
 
+    def test_oauth_discovery_and_pkce_flow_for_gemini_and_chatgpt(self) -> None:
+        import base64
+        import hashlib
+        from urllib.parse import parse_qs, urlparse
+
+        redirect_uri = "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-test"
+        verifier = "test-verifier-12345678901234567890"
+        challenge = base64.urlsafe_b64encode(
+            hashlib.sha256(verifier.encode("ascii")).digest()
+        ).rstrip(b"=").decode("ascii")
+
+        env = {
+            "MCP_OAUTH_ENABLED": "true",
+            "MCP_OAUTH_CLIENT_ID": "gemini-client-id",
+            "MCP_OAUTH_CLIENT_SECRET": "gemini-client-secret",
+            "MCP_OAUTH_PASSCODE": "my-passcode",
+            "MCP_SERVER_TOKEN": "static-fallback-token",
+        }
+        with patch.dict(os.environ, env):
+            server.mcp._session_manager = None
+            app = server.build_http_app("streamable-http")
+            with TestClient(app) as client:
+                unauth = client.post(
+                    "/mcp",
+                    json={"jsonrpc": "2.0", "id": 1, "method": "initialize"},
+                    headers={"Accept": "application/json, text/event-stream"},
+                )
+                self.assertEqual(unauth.status_code, 401)
+                self.assertIn("resource_metadata=", unauth.headers.get("www-authenticate", ""))
+
+                pr = client.get("/.well-known/oauth-protected-resource")
+                self.assertEqual(pr.status_code, 200)
+                self.assertTrue(pr.json()["resource"].endswith("/mcp"))
+
+                as_meta = client.get("/.well-known/oauth-authorization-server")
+                self.assertEqual(as_meta.status_code, 200)
+                self.assertTrue(as_meta.json()["token_endpoint"].endswith("/oauth/token"))
+
+                resp = client.post(
+                    "/oauth/authorize",
+                    data={
+                        "client_id": "gemini-client-id",
+                        "redirect_uri": redirect_uri,
+                        "state": "xyz",
+                        "scope": "mcp:tools",
+                        "code_challenge": challenge,
+                        "code_challenge_method": "S256",
+                        "passcode": "my-passcode",
+                    },
+                    follow_redirects=False,
+                )
+                self.assertEqual(resp.status_code, 302)
+                qs = parse_qs(urlparse(resp.headers["location"]).query)
+                code = qs["code"][0]
+                self.assertEqual(qs["state"][0], "xyz")
+
+                tok = client.post(
+                    "/oauth/token",
+                    data={
+                        "grant_type": "authorization_code",
+                        "code": code,
+                        "redirect_uri": redirect_uri,
+                        "client_id": "gemini-client-id",
+                        "client_secret": "gemini-client-secret",
+                        "code_verifier": verifier,
+                    },
+                )
+                self.assertEqual(tok.status_code, 200)
+                access_token = tok.json()["access_token"]
+
+                init_res = client.post(
+                    "/mcp",
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "initialize",
+                        "params": {
+                            "protocolVersion": "2025-03-26",
+                            "capabilities": {},
+                            "clientInfo": {"name": "gemini-web", "version": "1.0"},
+                        },
+                    },
+                    headers={
+                        "Accept": "application/json, text/event-stream",
+                        "Content-Type": "application/json",
+                        "Authorization": f"Bearer {access_token}",
+                    },
+                )
+                self.assertEqual(init_res.status_code, 200)
+                self.assertEqual(init_res.json()["result"]["serverInfo"]["name"], "inventory-manager")
+
 
 if __name__ == "__main__":
     unittest.main()

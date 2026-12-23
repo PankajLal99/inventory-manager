@@ -25,6 +25,7 @@ from starlette.routing import Mount, Route
 
 from .api_catalog import API_CATALOG, APIEndpoint
 from .client import InventoryAPIClient, get_api_base_url
+from .oauth import is_oauth_enabled, oauth_routes, verify_oauth_bearer
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True)
 WRITE_NON_DESTRUCTIVE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False)
@@ -674,18 +675,32 @@ def _is_authorized(request: Request, expected_token: str) -> bool:
     auth_header = request.headers.get("authorization", "")
     if auth_header.lower().startswith("bearer "):
         token = auth_header[7:].strip()
-        return hmac.compare_digest(token, expected_token)
+        if expected_token and hmac.compare_digest(token, expected_token):
+            return True
+        if is_oauth_enabled() and verify_oauth_bearer(token):
+            return True
     api_key = request.headers.get("x-api-key", "").strip()
-    if api_key:
+    if api_key and expected_token:
         return hmac.compare_digest(api_key, expected_token)
     return False
 
 
-def build_http_app(transport: str = "streamable-http") -> Starlette:
-    """Build a Starlette ASGI app exposing /health and the MCP endpoint.
+def _www_authenticate_header(request: Request) -> str:
+    override = os.environ.get("MCP_PUBLIC_URL", "").strip().rstrip("/")
+    if override:
+        origin = override
+    else:
+        proto = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip()
+        host = request.headers.get("x-forwarded-host", request.headers.get("host", request.url.netloc)).split(",")[0].strip()
+        origin = f"{proto}://{host}"
+    return f'Bearer resource_metadata="{origin}/.well-known/oauth-protected-resource"'
 
-    When `MCP_SERVER_TOKEN` is set, all non-health requests must present
-    `Authorization: Bearer <MCP_SERVER_TOKEN>` or `X-API-Key: <MCP_SERVER_TOKEN>`.
+
+def build_http_app(transport: str = "streamable-http") -> Starlette:
+    """Build a Starlette ASGI app exposing /health, OAuth 2.1 endpoints, and MCP.
+
+    When `MCP_SERVER_TOKEN` or OAuth (`MCP_OAUTH_ENABLED` / `MCP_OAUTH_CLIENT_ID`) is set,
+    MCP requests must present a valid OAuth Bearer JWT or `MCP_SERVER_TOKEN`.
     """
     if transport == "sse":
         inner_app = mcp.sse_app()
@@ -695,23 +710,33 @@ def build_http_app(transport: str = "streamable-http") -> Starlette:
     async def health(_request: Request) -> JSONResponse:
         return JSONResponse({"status": "ok", "service": "inventory-manager-mcp", "transport": transport})
 
+    routes = [Route("/health", health, methods=["GET"])]
+    if is_oauth_enabled():
+        routes.extend(oauth_routes())
+    routes.append(Mount("/", app=inner_app))
+
     app = Starlette(
-        routes=[
-            Route("/health", health, methods=["GET"]),
-            Mount("/", app=inner_app),
-        ],
+        routes=routes,
         lifespan=inner_app.router.lifespan_context,
     )
 
     expected_token = os.environ.get("MCP_SERVER_TOKEN", "").strip()
-    if expected_token:
+    if expected_token or is_oauth_enabled():
         async def _bearer_dispatch(request: Request, call_next):
-            if request.method == "OPTIONS" or request.url.path == "/health":
+            path = request.url.path
+            if (
+                request.method == "OPTIONS"
+                or path == "/health"
+                or path.startswith("/.well-known/")
+                or path.startswith("/oauth/")
+            ):
                 return await call_next(request)
             if not _is_authorized(request, expected_token):
+                headers = {"WWW-Authenticate": _www_authenticate_header(request)} if is_oauth_enabled() else {}
                 return JSONResponse(
-                    {"error": "Unauthorized. Provide Authorization: Bearer <MCP_SERVER_TOKEN>."},
+                    {"error": "Unauthorized. Provide a valid Bearer token or complete OAuth."},
                     status_code=401,
+                    headers=headers,
                 )
             return await call_next(request)
 
