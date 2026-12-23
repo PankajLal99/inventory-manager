@@ -14,6 +14,11 @@ _ALLOWED = {
     'category-list-create': {'GET'},
     'brand-list-create': {'GET'},
     'store-list-create': {'GET'},
+    'warehouse-list-create': {'GET'},
+    'supplier-list-create': {'GET'},
+    'purchase-list-create': {'GET', 'POST'},
+    'purchase-detail': {'GET', 'PATCH'},
+    'purchase-items': {'GET', 'POST', 'PATCH', 'DELETE'},
     'global-search': {'GET'},
     'stock-list': {'GET'},
     'stock-low': {'GET'},
@@ -81,6 +86,12 @@ def _validate_write(request, name):
                  and _positive_integer(data['quantity']) and data['unit_price'] == '0.00')
     elif name == 'credit-cart-item-detail':
         valid = set(data) == {'quantity'} and _positive_integer(data['quantity'])
+    elif name == 'purchase-list-create':
+        valid = data.get('status', 'draft') == 'draft'
+    elif name == 'purchase-detail':
+        valid = 'status' not in data or data.get('status') == 'draft'
+    elif name == 'purchase-items':
+        valid = True
     elif name and name.startswith('waba-'):
         valid = True
     else:

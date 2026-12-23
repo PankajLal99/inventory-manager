@@ -60,7 +60,9 @@ mcp = FastMCP(
         "Inventory Manager MCP server in Code Mode. Always prefer `read_api_batch` to fetch "
         "multiple read-only GET endpoints in parallel in a single call instead of calling tools "
         "one at a time. Use `list_apis` first if you need exact endpoint names or routes. "
-        "Use `call_api` or `execute_api_batch` only when a POST/PUT/PATCH/DELETE write is needed."
+        "To create a purchase, ALWAYS use `create_draft_purchase` (creates a draft purchase for "
+        "user review/approval) and NEVER finalize a purchase unless the user explicitly asks to "
+        "approve/finalize it. Use `call_api` or `execute_api_batch` for other writes."
     ),
     stateless_http=True,
     json_response=True,
@@ -584,6 +586,63 @@ async def read_api_batch(calls: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 @mcp.tool(annotations=WRITE_NON_DESTRUCTIVE)
+async def create_draft_purchase(
+    purchase_date: str,
+    items: list[dict[str, Any]],
+    supplier_id: int | None = None,
+    store_id: int | None = None,
+    warehouse_id: int | None = None,
+    bill_number: str = "",
+    notes: str = "",
+) -> Any:
+    """Create a DRAFT purchase order for user review and approval (never auto-finalizes).
+
+    Args:
+        purchase_date: Date in YYYY-MM-DD format.
+        items: Non-empty list of line items, each with `product` (product ID),
+            `quantity` (> 0), `unit_price` (>= 0), and optional `selling_price`,
+            `shop_quantity`, `warehouse_quantity`.
+        supplier_id: Optional supplier ID (look up via `suppliers` endpoint).
+        store_id: Optional store ID (look up via `stores` endpoint).
+        warehouse_id: Optional warehouse ID (look up via `warehouses` endpoint).
+        bill_number: Optional supplier bill/invoice number.
+        notes: Optional notes.
+    """
+    if not items:
+        raise ValueError("items must be a non-empty list of purchase line items.")
+    cleaned_items: list[dict[str, Any]] = []
+    for idx, item in enumerate(items):
+        if not isinstance(item, dict):
+            raise ValueError(f"Item {idx} must be an object.")
+        if not item.get("product"):
+            raise ValueError(f"Item {idx} is missing required `product` ID.")
+        qty = float(item.get("quantity", 0))
+        if qty <= 0:
+            raise ValueError(f"Item {idx} `quantity` must be > 0.")
+        if "unit_price" not in item:
+            raise ValueError(f"Item {idx} is missing required `unit_price`.")
+        cleaned_items.append(item)
+
+    payload: dict[str, Any] = {
+        "purchase_date": purchase_date,
+        "status": "draft",
+        "items": cleaned_items,
+    }
+    if supplier_id is not None:
+        payload["supplier"] = supplier_id
+    if store_id is not None:
+        payload["store"] = store_id
+    if warehouse_id is not None:
+        payload["warehouse"] = warehouse_id
+    if bill_number:
+        payload["bill_number"] = bill_number
+    if notes:
+        payload["notes"] = notes
+
+    return await _client.post("/purchases/", json_body=payload)
+
+
+@mcp.tool(annotations=WRITE_NON_DESTRUCTIVE)
 async def call_api(
     endpoint: str,
     method: str = "",
@@ -704,7 +763,15 @@ def _register_catalog_tools() -> None:
 def _configure_tool_mode() -> None:
     mode = os.environ.get("MCP_TOOL_MODE", "all").strip().lower()
     if mode == "code":
-        keep = {"search", "fetch", "list_apis", "read_api_batch", "call_api", "execute_api_batch"}
+        keep = {
+            "search",
+            "fetch",
+            "list_apis",
+            "read_api_batch",
+            "create_draft_purchase",
+            "call_api",
+            "execute_api_batch",
+        }
         for name in list(mcp._tool_manager._tools.keys()):
             if name not in keep:
                 mcp._tool_manager._tools.pop(name, None)

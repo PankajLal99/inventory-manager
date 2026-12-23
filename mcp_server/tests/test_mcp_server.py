@@ -162,6 +162,36 @@ class MCPServerToolTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(res["results"][1]["ok"])
             self.assertIn("only permits GET", res["results"][1]["error"])
 
+    async def test_create_draft_purchase_forces_draft_status(self) -> None:
+        with self.assertRaises(ValueError):
+            await server.create_draft_purchase(purchase_date="2026-12-23", items=[])
+        with self.assertRaises(ValueError):
+            await server.create_draft_purchase(
+                purchase_date="2026-12-23",
+                items=[{"product": 1, "quantity": 0, "unit_price": "10.00"}],
+            )
+
+        with patch.object(server._client, "post", new=AsyncMock(return_value={"id": 55, "status": "draft"})) as mock_post:
+            res = await server.create_draft_purchase(
+                purchase_date="2026-12-23",
+                supplier_id=3,
+                store_id=1,
+                notes="Created by AI for review",
+                items=[{"product": 10, "quantity": 5, "unit_price": "120.00"}],
+            )
+            self.assertEqual(res["status"], "draft")
+            mock_post.assert_awaited_once_with(
+                "/purchases/",
+                json_body={
+                    "purchase_date": "2026-12-23",
+                    "status": "draft",
+                    "items": [{"product": 10, "quantity": 5, "unit_price": "120.00"}],
+                    "supplier": 3,
+                    "store": 1,
+                    "notes": "Created by AI for review",
+                },
+            )
+
 
 class MCPServerHTTPTests(unittest.TestCase):
     def test_health_and_bearer_auth_and_streamable_http_initialize(self) -> None:
