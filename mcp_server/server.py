@@ -651,8 +651,12 @@ async def add_expense(
     expense_date: str = "",
     lender_name: str = "Manish Traders",
     borrower_name: str = "",
+    shop_boy_customer_id: int | None = None,
 ) -> Any:
     """Record a new expense with payment mode (`CASH` or `ONLINE`).
+
+    If `shop_boy_customer_id` is given or `borrower_name` matches a Shop Boy (MTSHOP),
+    it also automatically records a Shop Boys Ledger debit entry and sends the WhatsApp message.
 
     Args:
         expense_type: Category/description of expense (e.g. 'Tea', 'Transport', 'Rent').
@@ -660,7 +664,8 @@ async def add_expense(
         payment_mode: Payment mode: 'CASH' or 'ONLINE' (also accepts 'upi'/'online'/'bank').
         expense_date: Date in YYYY-MM-DD format (defaults to today).
         lender_name: Payer/lender name (default 'Manish Traders').
-        borrower_name: Optional payee/borrower name.
+        borrower_name: Optional payee/borrower or Shop Boy name.
+        shop_boy_customer_id: Optional MTSHOP customer ID to link directly to Shop Boys Ledger.
     """
     if expense_amount <= 0:
         raise ValueError("expense_amount must be greater than 0.")
@@ -678,6 +683,8 @@ async def add_expense(
         "lender_name": lender_name.strip() or "Manish Traders",
         "borrower_name": borrower_name.strip(),
     }
+    if shop_boy_customer_id is not None:
+        payload["shop_boy_customer_id"] = shop_boy_customer_id
     return await _client.post("/expenses/", json_body=payload)
 
 

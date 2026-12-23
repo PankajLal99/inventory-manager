@@ -1545,7 +1545,10 @@ def _apply_internal_entry_payment_mode_and_notify(entry, request_data, user, *, 
         elif '[CASH]' in upper_desc:
             notify_mode = 'cash'
 
-    if notify_mode in {'cash', 'upi', 'mix', 'mixed'} and entry.customer:
+    if not notify_mode:
+        notify_mode = 'ledger'
+
+    if notify_mode in {'cash', 'upi', 'mix', 'mixed', 'ledger'} and entry.customer:
         try:
             from django.utils import timezone
             from backend.waba.services import notify_salary_group_payment

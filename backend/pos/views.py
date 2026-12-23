@@ -6963,6 +6963,64 @@ def _user_can_view_expense(user, expense):
     return not _expense_created_by_privileged_user(expense)
 
 
+def _resolve_shop_boy_for_expense(expense, request_data):
+    """Resolve an active MTSHOP Customer from explicit ID or borrower_name."""
+    from backend.parties.models import Customer
+
+    mtshop_qs = Customer.objects.filter(
+        customer_group__name__iexact='MTSHOP',
+        is_active=True,
+    )
+    explicit_id = request_data.get('shop_boy_customer_id') or request_data.get('internal_customer_id')
+    if explicit_id:
+        return mtshop_qs.filter(pk=explicit_id).first()
+
+    candidate = (expense.borrower_name or '').strip()
+    if not candidate:
+        return None
+    from backend.waba.services import normalize_person_name
+
+    norm_target = normalize_person_name(candidate)
+    if not norm_target:
+        return None
+    for cust in mtshop_qs:
+        if normalize_person_name(cust.name) == norm_target:
+            return cust
+    return None
+
+
+def _sync_expense_to_shop_boy_ledger(expense, request_data, user):
+    """If expense targets a Shop Boy (MTSHOP), create an InternalLedgerEntry and trigger WABA notify."""
+    shop_boy = _resolve_shop_boy_for_expense(expense, request_data)
+    if shop_boy is None:
+        return None
+
+    from django.utils import timezone
+    from backend.parties.models import InternalLedgerEntry
+    from backend.parties.views import _apply_internal_entry_payment_mode_and_notify
+
+    pay_mode = 'upi' if (expense.payment_choices_type or '').upper() == 'ONLINE' else 'cash'
+    desc = f"{expense.expense_type} (Expense #{expense.id})"
+    entry = InternalLedgerEntry.objects.create(
+        customer=shop_boy,
+        entry_type='debit',
+        amount=expense.expense_amount,
+        description=desc,
+        created_by=user,
+        created_at=timezone.now(),
+    )
+    shop_boy.credit_balance -= expense.expense_amount
+    shop_boy.save(update_fields=['credit_balance', 'updated_at'])
+
+    _apply_internal_entry_payment_mode_and_notify(
+        entry,
+        {'payment_mode': pay_mode},
+        user,
+        is_update=False,
+    )
+    return entry
+
+
 @api_view(['GET', 'POST'])
 @permission_classes([IsAuthenticated])
 def expense_list_create(request):
@@ -6998,7 +7056,15 @@ def expense_list_create(request):
     serializer = ExpenseSerializer(data=request.data)
     if serializer.is_valid():
         expense = serializer.save(created_by=request.user, last_updated_by=request.user)
-        return Response(ExpenseSerializer(expense).data, status=status.HTTP_201_CREATED)
+        payload = ExpenseSerializer(expense).data
+        try:
+            ledger_entry = _sync_expense_to_shop_boy_ledger(expense, request.data, request.user)
+            if ledger_entry is not None:
+                payload['internal_ledger_entry_id'] = ledger_entry.id
+                payload['shop_boy_customer_id'] = ledger_entry.customer_id
+        except Exception:
+            logger.exception('Failed syncing expense=%s to Shop Boys ledger', expense.id)
+        return Response(payload, status=status.HTTP_201_CREATED)
     return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 

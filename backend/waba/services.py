@@ -976,7 +976,7 @@ def notify_salary_group_payment(
 ) -> list[WABADispatchLog]:
     """Send a Cash/UPI/Mix payment/entry notification to the customer/employee's linked `salary` WABAGroup(s)."""
     mode = (payment_mode or '').strip().lower()
-    if mode not in {'cash', 'upi', 'mix', 'mixed'} or not customer:
+    if mode not in {'cash', 'upi', 'mix', 'mixed', 'ledger'} or not customer:
         return []
 
     cfg = WABAConfig.get_manish_traders_config()
@@ -1011,11 +1011,16 @@ def notify_salary_group_payment(
     else:
         mode_label = mode.upper()
 
+    if mode == 'ledger':
+        mode_str = ''
+    else:
+        mode_str = f' ({mode_label})'
+
     etype_label = 'Credit (+)' if (entry_type or '').lower() == 'credit' else 'Debit (-)'
     lines = [
         '💸 *Cash / UPI Entry — Manish Traders*',
         f'👤 *{customer.name}*',
-        f'💰 Amount: *₹{amt:,.2f}* ({mode_label})',
+        f'💰 Amount: *₹{amt:,.2f}*{mode_str}',
         f'📌 Type: {etype_label}',
     ]
     note = (description or '').strip()
