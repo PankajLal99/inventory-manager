@@ -1,6 +1,6 @@
 import { useNavigate } from 'react-router-dom';
 import Card from '../../components/ui/Card';
-import { ArrowRight, RefreshCw, Package, ScanLine } from 'lucide-react';
+import { ArrowRight, RefreshCw, ScanLine } from 'lucide-react';
 
 export default function Replacement() {
   const navigate = useNavigate();
@@ -12,7 +12,7 @@ export default function Replacement() {
         <p className="text-gray-600">Choose a replacement type to proceed</p>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {/* Replacement POS */}
         <Card className="hover:shadow-lg transition-shadow cursor-pointer" onClick={() => navigate('/replacement/pos')}>
           <div className="p-6 space-y-4">
@@ -50,25 +50,6 @@ export default function Replacement() {
             </div>
           </div>
         </Card>
-
-        {/* Return to Stock */}
-        <Card className="hover:shadow-lg transition-shadow cursor-pointer" onClick={() => navigate('/replacement/return-to-stock')}>
-          <div className="p-6 space-y-4">
-            <div className="flex items-center gap-3">
-              <div className="p-3 bg-green-100 rounded-lg">
-                <Package className="h-6 w-6 text-green-600" />
-              </div>
-              <h2 className="text-xl font-semibold text-gray-900">Return to Stock</h2>
-            </div>
-            <p className="text-gray-600 text-sm">
-              Return items to inventory. Items are removed from invoice and added back to stock. Customer receives a refund (credit entry in ledger).
-            </p>
-            <div className="flex items-center gap-2 text-green-600 font-medium">
-              <span>Get Started</span>
-              <ArrowRight className="h-4 w-4" />
-            </div>
-          </div>
-        </Card>
       </div>
 
       <div className="bg-gray-50 border border-gray-200 rounded-lg p-6">
@@ -76,9 +57,6 @@ export default function Replacement() {
         <div className="space-y-3 text-sm text-gray-700">
           <div>
             <strong className="text-blue-600">Replace Product:</strong> Use this when a customer wants to exchange an item for another item (same or different product). The system handles inventory updates and price differences automatically.
-          </div>
-          <div>
-            <strong className="text-green-600">Return to Stock:</strong> Use this for simple returns where items are just being returned to inventory. Customer gets a refund and items are available for sale again.
           </div>
         </div>
       </div>
