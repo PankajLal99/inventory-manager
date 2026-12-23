@@ -250,15 +250,63 @@ def sync_main_ledger_payment(ledger_entry, user=None) -> None:
         auto_bump_follow_up_after_payment(credit_customer, user=user)
 
 
-WHOLESALE_CREDIT_LEDGER_SYNC_USERNAMES = frozenset({'wholesale', 'wholesale1', 'wholesale2'})
+WHOLESALE_CREDIT_LEDGER_SYNC_USERNAMES = frozenset({
+    'wholesale',
+    'wholesale1',
+    'wholesale2',
+    'counter1',
+    'counter2',
+    'manishtraders',
+})
 WHOLESALE_CREDIT_LEDGER_SYNC_START_DATE = date(2026, 12, 23)
+
+
+def get_credit_ledger_sync_config() -> dict:
+    """
+    Read dynamic POS-to-Credit-Ledger sync settings from WABAConfig.rules,
+    falling back to module defaults when unavailable.
+    """
+    enabled = True
+    all_users = False
+    usernames = set(WHOLESALE_CREDIT_LEDGER_SYNC_USERNAMES)
+    start_date = WHOLESALE_CREDIT_LEDGER_SYNC_START_DATE
+
+    try:
+        from backend.waba.models import WABAConfig
+
+        cfg = WABAConfig.get_manish_traders_config()
+        rules = cfg.rules or {}
+        if 'credit_ledger_sync_enabled' in rules:
+            enabled = bool(rules.get('credit_ledger_sync_enabled'))
+        if 'credit_ledger_sync_all_users' in rules:
+            all_users = bool(rules.get('credit_ledger_sync_all_users'))
+        raw_users = rules.get('credit_ledger_sync_usernames')
+        if isinstance(raw_users, list):
+            parsed = {str(u).strip().lower() for u in raw_users if str(u).strip()}
+            if parsed:
+                usernames = parsed
+        raw_date = str(rules.get('credit_ledger_sync_start_date') or '').strip()
+        if raw_date:
+            try:
+                start_date = date.fromisoformat(raw_date)
+            except ValueError:
+                pass
+    except Exception:
+        pass
+
+    return {
+        'enabled': enabled,
+        'all_users': all_users,
+        'usernames': frozenset(usernames),
+        'start_date': start_date,
+    }
 
 
 def is_wholesale_pos_credit_invoice(invoice) -> bool:
     """
-    Return True when a main-POS Invoice was created by wholesale / wholesale1 / wholesale2
-    on/after WHOLESALE_CREDIT_LEDGER_SYNC_START_DATE and is an active credit invoice
-    with a customer and positive total.
+    Return True when a main-POS Invoice matches the dynamic Credit Ledger sync
+    rules (from WABAConfig) and is an active credit invoice with a customer and
+    positive total on/after the configured start date.
     """
     if not invoice or not getattr(invoice, 'pk', None):
         return False
@@ -266,15 +314,20 @@ def is_wholesale_pos_credit_invoice(invoice) -> bool:
         return False
     if getattr(invoice, 'status', None) != 'credit' or getattr(invoice, 'invoice_type', None) != 'credit':
         return False
+    cfg = get_credit_ledger_sync_config()
+    if not cfg['enabled']:
+        return False
     created_at = getattr(invoice, 'created_at', None)
-    if created_at is not None and timezone.localtime(created_at).date() < WHOLESALE_CREDIT_LEDGER_SYNC_START_DATE:
+    if created_at is not None and timezone.localtime(created_at).date() < cfg['start_date']:
         return False
     total = Decimal(str(getattr(invoice, 'total', None) or 0))
     if total <= Decimal('0.00'):
         return False
+    if cfg['all_users']:
+        return True
     created_by = getattr(invoice, 'created_by', None)
     username = (getattr(created_by, 'username', None) or '').strip().lower()
-    return username in WHOLESALE_CREDIT_LEDGER_SYNC_USERNAMES
+    return username in cfg['usernames']
 
 
 def unsync_wholesale_pos_credit_invoice(invoice_or_id) -> None:

@@ -43,6 +43,8 @@ export default function WabaConfig() {
     include_caption: false,
   });
   const [wholesaleUsersDraft, setWholesaleUsersDraft] = useState<string | null>(null);
+  const [creditLedgerUsersDraft, setCreditLedgerUsersDraft] = useState<string | null>(null);
+  const [creditLedgerStartDateDraft, setCreditLedgerStartDateDraft] = useState<string | null>(null);
   const [routingTagsDraft, setRoutingTagsDraft] = useState<Record<string, string> | null>(null);
   const [triggerSearch, setTriggerSearch] = useState('');
   const [showTriggerTree, setShowTriggerTree] = useState(true);
@@ -96,6 +98,16 @@ export default function WabaConfig() {
       : Array.isArray(rules.pending_wholesale_usernames)
       ? rules.pending_wholesale_usernames.join(', ')
       : 'wholesale, wholesale1, wholesale2';
+  const creditLedgerUsersValue =
+    creditLedgerUsersDraft !== null
+      ? creditLedgerUsersDraft
+      : Array.isArray(rules.credit_ledger_sync_usernames)
+      ? rules.credit_ledger_sync_usernames.join(', ')
+      : 'wholesale, wholesale1, wholesale2, counter1, counter2, manishtraders';
+  const creditLedgerStartDateValue =
+    creditLedgerStartDateDraft !== null
+      ? creditLedgerStartDateDraft
+      : String(rules.credit_ledger_sync_start_date || '2026-12-23');
 
   const toggleFlag = (key: string, currentVal: boolean) => {
     if (!isAdmin) return;
@@ -145,6 +157,23 @@ export default function WabaConfig() {
       .filter(Boolean);
     updateMutation.mutate({ rules: { pending_wholesale_usernames: list } });
     setWholesaleUsersDraft(null);
+  };
+
+  const saveCreditLedgerSync = () => {
+    if (!isAdmin) return;
+    const list = creditLedgerUsersValue
+      .split(',')
+      .map((s: string) => s.trim().toLowerCase())
+      .filter(Boolean);
+    const startDate = creditLedgerStartDateValue.trim() || '2026-12-23';
+    updateMutation.mutate({
+      rules: {
+        credit_ledger_sync_usernames: list,
+        credit_ledger_sync_start_date: startDate,
+      },
+    });
+    setCreditLedgerUsersDraft(null);
+    setCreditLedgerStartDateDraft(null);
   };
 
   const purposeOptionsMap: Record<string, { label?: string; description?: string }> =
@@ -274,6 +303,8 @@ export default function WabaConfig() {
             { key: 'repair_direct_credit', label: 'Repairing Credit → Bills Group (No Pending)' },
             { key: 'nightly_auto_pending', label: '11:45 PM Unattended Auto-Pending (Quantity Only)' },
             { key: 'nightly_auto_ledger', label: '11:45 PM Auto-Ledger (With Short Balance Caption)' },
+            { key: 'credit_ledger_sync_enabled', label: 'Auto-Sync POS Credit Invoices → Credit Ledger' },
+            { key: 'credit_ledger_sync_all_users', label: 'Credit Ledger Sync: Allow ALL POS Users' },
           ].map((item) => {
             const active = Boolean(rules[item.key]);
             return (
@@ -315,6 +346,44 @@ export default function WabaConfig() {
               <Save className="h-4 w-4" />
               Save Usernames
             </Button>
+          )}
+        </div>
+
+        <div className="pt-2 border-t border-gray-100 grid grid-cols-1 sm:grid-cols-12 items-end gap-3">
+          <div className="sm:col-span-7">
+            <Input
+              label="Credit Ledger Sync Usernames (POS → Credit Ledger, comma-separated)"
+              value={creditLedgerUsersValue}
+              disabled={!isAdmin || Boolean(rules.credit_ledger_sync_all_users)}
+              onChange={(e) => setCreditLedgerUsersDraft(e.target.value)}
+              placeholder="wholesale, wholesale1, wholesale2, counter1, counter2, manishtraders"
+            />
+          </div>
+          <div className="sm:col-span-3">
+            <Input
+              label="Sync Start Date (YYYY-MM-DD)"
+              type="date"
+              value={creditLedgerStartDateValue}
+              disabled={!isAdmin}
+              onChange={(e) => setCreditLedgerStartDateDraft(e.target.value)}
+            />
+          </div>
+          {isAdmin && (
+            <div className="sm:col-span-2 flex justify-end">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={
+                  updateMutation.isPending ||
+                  (creditLedgerUsersDraft === null && creditLedgerStartDateDraft === null)
+                }
+                onClick={saveCreditLedgerSync}
+                className="gap-1.5 w-full sm:w-auto"
+              >
+                <Save className="h-4 w-4" />
+                Save Ledger Sync
+              </Button>
+            </div>
           )}
         </div>
       </Card>

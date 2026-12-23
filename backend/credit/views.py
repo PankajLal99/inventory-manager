@@ -293,16 +293,19 @@ def credit_customer_detail(request, pk):
 
     if 'linked_customer' in request.data and customer.linked_customer_id:
         from backend.pos.models import Invoice
-        from .ledger_sync import WHOLESALE_CREDIT_LEDGER_SYNC_USERNAMES, sync_wholesale_pos_credit_invoice
+        from .ledger_sync import get_credit_ledger_sync_config, sync_wholesale_pos_credit_invoice
 
-        wholesale_invoices = Invoice.objects.select_related('created_by', 'customer').filter(
-            customer_id=customer.linked_customer_id,
-            status='credit',
-            invoice_type='credit',
-            created_by__username__in=WHOLESALE_CREDIT_LEDGER_SYNC_USERNAMES,
-        )
-        for inv in wholesale_invoices:
-            sync_wholesale_pos_credit_invoice(inv, user=inv.created_by)
+        sync_cfg = get_credit_ledger_sync_config()
+        if sync_cfg['enabled']:
+            qs = Invoice.objects.select_related('created_by', 'customer').filter(
+                customer_id=customer.linked_customer_id,
+                status='credit',
+                invoice_type='credit',
+            )
+            if not sync_cfg['all_users']:
+                qs = qs.filter(created_by__username__in=sync_cfg['usernames'])
+            for inv in qs:
+                sync_wholesale_pos_credit_invoice(inv, user=inv.created_by)
 
     pos_customer_found = bool(customer.linked_customer_id)
     pos_synced = False

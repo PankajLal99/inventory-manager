@@ -683,3 +683,56 @@ class WholesalePosCreditInvoiceSyncTests(TestCase):
         cc_spell.refresh_from_db()
         self.assertEqual(cc_exact.linked_customer_id, pos_exact.id)
         self.assertEqual(cc_spell.linked_customer_id, pos_spell.id)
+
+    def test_dynamic_waba_config_controls_credit_ledger_sync(self):
+        from django.contrib.auth import get_user_model
+        from backend.pos.models import Invoice
+        from backend.waba.models import WABAConfig
+
+        User = get_user_model()
+        counter1 = User.objects.create_user(username='counter1', password='password')
+        counter2 = User.objects.create_user(username='counter2', password='password')
+        manishtraders = User.objects.create_user(username='manishtraders', password='password')
+
+        cfg = WABAConfig.get_manish_traders_config()
+        cfg.rules = {
+            **(cfg.rules or {}),
+            'credit_ledger_sync_enabled': True,
+            'credit_ledger_sync_all_users': False,
+            'credit_ledger_sync_usernames': ['wholesale', 'counter1', 'counter2', 'manishtraders'],
+            'credit_ledger_sync_start_date': '2026-12-23',
+        }
+        cfg.save()
+
+        for idx, usr in enumerate((counter1, counter2, manishtraders), start=1):
+            inv = Invoice.objects.create(
+                invoice_number=f'DYN-CR-{idx}',
+                store=self.store,
+                customer=self.party,
+                invoice_type='credit',
+                status='credit',
+                subtotal=Decimal('100.00'),
+                total=Decimal('100.00'),
+                due_amount=Decimal('100.00'),
+                created_by=usr,
+            )
+            self.assertTrue(
+                CreditLedgerEntry.objects.filter(source_pos_invoice=inv).exists(),
+                f'{usr.username} credit invoice should sync to CreditLedgerEntry',
+            )
+
+        # Disabling sync in WABAConfig prevents new invoices from syncing
+        cfg.rules = {**(cfg.rules or {}), 'credit_ledger_sync_enabled': False}
+        cfg.save()
+        blocked_inv = Invoice.objects.create(
+            invoice_number='DYN-CR-OFF',
+            store=self.store,
+            customer=self.party,
+            invoice_type='credit',
+            status='credit',
+            subtotal=Decimal('50.00'),
+            total=Decimal('50.00'),
+            due_amount=Decimal('50.00'),
+            created_by=counter1,
+        )
+        self.assertFalse(CreditLedgerEntry.objects.filter(source_pos_invoice=blocked_inv).exists())
