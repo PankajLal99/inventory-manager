@@ -348,7 +348,7 @@ export default function WhatsAppGroupsModal({
           customer_id: customer.id,
           waba_group_id: lnk.waba_group_id,
           tag: nextTag,
-          notify_on_checkin: nextTag === 'attendance_checkin' || nextTag === 'mt_group' || nextTag === 'salary',
+          notify_on_checkin: nextTag === 'attendance_checkin' || nextTag === 'mt_group',
           notify_on_invoice: nextTag === 'credit_invoice' || nextTag === 'mt_group',
           notify_on_reminder: nextTag === 'payment_reminder',
         });
@@ -384,7 +384,7 @@ export default function WhatsAppGroupsModal({
           waba_group_id: targetGrp.id,
           tag: newGroup.tag,
           notify_on_checkin:
-            newGroup.tag === 'attendance_checkin' || newGroup.tag === 'mt_group' || newGroup.tag === 'salary',
+            newGroup.tag === 'attendance_checkin' || newGroup.tag === 'mt_group',
           notify_on_invoice: newGroup.tag === 'credit_invoice' || newGroup.tag === 'mt_group',
           notify_on_reminder: newGroup.tag === 'payment_reminder',
         });
@@ -1092,7 +1092,7 @@ export default function WhatsAppGroupsModal({
                           waba_group_id: Number(selectedGroupId),
                           tag: linkTag,
                           notify_on_checkin:
-                            linkTag === 'attendance_checkin' || linkTag === 'mt_group' || linkTag === 'salary',
+                            linkTag === 'attendance_checkin' || linkTag === 'mt_group',
                           notify_on_invoice: linkTag === 'credit_invoice' || linkTag === 'mt_group',
                           notify_on_reminder: linkTag === 'payment_reminder',
                           attachLink: attachInviteLink,

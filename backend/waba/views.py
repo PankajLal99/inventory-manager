@@ -161,7 +161,7 @@ def customer_waba_group_links(request):
         waba_group=grp,
         tag=tag,
         defaults={
-            'notify_on_checkin': bool(data.get('notify_on_checkin', tag in {'attendance', 'checkin', 'attendance_checkin', 'mt_group', 'salary'})),
+            'notify_on_checkin': bool(data.get('notify_on_checkin', tag in {'attendance', 'checkin', 'attendance_checkin', 'mt_group'})),
             'notify_on_invoice': bool(data.get('notify_on_invoice', tag in {'credit_invoice', 'invoice', 'bill', 'ledger'})),
             'notify_on_reminder': bool(data.get('notify_on_reminder', tag in {'payment_reminder', 'reminder', 'collection', 'ledger'})),
             'is_active': bool(data.get('is_active', True)),

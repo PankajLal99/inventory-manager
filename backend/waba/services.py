@@ -329,7 +329,7 @@ def dispatch_to_intraflow(
     return log_row
 
 
-ATTENDANCE_TAGS = {'attendance', 'checkin', 'check_in', 'attendance_checkin', 'mt_attendance', 'mt_group', 'salary'}
+ATTENDANCE_TAGS = {'attendance', 'checkin', 'check_in', 'attendance_checkin', 'mt_attendance', 'mt_group'}
 SALARY_TAGS = {'salary'}
 MT_GROUP_TAGS = {'mt_group'}
 INVOICE_TAGS = {'credit_invoice', 'invoice', 'bill', 'billing', 'ledger'}
