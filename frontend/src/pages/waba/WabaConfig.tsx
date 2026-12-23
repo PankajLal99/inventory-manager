@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MessageCircle, Plus, Save, ShieldCheck, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, GitBranch, MessageCircle, Plus, Save, Search, ShieldCheck, Trash2, X } from 'lucide-react';
+import { ALL_TRIGGERS, TRIGGER_TREE } from './triggerCatalog';
 import { wabaApi } from '../../lib/api';
 import { toast } from '../../lib/toast';
 import { auth } from '../../lib/auth';
@@ -43,6 +44,34 @@ export default function WabaConfig() {
   });
   const [wholesaleUsersDraft, setWholesaleUsersDraft] = useState<string | null>(null);
   const [routingTagsDraft, setRoutingTagsDraft] = useState<Record<string, string> | null>(null);
+  const [triggerSearch, setTriggerSearch] = useState('');
+  const [showTriggerTree, setShowTriggerTree] = useState(true);
+  const [expandedModules, setExpandedModules] = useState<Record<string, boolean>>({
+    'POS & Billing': true,
+    'Credit, Payments & Ledgers': true,
+  });
+
+  const filteredTriggerTree = useMemo(() => {
+    const q = triggerSearch.trim().toLowerCase();
+    if (!q) return TRIGGER_TREE;
+    return TRIGGER_TREE.map((mod) => ({
+      ...mod,
+      entities: mod.entities
+        .map((ent) => ({
+          ...ent,
+          triggers: ent.triggers.filter(
+            (t) =>
+              t.key.toLowerCase().includes(q) ||
+              t.label.toLowerCase().includes(q) ||
+              t.description.toLowerCase().includes(q) ||
+              t.action.toLowerCase().includes(q) ||
+              ent.entity.toLowerCase().includes(q) ||
+              mod.module.toLowerCase().includes(q),
+          ),
+        }))
+        .filter((ent) => ent.triggers.length > 0),
+    })).filter((mod) => mod.entities.length > 0);
+  }, [triggerSearch]);
 
   const updateMutation = useMutation({
     mutationFn: (payload: { is_enabled?: boolean; rules?: Record<string, any> }) =>
@@ -117,22 +146,6 @@ export default function WabaConfig() {
     updateMutation.mutate({ rules: { pending_wholesale_usernames: list } });
     setWholesaleUsersDraft(null);
   };
-
-  const TRIGGER_OPTIONS = [
-    { value: 'pos_credit', label: 'POS Credit Bill', desc: 'When a POS invoice is marked Credit' },
-    { value: 'pos_pending', label: 'POS Pending Bill', desc: 'When a POS invoice is saved as Pending' },
-    { value: 'replacement_pos', label: 'Replacement POS', desc: 'When a Replacement POS bill is created' },
-    { value: 'repair_credit', label: 'Repair Credit Bill', desc: 'When a Repair invoice is marked Credit' },
-    { value: 'credit_invoice_created', label: 'Credit Invoice Photo', desc: 'When a Credit Invoice PNG is uploaded' },
-    { value: 'credit_ledger_statement', label: 'Credit Ledger Statement', desc: 'When a Customer Credit Ledger PNG is sent' },
-    { value: 'payment_send_ledger', label: 'Payment Send Ledger', desc: 'When Send to Bills Group is clicked in Payments' },
-    { value: 'internal_ledger_cash_upi', label: 'Staff Cash / UPI / Mix Entry', desc: 'When an Internal Ledger Cash/UPI/Mix entry is saved' },
-    { value: 'attendance_checkin_out', label: 'Attendance Check-In / Out', desc: 'When an MT Employee punches in or out' },
-    { value: 'payment_reminder', label: 'Payment Reminder', desc: 'When a due/overdue payment reminder is dispatched' },
-    { value: 'morning_stock_broadcast', label: '10:00 AM Stock Broadcast', desc: 'Daily morning category & brand stock update' },
-    { value: 'nightly_auto_pending', label: '11:45 PM Auto-Pending', desc: 'Nightly unattended Pending bills (Qty Only)' },
-    { value: 'nightly_auto_ledger', label: '11:45 PM Auto-Ledger', desc: 'Nightly unattended Credit Ledger statements' },
-  ];
 
   const purposeOptionsMap: Record<string, { label?: string; description?: string }> =
     rules.purpose_options && typeof rules.purpose_options === 'object' ? rules.purpose_options : {};
@@ -502,34 +515,152 @@ export default function WabaConfig() {
         </div>
 
         {isAdmin && (
-          <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 space-y-3">
-            <div>
-              <h4 className="text-xs font-semibold text-gray-800">+ Define New Matching Rule / Trigger</h4>
-              <p className="text-[11px] text-gray-500 mt-0.5">
-                Choose <strong>Trigger</strong> (when an action happens) → <strong>Target Group Tag</strong> (which WhatsApp groups receive it) → <strong>Format</strong> (Full vs Qty Only).
-              </p>
+          <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h4 className="text-xs font-semibold text-gray-800">+ Define New Matching Rule / Trigger</h4>
+                <p className="text-[11px] text-gray-500 mt-0.5">
+                  Search any action in the <strong>Trigger Architecture Tree</strong> below (e.g. purchase delete, product edit, customer save), pick a <strong>Target Group Tag</strong>, and save.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowTriggerTree((v) => !v)}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 hover:underline self-start sm:self-auto"
+              >
+                <GitBranch className="h-3.5 w-3.5" />
+                {showTriggerTree ? 'Hide Trigger Tree' : `Browse All Triggers (${ALL_TRIGGERS.length})`}
+              </button>
             </div>
+
+            {showTriggerTree && (
+              <div className="rounded-lg border border-gray-200 bg-white p-3 space-y-3">
+                <div className="relative">
+                  <Search className="h-3.5 w-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={triggerSearch}
+                    onChange={(e) => setTriggerSearch(e.target.value)}
+                    placeholder="Search all website triggers (e.g. purchase delete, product edit, customer save, salary, repair)..."
+                    className="w-full rounded-lg border border-gray-200 bg-gray-50 pl-8 pr-8 py-1.5 text-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                  />
+                  {triggerSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setTriggerSearch('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
+                  {filteredTriggerTree.length === 0 ? (
+                    <div className="p-3 text-center text-xs text-gray-500">
+                      No matching triggers. You can type a custom trigger key below.
+                    </div>
+                  ) : (
+                    filteredTriggerTree.map((mod) => {
+                      const isExpanded = Boolean(triggerSearch.trim()) || Boolean(expandedModules[mod.module]);
+                      const totalTriggers = mod.entities.reduce((acc, e) => acc + e.triggers.length, 0);
+                      return (
+                        <div key={mod.module} className="rounded-lg border border-gray-200 overflow-hidden">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedModules((prev) => ({ ...prev, [mod.module]: !isExpanded }))
+                            }
+                            className="w-full px-3 py-2 bg-gray-50 hover:bg-gray-100 flex items-center justify-between text-xs font-semibold text-gray-800"
+                          >
+                            <span className="flex items-center gap-2">
+                              {isExpanded ? <ChevronDown className="h-3.5 w-3.5 text-gray-500" /> : <ChevronRight className="h-3.5 w-3.5 text-gray-500" />}
+                              <span>{mod.icon}</span>
+                              <span>{mod.module}</span>
+                            </span>
+                            <span className="rounded-full bg-white border border-gray-200 px-2 py-0.5 text-[10px] font-medium text-gray-500">
+                              {totalTriggers} triggers
+                            </span>
+                          </button>
+
+                          {isExpanded && (
+                            <div className="p-2.5 space-y-2.5 bg-white">
+                              {mod.entities.map((ent) => (
+                                <div key={ent.entity} className="space-y-1.5">
+                                  <div className="text-[11px] font-semibold text-gray-500 uppercase tracking-wide pl-1">
+                                    {ent.entity}
+                                  </div>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {ent.triggers.map((t) => {
+                                      const selected = newRule.trigger === t.key;
+                                      const actionStyle =
+                                        t.action === 'delete'
+                                          ? 'border-red-200 bg-red-50 text-red-700'
+                                          : t.action === 'edit'
+                                          ? 'border-amber-200 bg-amber-50 text-amber-800'
+                                          : t.action === 'create'
+                                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                          : 'border-blue-200 bg-blue-50 text-blue-700';
+                                      return (
+                                        <button
+                                          key={t.key}
+                                          type="button"
+                                          onClick={() =>
+                                            setNewRule((r) => ({
+                                              ...r,
+                                              trigger: t.key,
+                                              name: r.name.trim() ? r.name : t.label,
+                                              target_tag: t.suggestedTag || r.target_tag,
+                                            }))
+                                          }
+                                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] transition-all ${
+                                            selected
+                                              ? 'bg-blue-600 text-white border-blue-600 shadow-sm font-semibold'
+                                              : 'bg-white text-gray-700 border-gray-200 hover:border-blue-300 hover:bg-blue-50/40'
+                                          }`}
+                                          title={`${t.description} (${t.key})`}
+                                        >
+                                          <span
+                                            className={`rounded px-1 py-0.2 text-[9px] font-bold uppercase ${
+                                              selected ? 'bg-white/20 text-white' : actionStyle
+                                            }`}
+                                          >
+                                            {t.action}
+                                          </span>
+                                          <span>{t.label}</span>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
               <Input
                 label="Rule Name"
                 value={newRule.name}
                 onChange={(e) => setNewRule((r) => ({ ...r, name: e.target.value }))}
-                placeholder="e.g. Counter Credit → Bills"
+                placeholder="e.g. Purchase Deleted → MT Group"
               />
               <div>
-                <Select
-                  label="Trigger"
+                <Input
+                  label="Selected Trigger Key"
                   value={newRule.trigger}
                   onChange={(e) => setNewRule((r) => ({ ...r, trigger: e.target.value }))}
-                >
-                  {TRIGGER_OPTIONS.map((t) => (
-                    <option key={t.value} value={t.value}>
-                      {t.label}
-                    </option>
-                  ))}
-                </Select>
+                  placeholder="e.g. purchase_delete"
+                />
                 <p className="mt-1 text-[10px] text-gray-500">
-                  {TRIGGER_OPTIONS.find((t) => t.value === newRule.trigger)?.desc}
+                  {ALL_TRIGGERS.find((t) => t.key === newRule.trigger)?.description ||
+                    'Custom trigger key'}
                 </p>
               </div>
               <Input
