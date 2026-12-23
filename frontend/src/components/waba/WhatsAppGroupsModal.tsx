@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AlertTriangle,
   Bell,
   Check,
   Copy,
@@ -209,6 +210,82 @@ export default function WhatsAppGroupsModal({
     () => new Set(linkedLinks.map((l: any) => l.waba_group_id)),
     [linkedLinks],
   );
+
+  const duplicateWarnings = useMemo(() => {
+    const activeLinks = linkedLinks.filter((l: any) => l.is_active !== false);
+    if (activeLinks.length < 2) return [];
+
+    const rt = wabaConfigData?.rules?.routing_tags || {};
+    const toSet = (key: string, fallback: string[]) => {
+      const val = rt[key];
+      if (Array.isArray(val)) return new Set(val.map((s: any) => String(s).trim().toLowerCase()).filter(Boolean));
+      return new Set(fallback);
+    };
+
+    const categories: Array<{
+      name: string;
+      tags: Set<string>;
+      flagField?: 'notify_on_checkin' | 'notify_on_invoice' | 'notify_on_reminder';
+      flagLabel?: string;
+    }> = [
+      {
+        name: 'Attendance Check-In / Out',
+        tags: toSet('attendance', ['attendance', 'checkin', 'check_in', 'attendance_checkin', 'mt_attendance', 'mt_group']),
+        flagField: 'notify_on_checkin',
+        flagLabel: 'Attendance alert',
+      },
+      {
+        name: 'Invoices & Bills',
+        tags: toSet('invoice', ['credit_invoice', 'invoice', 'bill', 'billing']),
+        flagField: 'notify_on_invoice',
+        flagLabel: 'Bills & Invoices alert',
+      },
+      {
+        name: 'Credit Ledger',
+        tags: toSet('ledger', ['ledger']),
+      },
+      {
+        name: 'Staff Cash / UPI / Salary',
+        tags: toSet('salary', ['salary']),
+      },
+      {
+        name: 'Payment Reminders',
+        tags: toSet('reminder', ['payment_reminder', 'reminder', 'collection', 'payment']),
+        flagField: 'notify_on_reminder',
+        flagLabel: 'Reminders alert',
+      },
+    ];
+
+    const warnings: Array<{ category: string; targets: string[]; reason: string }> = [];
+    for (const cat of categories) {
+      const matchedGroups = new Map<number, { name: string; reasons: string[] }>();
+      for (const lnk of activeLinks) {
+        const tagLower = String(lnk.tag || '').trim().toLowerCase();
+        const reasons: string[] = [];
+        if (cat.tags.has(tagLower)) reasons.push(`tag "${tagLabel(lnk.tag)}"`);
+        if (cat.flagField && lnk[cat.flagField]) reasons.push(`${cat.flagLabel} is ON`);
+        if (reasons.length > 0) {
+          const existing = matchedGroups.get(lnk.waba_group_id);
+          if (existing) {
+            existing.reasons.push(...reasons);
+          } else {
+            matchedGroups.set(lnk.waba_group_id, { name: lnk.name, reasons });
+          }
+        }
+      }
+      if (matchedGroups.size > 1) {
+        const targetList = Array.from(matchedGroups.values()).map(
+          (g) => `${g.name} (${Array.from(new Set(g.reasons)).join(' + ')})`,
+        );
+        warnings.push({
+          category: cat.name,
+          targets: targetList,
+          reason: `Multiple active groups match ${cat.name}`,
+        });
+      }
+    }
+    return warnings;
+  }, [linkedLinks, wabaConfigData, tagOptions]);
 
   const filteredExistingGroups = useMemo(() => {
     const q = groupSearch.trim().toLowerCase();
@@ -517,6 +594,23 @@ export default function WhatsAppGroupsModal({
                   Linked WhatsApp Groups ({linkedLinks.length})
                 </h4>
               </div>
+
+              {duplicateWarnings.length > 0 && (
+                <div className="rounded-xl border border-red-300 bg-red-50 px-3.5 py-2.5 text-xs text-red-900 space-y-1.5">
+                  <div className="flex items-center gap-1.5 font-semibold text-red-800">
+                    <AlertTriangle className="h-4 w-4 text-red-600 flex-shrink-0" />
+                    Duplicate Message Warning
+                  </div>
+                  <ul className="space-y-1 pl-5 list-disc text-[11px] text-red-800">
+                    {duplicateWarnings.map((w) => (
+                      <li key={w.category}>
+                        <strong>{w.category}</strong> will send to <strong>{w.targets.length} groups</strong>:{' '}
+                        {w.targets.join(' & ')} — because {w.reason.toLowerCase()}.
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
               {linkedLinks.length === 0 ? (
                 <div className="rounded-xl bg-white border border-gray-200/80 p-5 text-center shadow-sm">
