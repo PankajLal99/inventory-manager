@@ -17,6 +17,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from starlette.applications import Starlette
+from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -704,8 +705,7 @@ def build_http_app(transport: str = "streamable-http") -> Starlette:
 
     expected_token = os.environ.get("MCP_SERVER_TOKEN", "").strip()
     if expected_token:
-        @app.middleware("http")
-        async def bearer_auth_middleware(request: Request, call_next):
+        async def _bearer_dispatch(request: Request, call_next):
             if request.method == "OPTIONS" or request.url.path == "/health":
                 return await call_next(request)
             if not _is_authorized(request, expected_token):
@@ -714,6 +714,8 @@ def build_http_app(transport: str = "streamable-http") -> Starlette:
                     status_code=401,
                 )
             return await call_next(request)
+
+        app.add_middleware(BaseHTTPMiddleware, dispatch=_bearer_dispatch)
 
     app.add_middleware(
         CORSMiddleware,
