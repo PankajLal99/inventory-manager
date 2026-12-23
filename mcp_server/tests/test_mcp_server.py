@@ -126,6 +126,23 @@ class MCPServerToolTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(batch["results"][1]["data"]["params"], {"store": 1})
             self.assertFalse(batch["results"][2]["ok"])
 
+    async def test_payload_trimming_and_batch_limit(self) -> None:
+        from mcp_server.client import _trim_payload
+
+        with patch.dict(os.environ, {"MCP_MAX_LIST_ITEMS": "3", "MCP_MAX_RESPONSE_CHARS": "500"}):
+            trimmed = _trim_payload([{"id": i} for i in range(10)])
+            self.assertTrue(trimmed["_truncated"])
+            self.assertEqual(trimmed["_total_items"], 10)
+            self.assertEqual(trimmed["_returned_items"], 3)
+            self.assertEqual(len(trimmed["results"]), 3)
+
+            huge = _trim_payload({"blob": "x" * 1000})
+            self.assertTrue(huge["_truncated"])
+            self.assertEqual(huge["_max_chars"], 500)
+
+        with self.assertRaises(ValueError):
+            await server.execute_api_batch([{"endpoint": "dashboard-kpis"}] * 11)
+
 
 class MCPServerHTTPTests(unittest.TestCase):
     def test_health_and_bearer_auth_and_streamable_http_initialize(self) -> None:

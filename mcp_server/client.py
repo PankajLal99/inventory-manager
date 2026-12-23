@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+import time
 from pathlib import Path
 from typing import Any
 
@@ -41,12 +43,78 @@ def get_api_base_url() -> str:
     return base.rstrip("/")
 
 
-class InventoryAPIClient:
-    """Thin async wrapper around the Inventory Manager REST API."""
+def _env_int(name: str, default: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        return default
 
-    def __init__(self, base_url: str | None = None, timeout: float = 30.0):
+
+def _env_float(name: str, default: float) -> float:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        return default
+
+
+def _trim_payload(data: Any) -> Any:
+    """Cap large lists and oversized JSON payloads for fast MCP responses."""
+    max_items = _env_int("MCP_MAX_LIST_ITEMS", 50)
+    max_chars = _env_int("MCP_MAX_RESPONSE_CHARS", 32000)
+
+    if isinstance(data, list) and len(data) > max_items:
+        data = {
+            "results": data[:max_items],
+            "_truncated": True,
+            "_total_items": len(data),
+            "_returned_items": max_items,
+            "_hint": "Narrow results using search, page/page_size, or date filters.",
+        }
+    elif isinstance(data, dict) and isinstance(data.get("results"), list) and len(data["results"]) > max_items:
+        total = len(data["results"])
+        data = {
+            **data,
+            "results": data["results"][:max_items],
+            "_truncated": True,
+            "_total_items": total,
+            "_returned_items": max_items,
+            "_hint": "Narrow results using search, page/page_size, or date filters.",
+        }
+
+    serialized = json.dumps(data, default=str)
+    if len(serialized) > max_chars:
+        return {
+            "_truncated": True,
+            "_total_chars": len(serialized),
+            "_max_chars": max_chars,
+            "_hint": "Response exceeded MCP size limit; narrow query with filters, smaller page_size, or date range.",
+            "preview": serialized[: max_chars - 512],
+        }
+    return data
+
+
+class InventoryAPIClient:
+    """Thin async wrapper around the Inventory Manager REST API with pooling & limits."""
+
+    def __init__(self, base_url: str | None = None, timeout: float | None = None):
         self.base_url = (base_url or get_api_base_url()).rstrip("/")
-        self.timeout = timeout
+        self.timeout = timeout if timeout is not None else _env_float("MCP_API_TIMEOUT", 15.0)
+        self._http: httpx.AsyncClient | None = None
+        self._get_cache: dict[str, tuple[float, Any]] = {}
+
+    def _get_http(self) -> httpx.AsyncClient:
+        if self._http is None or self._http.is_closed:
+            self._http = httpx.AsyncClient(
+                timeout=httpx.Timeout(self.timeout, connect=5.0),
+                limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+            )
+        return self._http
 
     async def request(
         self,
@@ -66,15 +134,26 @@ class InventoryAPIClient:
             if params
             else None
         )
+
+        cache_ttl = _env_float("MCP_GET_CACHE_TTL", 5.0)
+        cache_key = ""
+        if method == "GET" and cache_ttl > 0:
+            cache_key = f"{url}?{json.dumps(cleaned_params, sort_keys=True, default=str)}"
+            cached = self._get_cache.get(cache_key)
+            if cached and (time.monotonic() - cached[0]) < cache_ttl:
+                return cached[1]
+        elif method != "GET":
+            self._get_cache.clear()
+
         try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                response = await client.request(
-                    method,
-                    url,
-                    params=cleaned_params,
-                    json=json_body,
-                    headers=headers,
-                )
+            client = self._get_http()
+            response = await client.request(
+                method,
+                url,
+                params=cleaned_params,
+                json=json_body,
+                headers=headers,
+            )
         except httpx.HTTPError as exc:
             raise InventoryAPIError(f"Cannot reach Inventory API at {url}: {exc}") from exc
 
@@ -96,7 +175,13 @@ class InventoryAPIClient:
                 status_code=response.status_code,
                 payload=data,
             )
-        return data
+
+        trimmed = _trim_payload(data)
+        if cache_key and cache_ttl > 0:
+            if len(self._get_cache) > 128:
+                self._get_cache.clear()
+            self._get_cache[cache_key] = (time.monotonic(), trimmed)
+        return trimmed
 
     async def get(self, path: str, params: dict[str, Any] | None = None) -> Any:
         return await self.request("GET", path, params=params)

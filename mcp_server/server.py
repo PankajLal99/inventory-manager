@@ -154,10 +154,14 @@ async def fetch(id: str) -> dict[str, Any]:
 # Catalog & Inventory tools
 # ---------------------------------------------------------------------------
 
+def _cap_limit(value: int, maximum: int = 50) -> int:
+    return max(1, min(value, maximum))
+
+
 @mcp.tool(annotations=READ_ONLY)
 async def search_products(query: str, limit: int = 20) -> Any:
     """Quickly search catalog products by name, SKU, or barcode."""
-    return await _client.get("/search/", params={"type": "product", "q": query, "limit": limit})
+    return await _client.get("/search/", params={"type": "product", "q": query, "limit": _cap_limit(limit)})
 
 
 @mcp.tool(annotations=READ_ONLY)
@@ -166,7 +170,7 @@ async def list_products(
     category: int | None = None,
     brand: int | None = None,
     page: int = 1,
-    page_size: int = 25,
+    page_size: int = 20,
 ) -> Any:
     """List catalog products with optional search, category, brand, and pagination."""
     return await _client.get(
@@ -175,8 +179,8 @@ async def list_products(
             "search": search,
             "category": category,
             "brand": brand,
-            "page": page,
-            "page_size": page_size,
+            "page": max(1, page),
+            "page_size": _cap_limit(page_size),
         },
     )
 
@@ -210,12 +214,12 @@ async def list_stock(
     store: int | None = None,
     search: str = "",
     page: int = 1,
-    page_size: int = 25,
+    page_size: int = 20,
 ) -> Any:
     """List inventory stock levels, optionally filtered by store ID and search query."""
     return await _client.get(
         "/stock/",
-        params={"store": store, "search": search, "page": page, "page_size": page_size},
+        params={"store": store, "search": search, "page": max(1, page), "page_size": _cap_limit(page_size)},
     )
 
 
@@ -240,12 +244,12 @@ async def list_invoices(
     search: str = "",
     store: int | None = None,
     page: int = 1,
-    page_size: int = 25,
+    page_size: int = 20,
 ) -> Any:
     """List POS invoices with optional search, store filter, and pagination."""
     return await _client.get(
         "/pos/invoices/",
-        params={"search": search, "store": store, "page": page, "page_size": page_size},
+        params={"search": search, "store": store, "page": max(1, page), "page_size": _cap_limit(page_size)},
     )
 
 
@@ -501,7 +505,7 @@ async def list_apis(
     module: str = "",
     search: str = "",
     method: str = "",
-    limit: int = 100,
+    limit: int = 40,
 ) -> dict[str, Any]:
     """List all available Inventory Manager API endpoints for discovery & Code Mode.
 
@@ -587,8 +591,9 @@ async def execute_api_batch(calls: list[dict[str, Any]]) -> dict[str, Any]:
     """
     if not calls:
         return {"results": []}
-    if len(calls) > 25:
-        raise ValueError("Maximum 25 calls per batch.")
+    max_batch = max(1, int(os.environ.get("MCP_MAX_BATCH_CALLS", "10")))
+    if len(calls) > max_batch:
+        raise ValueError(f"Maximum {max_batch} calls per batch.")
 
     async def _run_one(idx: int, spec: dict[str, Any]) -> dict[str, Any]:
         ep = spec.get("endpoint", "")
