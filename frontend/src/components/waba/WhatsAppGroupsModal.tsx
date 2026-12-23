@@ -86,6 +86,20 @@ const getInitials = (name: string) => {
   return parts.slice(0, 2).map((p) => p[0]?.toUpperCase() || '').join('') || 'WA';
 };
 
+const TAG_BADGE_STYLES: Record<string, string> = {
+  credit_invoice: 'bg-amber-50 text-amber-800 border-amber-200',
+  ledger: 'bg-blue-50 text-blue-800 border-blue-200',
+  salary: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  mt_group: 'bg-purple-50 text-purple-800 border-purple-200',
+  attendance_checkin: 'bg-teal-50 text-teal-800 border-teal-200',
+  payment_reminder: 'bg-rose-50 text-rose-800 border-rose-200',
+  stock_update: 'bg-indigo-50 text-indigo-800 border-indigo-200',
+  general: 'bg-gray-100 text-gray-700 border-gray-200',
+};
+
+const tagBadgeClass = (tag: string) =>
+  TAG_BADGE_STYLES[tag] || 'bg-[#E7FCE8] text-[#075E54] border-[#B9F3C6]';
+
 interface WhatsAppGroupsModalProps {
   customer: any;
   onClose: () => void;
@@ -103,8 +117,9 @@ export default function WhatsAppGroupsModal({
 
   const [addMode, setAddMode] = useState<'existing' | 'new'>('existing');
   const [groupSearch, setGroupSearch] = useState('');
+  const [pickerTagFilter, setPickerTagFilter] = useState<string>('all');
   const [selectedGroupId, setSelectedGroupId] = useState('');
-  const [linkTag, setLinkTag] = useState('credit_invoice');
+  const [selectedTags, setSelectedTags] = useState<string[]>(['credit_invoice']);
   const [attachInviteLink, setAttachInviteLink] = useState('');
 
   const [newGroup, setNewGroup] = useState({
@@ -197,15 +212,16 @@ export default function WhatsAppGroupsModal({
 
   const filteredExistingGroups = useMemo(() => {
     const q = groupSearch.trim().toLowerCase();
-    if (!q) return wabaGroupsList;
     return wabaGroupsList.filter((g: any) => {
+      if (pickerTagFilter !== 'all' && String(g.tag || '') !== pickerTagFilter) return false;
+      if (!q) return true;
       const name = String(g.name || '').toLowerCase();
       const tag = tagLabel(g.tag).toLowerCase();
       const rawTag = String(g.tag || '').toLowerCase();
       const link = String(g.group_link || '').toLowerCase();
       return name.includes(q) || tag.includes(q) || rawTag.includes(q) || link.includes(q);
     });
-  }, [wabaGroupsList, groupSearch]);
+  }, [wabaGroupsList, groupSearch, pickerTagFilter, tagOptions]);
 
   const selectedGroupObj = useMemo(
     () => wabaGroupsList.find((g: any) => String(g.id) === selectedGroupId) || null,
@@ -550,9 +566,19 @@ export default function WhatsAppGroupsModal({
                                   <span className="font-semibold text-sm text-gray-900 truncate">
                                     {lnk.name}
                                   </span>
-                                  <span className="rounded-full bg-[#E7FCE8] px-2 py-0.5 text-[11px] font-medium text-[#008069] border border-[#B9F3C6]">
+                                  <span
+                                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${tagBadgeClass(lnk.tag)}`}
+                                  >
                                     {tagLabel(lnk.tag)}
                                   </span>
+                                  {groupMeta?.tag && groupMeta.tag !== lnk.tag && (
+                                    <span
+                                      className="rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-medium text-gray-600 border border-gray-200"
+                                      title="Group's default tag"
+                                    >
+                                      Default: {tagLabel(groupMeta.tag)}
+                                    </span>
+                                  )}
                                   {effectiveJid ? (
                                     <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 border border-emerald-200">
                                       <ShieldCheck className="h-3 w-3" />
@@ -922,6 +948,40 @@ export default function WhatsAppGroupsModal({
 
               {addMode === 'existing' ? (
                 <div className="p-4 space-y-3">
+                  {/* Tag Filter Pills */}
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setPickerTagFilter('all')}
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium border transition-colors ${
+                        pickerTagFilter === 'all'
+                          ? 'bg-[#075E54] text-white border-[#075E54]'
+                          : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'
+                      }`}
+                    >
+                      All ({wabaGroupsList.length})
+                    </button>
+                    {tagOptions.map((opt) => {
+                      const count = wabaGroupsList.filter((g: any) => g.tag === opt.value).length;
+                      if (count === 0) return null;
+                      const active = pickerTagFilter === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => setPickerTagFilter(active ? 'all' : opt.value)}
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium border transition-colors ${
+                            active
+                              ? 'bg-[#075E54] text-white border-[#075E54]'
+                              : `${tagBadgeClass(opt.value)} opacity-85 hover:opacity-100`
+                          }`}
+                        >
+                          {opt.label} ({count})
+                        </button>
+                      );
+                    })}
+                  </div>
+
                   {/* Search Input */}
                   <div className="relative">
                     <Search className="h-4 w-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -974,7 +1034,7 @@ export default function WhatsAppGroupsModal({
                                 return;
                               }
                               setSelectedGroupId(String(g.id));
-                              if (g.tag) setLinkTag(g.tag);
+                              if (g.tag) setSelectedTags([g.tag]);
                               setAttachInviteLink('');
                             }}
                             className={`w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left transition-colors ${
@@ -1003,8 +1063,11 @@ export default function WhatsAppGroupsModal({
                                   )}
                                 </div>
                                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-gray-500">
-                                  <span>{tagLabel(g.tag)}</span>
-                                  <span>•</span>
+                                  <span
+                                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold border ${tagBadgeClass(g.tag)}`}
+                                  >
+                                    {tagLabel(g.tag)}
+                                  </span>
                                   <span className={g.group_jid ? 'text-[#008069]' : 'text-amber-600'}>
                                     {g.group_jid ? 'Verified' : 'Unverified'}
                                   </span>
@@ -1045,10 +1108,12 @@ export default function WhatsAppGroupsModal({
                     />
                   )}
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                  <div className="space-y-2.5">
                     <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="block text-xs font-medium text-gray-700">Purpose</label>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label className="block text-xs font-medium text-gray-700">
+                          Tags / Purposes (select 1 or more)
+                        </label>
                         <button
                           type="button"
                           onClick={() => {
@@ -1064,42 +1129,68 @@ export default function WhatsAppGroupsModal({
                           className="text-[11px] font-medium text-[#008069] hover:underline inline-flex items-center gap-1"
                         >
                           <Edit3 className="h-3 w-3" />
-                          {editingPurposes ? 'Close Editor' : 'Edit Names'}
+                          {editingPurposes ? 'Close Editor' : 'Edit Names / + Add'}
                         </button>
                       </div>
-                      <Select
-                        value={linkTag}
-                        onChange={(e) => setLinkTag(e.target.value)}
-                      >
-                        {tagOptions.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </Select>
-                      {tagDescription(linkTag) && (
-                        <p className="mt-1 text-[11px] text-gray-500">{tagDescription(linkTag)}</p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {tagOptions.map((opt) => {
+                          const checked = selectedTags.includes(opt.value);
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              onClick={() =>
+                                setSelectedTags((prev) =>
+                                  prev.includes(opt.value)
+                                    ? prev.length > 1
+                                      ? prev.filter((t) => t !== opt.value)
+                                      : prev
+                                    : [...prev, opt.value],
+                                )
+                              }
+                              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold border transition-all ${
+                                checked
+                                  ? 'bg-[#075E54] text-white border-[#075E54] shadow-sm'
+                                  : `${tagBadgeClass(opt.value)} opacity-80 hover:opacity-100`
+                              }`}
+                            >
+                              {checked && <Check className="h-3 w-3" />}
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {selectedTags.length === 1 && tagDescription(selectedTags[0]) && (
+                        <p className="mt-1.5 text-[11px] text-gray-500">{tagDescription(selectedTags[0])}</p>
                       )}
                     </div>
                     <Button
                       type="button"
                       size="sm"
-                      className="!bg-[#00A884] hover:!bg-[#008f70] !text-white w-full sm:w-auto"
-                      disabled={!selectedGroupId || linkMutation.isPending}
-                      onClick={() =>
-                        linkMutation.mutate({
-                          customer_id: customer.id,
-                          waba_group_id: Number(selectedGroupId),
-                          tag: linkTag,
-                          notify_on_checkin:
-                            linkTag === 'attendance_checkin' || linkTag === 'mt_group',
-                          notify_on_invoice: linkTag === 'credit_invoice' || linkTag === 'mt_group',
-                          notify_on_reminder: linkTag === 'payment_reminder',
-                          attachLink: attachInviteLink,
-                        })
-                      }
+                      className="!bg-[#00A884] hover:!bg-[#008f70] !text-white w-full"
+                      disabled={!selectedGroupId || selectedTags.length === 0 || linkMutation.isPending}
+                      onClick={async () => {
+                        for (let i = 0; i < selectedTags.length; i++) {
+                          const tagVal = selectedTags[i];
+                          await linkMutation.mutateAsync({
+                            customer_id: customer.id,
+                            waba_group_id: Number(selectedGroupId),
+                            tag: tagVal,
+                            notify_on_checkin:
+                              tagVal === 'attendance_checkin' || tagVal === 'mt_group',
+                            notify_on_invoice:
+                              tagVal === 'credit_invoice' || tagVal === 'mt_group' || tagVal === 'ledger',
+                            notify_on_reminder: tagVal === 'payment_reminder',
+                            attachLink: i === 0 ? attachInviteLink : undefined,
+                          });
+                        }
+                      }}
                     >
-                      {linkMutation.isPending ? 'Linking…' : 'Link Selected Group'}
+                      {linkMutation.isPending
+                        ? 'Linking…'
+                        : selectedTags.length > 1
+                        ? `Link Group with ${selectedTags.length} Tags`
+                        : 'Link Selected Group'}
                     </Button>
                   </div>
                 </div>

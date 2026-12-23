@@ -332,8 +332,9 @@ def dispatch_to_intraflow(
 ATTENDANCE_TAGS = {'attendance', 'checkin', 'check_in', 'attendance_checkin', 'mt_attendance', 'mt_group'}
 SALARY_TAGS = {'salary'}
 MT_GROUP_TAGS = {'mt_group'}
-INVOICE_TAGS = {'credit_invoice', 'invoice', 'bill', 'billing', 'ledger'}
-REMINDER_TAGS = {'payment_reminder', 'reminder', 'collection', 'payment', 'ledger'}
+INVOICE_TAGS = {'credit_invoice', 'invoice', 'bill', 'billing'}
+LEDGER_TAGS = {'ledger'}
+REMINDER_TAGS = {'payment_reminder', 'reminder', 'collection', 'payment'}
 STOCK_TAGS = {'stock', 'stock_update', 'morning_stock', 'catalog'}
 
 
@@ -763,9 +764,11 @@ def dispatch_credit_ledger_images(
     if waba_group_id:
         groups = list(WABAGroup.objects.filter(pk=waba_group_id, is_active=True))
     else:
-        groups = resolve_customer_groups_for_tag(
-            party_customer, INVOICE_TAGS | REMINDER_TAGS, flag_field='notify_on_invoice'
-        )
+        groups = resolve_customer_groups_for_tag(party_customer, LEDGER_TAGS)
+        if not groups:
+            groups = resolve_customer_groups_for_tag(
+                party_customer, INVOICE_TAGS | REMINDER_TAGS, flag_field='notify_on_invoice'
+            )
         if not groups:
             groups = resolve_customer_groups_for_tag(
                 party_customer, INVOICE_TAGS | REMINDER_TAGS, flag_field='notify_on_reminder'
