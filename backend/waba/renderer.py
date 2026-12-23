@@ -10,13 +10,14 @@ from django.utils import timezone
 
 SHOP_NAME = 'Manish Traders'
 SHOP_ADDRESS = 'Shop Number 124-A Ground Floor, Chaitaniya Market Ghoda Nikkas Bhopal'
-PRIMARY = '#0d9488'
-PRIMARY_PALE = '#f0fdfa'
-PRIMARY_BORDER = '#99f6e4'
-SECONDARY = '#0f172a'
-TEXT = '#0f172a'
-MUTED = '#64748b'
-ROW_ALT = '#f8fafc'
+PRIMARY = '#d97706'
+PRIMARY_PALE = '#fffbeb'
+PRIMARY_BORDER = '#fbbf24'
+SECONDARY = '#78350f'
+TEXT = '#1c1917'
+MUTED = '#57534e'
+ROW_ALT = '#fff7ed'
+TABLE_HEAD = '#fef3c7'
 
 
 def _fmt_inr(val: Decimal | float | int | None) -> str:
@@ -83,12 +84,8 @@ def render_pos_invoice_pngs(invoice, *, quantity_only: bool = False) -> list[byt
     is_repair = (hasattr(invoice, 'repair') and invoice.repair is not None) or (
         str(store_name or '').strip().lower() == 'repair'
     )
-    if is_repair:
-        primary, primary_pale, primary_border = '#d97706', '#fffbeb', '#fbbf24'
-        secondary, text, muted, row_alt, table_head = '#78350f', '#1c1917', '#57534e', '#fff7ed', '#fef3c7'
-    else:
-        primary, primary_pale, primary_border = PRIMARY, PRIMARY_PALE, PRIMARY_BORDER
-        secondary, text, muted, row_alt, table_head = SECONDARY, TEXT, MUTED, ROW_ALT, PRIMARY_PALE
+    primary, primary_pale, primary_border = PRIMARY, PRIMARY_PALE, PRIMARY_BORDER
+    secondary, text, muted, row_alt, table_head = SECONDARY, TEXT, MUTED, ROW_ALT, TABLE_HEAD
     invoice_no = invoice.invoice_number or f'#{invoice.id}'
     created = invoice.created_at
     if created and timezone.is_aware(created):
