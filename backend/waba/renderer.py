@@ -208,7 +208,7 @@ def _render_pos_credit_invoice_docs(
       <tr>
         <td style="width:58%;vertical-align:top;padding:14px 20px;border-right:1px solid {primary_border};">
           <div style="font-size:11px;font-weight:700;color:{secondary};text-transform:uppercase;margin-bottom:4px;">Bill To</div>
-          <div style="font-size:18px;font-weight:800;text-transform:uppercase;">{_esc(cust_name)}</div>
+          <div style="font-size:18px;font-weight:800;text-transform:uppercase;">{_esc_name(cust_name)}</div>
           {part_note}
         </td>
         <td style="width:42%;vertical-align:top;padding:14px 20px;">
@@ -243,8 +243,25 @@ def _render_pos_credit_invoice_docs(
     return docs
 
 
+_HEART_SVG = (
+    '<svg viewBox="0 0 24 24" aria-hidden="true" '
+    'style="display:inline-block;width:0.95em;height:0.95em;vertical-align:-0.12em;'
+    'margin-left:2px;fill:#ef4444;stroke:#1c1917;stroke-width:1.4;">'
+    '<path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 '
+    '2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 '
+    '14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 '
+    '11.54L12 21.35z"/></svg>'
+)
+
+
 def _esc(val: object) -> str:
     return html.escape(str(val or ''), quote=True)
+
+
+def _esc_name(val: object) -> str:
+    """Escape customer name and render heart emoji as crisp inline SVG (Linux-safe)."""
+    escaped = _esc(val)
+    return escaped.replace('\u2764\ufe0f', _HEART_SVG).replace('\u2764', _HEART_SVG)
 
 
 def _screenshot_html_pages(html_docs: list[str], root_selector: str, width_px: int = 860) -> list[bytes]:
@@ -401,7 +418,7 @@ def render_pos_invoice_pngs(invoice, *, quantity_only: bool = False) -> list[byt
       <tr>
         <td style="width:58%;vertical-align:top;padding:12px 20px;border-right:1px solid {primary_border};">
           <div style="font-size:11px;font-weight:700;color:{secondary};text-transform:uppercase;margin-bottom:4px;">Bill To</div>
-          <div style="font-size:15px;font-weight:800;text-transform:uppercase;">{_esc(cust_name)}</div>
+          <div style="font-size:15px;font-weight:800;text-transform:uppercase;">{_esc_name(cust_name)}</div>
           {f'<div style="font-size:12px;color:{muted};margin-top:3px;">Store: {_esc(store_name)}</div>' if store_name else ''}
           {part_note}
         </td>
@@ -617,7 +634,7 @@ def render_credit_ledger_pngs(credit_customer, *, only_last_page: bool = False) 
       <div style="font-size:12px;font-weight:700;">Credit Ledger</div>
     </div>
     <div style="padding:14px 20px 8px;text-align:center;">
-      <div style="font-size:17px;font-weight:800;color:#0f172a;">{_esc(credit_customer.name)} Statement</div>
+      <div style="font-size:17px;font-weight:800;color:#0f172a;">{_esc_name(credit_customer.name)} Statement</div>
       {f'<div style="font-size:11px;color:#475569;margin-top:2px;">{_esc(date_range_str)}</div>' if date_range_str else ''}
       {f'<div style="font-size:11px;font-weight:700;color:#334155;margin-top:3px;">{_esc(part_line)}</div>' if part_line else ''}
     </div>
