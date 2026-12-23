@@ -235,86 +235,6 @@ export default function WabaConfig() {
       </Card>
 
       <Card className="p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <h3 className="text-sm font-semibold text-gray-900">Dynamic Event → Group Tags</h3>
-            <p className="text-xs text-gray-500 mt-0.5">
-              Control which WhatsApp group tags (comma-separated) receive each type of automated message.
-            </p>
-          </div>
-          {isAdmin && (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={updateMutation.isPending || routingTagsDraft === null}
-              onClick={saveRoutingTags}
-              className="gap-1.5"
-            >
-              <Save className="h-4 w-4" />
-              Save Routing Tags
-            </Button>
-          )}
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {ROUTING_CATEGORIES.map((cat) => (
-            <div key={cat.key} className="space-y-1">
-              <Input
-                label={cat.label}
-                value={getRoutingTagText(cat.key)}
-                disabled={!isAdmin}
-                onChange={(e) => {
-                  const base: Record<string, string> = {};
-                  ROUTING_CATEGORIES.forEach((c) => {
-                    base[c.key] = getRoutingTagText(c.key);
-                  });
-                  base[cat.key] = e.target.value;
-                  setRoutingTagsDraft(base);
-                }}
-                placeholder="comma-separated tags"
-              />
-              {isAdmin && (
-                <div className="flex flex-wrap gap-1">
-                  {dynamicTagOptions.map((opt) => {
-                    const currentList = getRoutingTagText(cat.key)
-                      .split(',')
-                      .map((s) => s.trim().toLowerCase())
-                      .filter(Boolean);
-                    const active = currentList.includes(opt.value.toLowerCase());
-                    return (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        onClick={() => {
-                          const nextList = active
-                            ? currentList.filter((t) => t !== opt.value.toLowerCase())
-                            : [...currentList, opt.value.toLowerCase()];
-                          const base: Record<string, string> = {};
-                          ROUTING_CATEGORIES.forEach((c) => {
-                            base[c.key] = getRoutingTagText(c.key);
-                          });
-                          base[cat.key] = nextList.join(', ');
-                          setRoutingTagsDraft(base);
-                        }}
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-medium border transition-colors ${
-                          active
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
-                            : 'bg-gray-50 text-gray-500 border-gray-200 hover:bg-gray-100'
-                        }`}
-                        title={`Tag key: ${opt.value}`}
-                      >
-                        {active ? '✓ ' : '+ '}
-                        {opt.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-      </Card>
-
-      <Card className="p-5 space-y-4">
         <div className="flex items-center gap-2">
           <ShieldCheck className="h-4 w-4 text-blue-600" />
           <h3 className="text-sm font-semibold text-gray-900">Safety &amp; Matching Guardrails</h3>
@@ -468,14 +388,24 @@ export default function WabaConfig() {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100 bg-white">
-              {customRules.map((rule) => (
+              {customRules.map((rule) => {
+                const tagDisplay =
+                  dynamicTagOptions.find((o) => o.value === rule.target_tag)?.label || rule.target_tag;
+                const triggerObj = ALL_TRIGGERS.find((t) => t.key === rule.trigger);
+                return (
                 <tr key={rule.id}>
                   <td className="px-3 py-2.5 font-semibold text-gray-900">{rule.name}</td>
-                  <td className="px-3 py-2.5 font-mono text-gray-600">{rule.trigger}</td>
+                  <td className="px-3 py-2.5 text-gray-700">
+                    <div className="font-medium">{triggerObj?.label || rule.trigger}</div>
+                    {triggerObj && <div className="font-mono text-[10px] text-gray-400">{rule.trigger}</div>}
+                  </td>
                   <td className="px-3 py-2.5 text-gray-700">{rule.users}</td>
                   <td className="px-3 py-2.5">
-                    <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700 border border-blue-200">
-                      {rule.target_tag}
+                    <span
+                      className="rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-medium text-blue-700 border border-blue-200"
+                      title={rule.target_tag}
+                    >
+                      {tagDisplay}
                     </span>
                   </td>
                   <td className="px-3 py-2.5 text-gray-600">
@@ -509,7 +439,8 @@ export default function WabaConfig() {
                     </div>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
