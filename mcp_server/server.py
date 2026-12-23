@@ -63,7 +63,12 @@ mcp = FastMCP(
         "one at a time. Use `list_apis` first if you need exact endpoint names or routes. "
         "To create a purchase, ALWAYS use `create_draft_purchase` (creates a draft purchase for "
         "user review/approval) and NEVER finalize a purchase unless the user explicitly asks to "
-        "approve/finalize it. Use `call_api` or `execute_api_batch` for other writes."
+        "approve/finalize it. "
+        "WhatsApp photos (`send_whatsapp_photo`): ONLY send to targets/customers that have a "
+        "linked WhatsApp group. If the group or invoice type (`pos_invoice`, `credit_invoice`, "
+        "`credit_ledger`) is not defined, ALWAYS ask the user which WhatsApp group (from "
+        "`get_whatsapp_overview`) and what type of invoice before sending. "
+        "Use `call_api` or `execute_api_batch` for other writes."
     ),
     stateless_http=True,
     json_response=True,
@@ -487,22 +492,73 @@ async def get_whatsapp_overview(log_limit: int = 15) -> dict[str, Any]:
 
 @mcp.tool(annotations=WRITE_NON_DESTRUCTIVE)
 async def send_whatsapp_photo(
-    target_type: str,
-    target_id: int,
+    target_type: str = "",
+    target_id: int = 0,
     waba_group_id: int | None = None,
     dry_run: bool = False,
     force: bool = True,
 ) -> Any:
-    """Send an invoice or credit-ledger photo to the linked WhatsApp (WABA) group.
+    """Send an invoice or credit-ledger photo ONLY to targets with a linked WhatsApp group.
 
-    Args:
-        target_type: One of 'pos_invoice', 'credit_invoice', or 'credit_ledger'.
-        target_id: Invoice ID (for pos_invoice/credit_invoice) or Credit Customer ID (for credit_ledger).
-        waba_group_id: Optional explicit WABA group ID (used by credit_invoice).
-        dry_run: If true, previews without actually sending on WhatsApp.
-        force: Re-send even if previously dispatched.
+    If the group or invoice type (`pos_invoice`, `credit_invoice`, or `credit_ledger`) is not
+    defined or the customer has no linked group, this returns `needs_clarification` with
+    `available_groups` so you can ask the user which group and invoice type to use.
     """
     kind = target_type.strip().lower()
+    valid_types = {"pos_invoice", "credit_invoice", "credit_ledger"}
+    if kind not in valid_types or target_id <= 0:
+        groups = await _client.get("/waba/groups/")
+        return {
+            "status": "needs_clarification",
+            "reason": "missing_type_or_target",
+            "question": (
+                "Which WhatsApp group should receive this bills pic, and what type of "
+                "invoice/target is it ('pos_invoice', 'credit_invoice', or 'credit_ledger')?"
+            ),
+            "available_groups": groups,
+        }
+
+    # Verify customer has a linked WhatsApp group unless an explicit waba_group_id is given.
+    if waba_group_id is None:
+        customer_id: int | None = None
+        try:
+            if kind == "pos_invoice":
+                inv = await _client.get(f"/pos/invoices/{target_id}/")
+                customer_id = inv.get("customer") if isinstance(inv, dict) else None
+            elif kind == "credit_invoice":
+                inv = await _client.get(f"/credit/invoices/{target_id}/")
+                if isinstance(inv, dict):
+                    customer_id = inv.get("parties_customer_id") or inv.get("customer")
+            elif kind == "credit_ledger":
+                cust = await _client.get(f"/credit/customers/{target_id}/")
+                if isinstance(cust, dict):
+                    customer_id = cust.get("linked_customer") or cust.get("id")
+        except Exception:
+            customer_id = None
+
+        has_group = False
+        if customer_id:
+            links = await _client.get("/waba/customer-groups/", params={"customer_id": customer_id})
+            if isinstance(links, dict):
+                has_group = int(links.get("count") or len(links.get("results") or [])) > 0
+            elif isinstance(links, list):
+                has_group = len(links) > 0
+
+        if not has_group:
+            groups = await _client.get("/waba/groups/")
+            return {
+                "status": "needs_clarification",
+                "reason": "no_linked_group",
+                "target_type": kind,
+                "target_id": target_id,
+                "question": (
+                    "No WhatsApp group is linked for this customer/bill. Please ask the user "
+                    "which group from `available_groups` to send the bills pic to, and confirm "
+                    "the invoice type ('pos_invoice', 'credit_invoice', or 'credit_ledger')."
+                ),
+                "available_groups": groups,
+            }
+
     if kind == "pos_invoice":
         return await _client.post(
             f"/waba/invoices/{target_id}/auto-dispatch/",
@@ -516,12 +572,10 @@ async def send_whatsapp_photo(
             f"/waba/credit-invoices/{target_id}/send-to-group/",
             json_body=body,
         )
-    if kind == "credit_ledger":
-        return await _client.post(
-            "/waba/payments/send-to-bills-group/",
-            json_body={"credit_customer_id": target_id, "dry_run": dry_run},
-        )
-    raise ValueError("target_type must be 'pos_invoice', 'credit_invoice', or 'credit_ledger'.")
+    return await _client.post(
+        "/waba/payments/send-to-bills-group/",
+        json_body={"credit_customer_id": target_id, "dry_run": dry_run},
+    )
 
 
 # ---------------------------------------------------------------------------

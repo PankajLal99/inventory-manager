@@ -262,16 +262,35 @@ class MCPServerToolTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(overview["groups"]), 2)
             self.assertIn("pos_invoice", overview["photo_dispatch_flows"])
 
-        with self.assertRaises(ValueError):
-            await server.send_whatsapp_photo(target_type="unknown", target_id=1)
+        async def fake_get_for_send(path, params=None):
+            if path == "/waba/groups/":
+                return [{"id": 1, "name": "MT Bills"}, {"id": 2, "name": "Salary Group"}]
+            if path == "/credit/customers/42/":
+                return {"id": 42, "linked_customer": 5}
+            if path == "/credit/customers/99/":
+                return {"id": 99, "linked_customer": 99}
+            if path == "/waba/customer-groups/":
+                cid = (params or {}).get("customer_id")
+                return {"count": 1 if cid == 5 else 0, "results": [{"id": 10}] if cid == 5 else []}
+            raise AssertionError(f"Unexpected GET {path}")
 
-        with patch.object(server._client, "post", new=AsyncMock(return_value={"dispatched_count": 1})) as mock_post:
-            res = await server.send_whatsapp_photo(target_type="credit_ledger", target_id=42, dry_run=True)
-            self.assertEqual(res["dispatched_count"], 1)
-            mock_post.assert_awaited_once_with(
-                "/waba/payments/send-to-bills-group/",
-                json_body={"credit_customer_id": 42, "dry_run": True},
-            )
+        with patch.object(server._client, "get", side_effect=fake_get_for_send):
+            missing_type = await server.send_whatsapp_photo(target_type="unknown", target_id=1)
+            self.assertEqual(missing_type["status"], "needs_clarification")
+            self.assertEqual(missing_type["reason"], "missing_type_or_target")
+
+            no_group = await server.send_whatsapp_photo(target_type="credit_ledger", target_id=99)
+            self.assertEqual(no_group["status"], "needs_clarification")
+            self.assertEqual(no_group["reason"], "no_linked_group")
+            self.assertEqual(len(no_group["available_groups"]), 2)
+
+            with patch.object(server._client, "post", new=AsyncMock(return_value={"dispatched_count": 1})) as mock_post:
+                res = await server.send_whatsapp_photo(target_type="credit_ledger", target_id=42, dry_run=True)
+                self.assertEqual(res["dispatched_count"], 1)
+                mock_post.assert_awaited_once_with(
+                    "/waba/payments/send-to-bills-group/",
+                    json_body={"credit_customer_id": 42, "dry_run": True},
+                )
 
     async def test_point1_daily_operation_tools(self) -> None:
         with patch.object(server._client, "post", new=AsyncMock(return_value={"id": 1})) as mock_post:
