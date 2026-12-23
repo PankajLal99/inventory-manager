@@ -223,6 +223,81 @@ class ProductListStockFromPurchaseTests(TransactionTestCase):
         self.assertEqual(len(hidden), 1)
         self.assertEqual(hidden[0]['supplier'], supp.name)
 
+    def test_supplier_breakdown_deducts_sold_overflow_from_warehouse(self):
+        """When sold/used barcodes exceed shop_quantity, overflow reduces warehouse_available."""
+        supp = TestDataFactory.create_supplier(name="SupplierWhSold")
+        purchase = TestDataFactory.create_purchase(user=self.user, supplier=supp, status='finalized')
+        item = TestDataFactory.create_purchase_item(
+            purchase=purchase, product=self.product,
+            quantity=Decimal('5'), shop_quantity=Decimal('0'), warehouse_quantity=Decimal('5')
+        )
+        for i in range(5):
+            b = TestDataFactory.create_barcode(
+                product=self.product,
+                barcode=f"BC-WHSOLD-{i}-{TestDataFactory.random_string(4)}",
+                tag='sold',
+                purchase_item=item,
+            )
+            b.purchase = purchase
+            b.save()
+        hidden = _get_supplier_breakdown_for_product(self.product, exclude_fully_zero_rows=True)
+        shown = _get_supplier_breakdown_for_product(self.product, exclude_fully_zero_rows=False)
+        self.assertEqual(hidden, [])
+        self.assertEqual(len(shown), 1)
+        self.assertEqual(shown[0]['warehouse_available'], 0.0)
+        self.assertEqual(shown[0]['shop_barcode_count'], 0.0)
+        detail = ProductSerializer(self.product).data
+        self.assertEqual(detail['warehouse_stock'], 0)
+
+    def test_supplier_breakdown_deducts_unlinked_sold_barcodes_fifo(self):
+        """Sold barcodes missing purchase_item_id still reduce breakdown quantities."""
+        supp = TestDataFactory.create_supplier(name="SupplierUnlinked")
+        purchase = TestDataFactory.create_purchase(user=self.user, supplier=supp, status='finalized')
+        TestDataFactory.create_purchase_item(
+            purchase=purchase, product=self.product,
+            quantity=Decimal('4'), shop_quantity=Decimal('4'), warehouse_quantity=Decimal('0')
+        )
+        for i in range(4):
+            TestDataFactory.create_barcode(
+                product=self.product,
+                barcode=f"BC-UNLINK-{i}-{TestDataFactory.random_string(4)}",
+                tag='sold',
+            )
+        hidden = _get_supplier_breakdown_for_product(self.product, exclude_fully_zero_rows=True)
+        self.assertEqual(hidden, [])
+
+    def test_supplier_breakdown_deducts_untracked_invoice_sales(self):
+        """Non-tracked products deduct finalized InvoiceItem quantities from breakdown."""
+        from backend.pos.models import Invoice, InvoiceItem
+
+        untracked = TestDataFactory.create_product(name='Untracked Folder', track_inventory=False)
+        supp = TestDataFactory.create_supplier(name="SupplierUntracked")
+        purchase = TestDataFactory.create_purchase(user=self.user, supplier=supp, status='finalized')
+        TestDataFactory.create_purchase_item(
+            purchase=purchase, product=untracked,
+            quantity=Decimal('10'), shop_quantity=Decimal('10'), warehouse_quantity=Decimal('0')
+        )
+        store = TestDataFactory.create_store()
+        invoice = Invoice.objects.create(
+            invoice_number=f"INV-UT-{TestDataFactory.random_string(6)}",
+            store=store,
+            invoice_type='cash',
+            status='paid',
+            created_by=self.user,
+        )
+        InvoiceItem.objects.create(
+            invoice=invoice,
+            product=untracked,
+            quantity=Decimal('10'),
+            unit_price=Decimal('100.00'),
+            line_total=Decimal('1000.00'),
+        )
+        hidden = _get_supplier_breakdown_for_product(untracked, exclude_fully_zero_rows=True)
+        shown = _get_supplier_breakdown_for_product(untracked, exclude_fully_zero_rows=False)
+        self.assertEqual(hidden, [])
+        self.assertEqual(len(shown), 1)
+        self.assertEqual(shown[0]['shop_barcode_count'], 0.0)
+
     def test_product_serializer_shop_warehouse_tie_to_breakdown(self):
         """ProductSerializer (detail) shop_stock and warehouse_stock equal sum of breakdown columns."""
         supp_a = TestDataFactory.create_supplier(name="SupplierA")

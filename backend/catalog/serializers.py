@@ -399,7 +399,7 @@ class ProductSerializer(serializers.ModelSerializer):
     def get_warehouse_stock(self, obj):
         """Warehouse from purchase view so it ties to supplier breakdown."""
         breakdown = _get_supplier_breakdown_for_product(obj, exclude_fully_zero_rows=False)
-        return int(round(sum(b['warehouse_stock'] for b in breakdown)))
+        return int(round(sum(b.get('warehouse_available', b['warehouse_stock']) for b in breakdown)))
 
     def get_supplier_breakdown(self, obj):
         """Breakdown for display.
@@ -432,7 +432,7 @@ def _get_supplier_breakdown_for_product(obj, exclude_fully_zero_rows=False):
     from backend.purchasing.models import PurchaseItem
     from django.db.models import Count
 
-    items = (
+    items = list(
         PurchaseItem.objects.filter(
             product=obj,
             purchase__status='finalized',
@@ -446,26 +446,74 @@ def _get_supplier_breakdown_for_product(obj, exclude_fully_zero_rows=False):
             '-id',
         )
     )
-    # Old behavior: derive shop availability from allocation math.
-    # "used" means sold, defective, or currently in-cart from that purchase item.
-    used_per_item = dict(
-        obj.barcodes.filter(
-            tag__in=['sold', 'defective', 'in-cart'],
-            purchase_item_id__isnull=False
+    if not items:
+        return []
+
+    # "used" means sold, defective, or currently in-cart.
+    # Attribute by purchase_item first, then purchase (if purchase_item_id is null),
+    # then unlinked FIFO across batches so sold stock is never left showing as available.
+    used_per_item = {}
+    used_by_purchase = {}
+    unlinked_used = 0.0
+    for pi_id, p_id in obj.barcodes.filter(
+        tag__in=['sold', 'defective', 'in-cart'],
+    ).values_list('purchase_item_id', 'purchase_id'):
+        if pi_id is not None:
+            used_per_item[pi_id] = used_per_item.get(pi_id, 0.0) + 1.0
+        elif p_id is not None:
+            used_by_purchase[p_id] = used_by_purchase.get(p_id, 0.0) + 1.0
+        else:
+            unlinked_used += 1.0
+
+    # Non-tracked products record sales via InvoiceItem without marking individual barcodes sold.
+    if not obj.track_inventory:
+        from backend.pos.models import InvoiceItem
+        from django.db.models import Sum
+
+        sold_agg = (
+            InvoiceItem.objects.filter(
+                product=obj,
+                invoice__status__in=['paid', 'credit', 'partial'],
+            )
+            .exclude(invoice__invoice_type='pending')
+            .aggregate(total=Sum('quantity'))
         )
-        .values('purchase_item')
-        .annotate(count=Count('id'))
-        .values_list('purchase_item', 'count')
-    )
+        untracked_sold = float(sold_agg['total'] or 0)
+        barcode_used_total = sum(used_per_item.values()) + sum(used_by_purchase.values()) + unlinked_used
+        if untracked_sold > barcode_used_total:
+            unlinked_used += untracked_sold - barcode_used_total
+
+    # Deduct oldest batches first (FIFO) for purchase-level / unlinked / untracked usage.
+    computed_by_item_id = {}
+    for item in reversed(items):
+        whse_allocated = float(item.warehouse_quantity)
+        shop_allocated = float(item.shop_quantity)
+        used = float(used_per_item.get(item.id, 0.0))
+
+        if item.purchase_id and used_by_purchase.get(item.purchase_id, 0.0) > 0:
+            capacity_left = max(0.0, (shop_allocated + whse_allocated) - used)
+            take_from_purchase = min(capacity_left, used_by_purchase[item.purchase_id])
+            used += take_from_purchase
+            used_by_purchase[item.purchase_id] -= take_from_purchase
+
+        shop_available = float(max(0.0, shop_allocated - used))
+        overflow_used = max(0.0, used - shop_allocated)
+        whse_available = float(max(0.0, whse_allocated - overflow_used))
+
+        if unlinked_used > 0.0:
+            take_shop = min(shop_available, unlinked_used)
+            shop_available -= take_shop
+            unlinked_used -= take_shop
+        if unlinked_used > 0.0:
+            take_whse = min(whse_available, unlinked_used)
+            whse_available -= take_whse
+            unlinked_used -= take_whse
+
+        computed_by_item_id[item.id] = (whse_allocated, shop_allocated, shop_available, whse_available)
 
     breakdown = []
     for item in items:
-        whse_allocated = float(item.warehouse_quantity)
-        shop_allocated = float(item.shop_quantity)
-        used = float(used_per_item.get(item.id, 0))
-        # Sales/cart only come from shop; warehouse items aren't sold at POS.
-        shop_available = float(max(0, shop_allocated - used))
-        whse_available = whse_allocated
+        whse_allocated, shop_allocated, shop_available, whse_available = computed_by_item_id[item.id]
         if shop_allocated == 0 and whse_allocated == 0 and shop_available == 0:
             continue
         if exclude_fully_zero_rows and shop_available <= 0 and whse_available <= 0:
