@@ -507,7 +507,8 @@ def render_credit_ledger_pngs(credit_customer, *, only_last_page: bool = False) 
         rows.append(
             {
                 'idx': len(rows) + 1,
-                'date': dt.strftime('%d/%m/%Y') if dt else '',
+                'date': dt.strftime('%d/%m/%Y %-I:%M %p') if dt else '',
+                'short_date': dt.strftime('%d/%m/%Y') if dt else '',
                 'desc': particulars,
                 'debit': _fmt_indian_num(amt) if is_debit else '',
                 'credit': _fmt_indian_num(amt) if not is_debit else '',
@@ -543,8 +544,8 @@ def render_credit_ledger_pngs(credit_customer, *, only_last_page: bool = False) 
         page_rows = list(raw_page_rows)
         first_idx = page_rows[0]['idx'] if page_rows else 1
         last_idx = page_rows[-1]['idx'] if page_rows else 0
-        first_date = page_rows[0]['date'] if page_rows else ''
-        last_date = page_rows[-1]['date'] if page_rows else ''
+        first_date = page_rows[0]['short_date'] if page_rows else ''
+        last_date = page_rows[-1]['short_date'] if page_rows else ''
         date_range_str = (
             f'({first_date} - {last_date})'
             if first_date and last_date
@@ -577,7 +578,7 @@ def render_credit_ledger_pngs(credit_customer, *, only_last_page: bool = False) 
             weight = '700' if is_open else '500'
             rows_html_parts.append(
                 f'<tr style="background:{row_bg};">'
-                f'<td style="border:1px solid {border_col};padding:7px 8px;width:92px;color:#334155;">{_esc(r["date"])}</td>'
+                f'<td style="border:1px solid {border_col};padding:7px 8px;width:136px;white-space:nowrap;color:#334155;">{_esc(r["date"])}</td>'
                 f'<td style="border:1px solid {border_col};padding:7px 8px;font-weight:{weight};color:#0f172a;">{_esc(r["desc"])}</td>'
                 f'<td style="border:1px solid {border_col};padding:7px 8px;text-align:right;width:108px;background:{d_bg};color:{debit_text};font-weight:600;">{_esc(r["debit"])}</td>'
                 f'<td style="border:1px solid {border_col};padding:7px 8px;text-align:right;width:108px;background:{c_bg};color:{credit_text};font-weight:600;">{_esc(r["credit"])}</td>'
@@ -625,7 +626,7 @@ def render_credit_ledger_pngs(credit_customer, *, only_last_page: bool = False) 
       <table style="width:100%;border-collapse:collapse;font-size:12px;">
         <thead>
           <tr style="background:{teal_head};color:#0f172a;font-weight:700;">
-            <th style="border:1px solid {border_col};padding:8px;text-align:left;width:92px;">Date</th>
+            <th style="border:1px solid {border_col};padding:8px;text-align:left;width:136px;">Date</th>
             <th style="border:1px solid {border_col};padding:8px;text-align:left;">Particulars</th>
             <th style="border:1px solid {border_col};padding:8px;text-align:right;width:108px;background:{debit_bg};">Debit(-)</th>
             <th style="border:1px solid {border_col};padding:8px;text-align:right;width:108px;background:{credit_bg};">Credit(+)</th>
