@@ -1,0 +1,725 @@
+"""Inventory Manager MCP Server.
+
+Supports stdio (Gemini CLI, Antigravity, Cursor, Claude Desktop) and remote
+Streamable HTTP / SSE (OpenAI ChatGPT Connectors/API, remote Gemini MCP).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hmac
+import json
+import os
+import re
+from typing import Any
+
+from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
+from mcp.types import ToolAnnotations
+from starlette.applications import Starlette
+from starlette.middleware.cors import CORSMiddleware
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.routing import Mount, Route
+
+from .api_catalog import API_CATALOG, APIEndpoint
+from .client import InventoryAPIClient, get_api_base_url
+
+READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True)
+WRITE_NON_DESTRUCTIVE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False)
+WRITE_DESTRUCTIVE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False)
+
+_client = InventoryAPIClient()
+
+
+def _transport_security() -> TransportSecuritySettings:
+    disable_rebinding = os.environ.get("MCP_DISABLE_DNS_REBINDING", "true").strip().lower() == "true"
+    allowed_hosts = [
+        h.strip() for h in os.environ.get("MCP_ALLOWED_HOSTS", "").split(",") if h.strip()
+    ]
+    allowed_origins = [
+        o.strip() for o in os.environ.get("MCP_ALLOWED_ORIGINS", "").split(",") if o.strip()
+    ]
+    return TransportSecuritySettings(
+        enable_dns_rebinding_protection=not disable_rebinding,
+        allowed_hosts=allowed_hosts,
+        allowed_origins=allowed_origins,
+    )
+
+
+mcp = FastMCP(
+    name="inventory-manager",
+    instructions=(
+        "Inventory Manager MCP server for querying products, stock levels, stores, "
+        "POS invoices, credit customers, credit ledgers, quantity-only draft credit carts, "
+        "employee attendance/advances, and WhatsApp (WABA) groups/reminders."
+    ),
+    stateless_http=True,
+    json_response=True,
+    transport_security=_transport_security(),
+)
+
+
+# ---------------------------------------------------------------------------
+# ChatGPT Connector compatibility tools (search & fetch)
+# ---------------------------------------------------------------------------
+
+@mcp.tool(annotations=READ_ONLY)
+async def search(query: str) -> dict[str, Any]:
+    """Search inventory products and credit customers.
+
+    Returns results in the standard {results: [{id, title, url, text}]} format
+    compatible with OpenAI ChatGPT Connectors as well as general MCP clients.
+    """
+    base = get_api_base_url()
+    results: list[dict[str, str]] = []
+
+    try:
+        prod_data = await _client.get("/search/", params={"type": "product", "q": query, "limit": 10})
+        products = prod_data.get("results", prod_data) if isinstance(prod_data, dict) else prod_data
+        if isinstance(products, list):
+            for item in products[:10]:
+                pid = item.get("id")
+                name = item.get("name") or item.get("title") or f"Product #{pid}"
+                sku = item.get("sku") or ""
+                results.append(
+                    {
+                        "id": f"product:{pid}",
+                        "title": f"{name}" + (f" ({sku})" if sku else ""),
+                        "url": f"{base}/products/{pid}/",
+                        "text": json.dumps(item, default=str),
+                    }
+                )
+    except Exception:
+        pass
+
+    try:
+        cust_data = await _client.get("/credit/customers/search/", params={"search": query, "limit": 10})
+        customers = cust_data.get("results", cust_data) if isinstance(cust_data, dict) else cust_data
+        if isinstance(customers, list):
+            for item in customers[:10]:
+                cid = item.get("credit_customer_id") or item.get("id")
+                cname = item.get("name") or f"Customer #{cid}"
+                phone = item.get("phone") or ""
+                results.append(
+                    {
+                        "id": f"credit_customer:{cid}",
+                        "title": f"Credit Customer: {cname}" + (f" ({phone})" if phone else ""),
+                        "url": f"{base}/credit/customers/{cid}/",
+                        "text": json.dumps(item, default=str),
+                    }
+                )
+    except Exception:
+        pass
+
+    return {"results": results}
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def fetch(id: str) -> dict[str, Any]:
+    """Fetch a single Inventory Manager record by typed ID from `search`.
+
+    Supported ID formats: `product:<id>`, `credit_customer:<id>`,
+    `invoice:<id>`, `credit_invoice:<id>`, `credit_cart:<id>`.
+    """
+    if ":" not in id:
+        raise ValueError("Expected typed ID like 'product:123' or 'credit_customer:45'.")
+    kind, raw_pk = id.split(":", 1)
+    pk = int(raw_pk)
+    base = get_api_base_url()
+
+    routes = {
+        "product": f"/products/{pk}/",
+        "credit_customer": f"/credit/customers/{pk}/",
+        "invoice": f"/pos/invoices/{pk}/",
+        "credit_invoice": f"/credit/invoices/{pk}/",
+        "credit_cart": f"/credit/carts/{pk}/",
+    }
+    if kind not in routes:
+        raise ValueError(f"Unsupported record kind '{kind}'. Expected one of {list(routes)}.")
+
+    data = await _client.get(routes[kind])
+    return {
+        "id": id,
+        "title": f"{kind} #{pk}",
+        "url": f"{base}{routes[kind]}",
+        "text": json.dumps(data, default=str),
+        "data": data,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Catalog & Inventory tools
+# ---------------------------------------------------------------------------
+
+@mcp.tool(annotations=READ_ONLY)
+async def search_products(query: str, limit: int = 20) -> Any:
+    """Quickly search catalog products by name, SKU, or barcode."""
+    return await _client.get("/search/", params={"type": "product", "q": query, "limit": limit})
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def list_products(
+    search: str = "",
+    category: int | None = None,
+    brand: int | None = None,
+    page: int = 1,
+    page_size: int = 25,
+) -> Any:
+    """List catalog products with optional search, category, brand, and pagination."""
+    return await _client.get(
+        "/products/",
+        params={
+            "search": search,
+            "category": category,
+            "brand": brand,
+            "page": page,
+            "page_size": page_size,
+        },
+    )
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def get_product(product_id: int) -> Any:
+    """Get full details for a specific catalog product by ID."""
+    return await _client.get(f"/products/{product_id}/")
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def list_categories() -> Any:
+    """List product categories."""
+    return await _client.get("/categories/")
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def list_brands() -> Any:
+    """List product brands."""
+    return await _client.get("/brands/")
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def list_stores() -> Any:
+    """List all stores (useful to obtain store IDs for stock queries and draft carts)."""
+    return await _client.get("/stores/")
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def list_stock(
+    store: int | None = None,
+    search: str = "",
+    page: int = 1,
+    page_size: int = 25,
+) -> Any:
+    """List inventory stock levels, optionally filtered by store ID and search query."""
+    return await _client.get(
+        "/stock/",
+        params={"store": store, "search": search, "page": page, "page_size": page_size},
+    )
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def list_low_stock(store: int | None = None) -> Any:
+    """List products that are currently low on stock."""
+    return await _client.get("/stock/low/", params={"store": store})
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def list_out_of_stock(store: int | None = None) -> Any:
+    """List products that are currently out of stock."""
+    return await _client.get("/stock/out-of-stock/", params={"store": store})
+
+
+# ---------------------------------------------------------------------------
+# POS Invoices tools
+# ---------------------------------------------------------------------------
+
+@mcp.tool(annotations=READ_ONLY)
+async def list_invoices(
+    search: str = "",
+    store: int | None = None,
+    page: int = 1,
+    page_size: int = 25,
+) -> Any:
+    """List POS invoices with optional search, store filter, and pagination."""
+    return await _client.get(
+        "/pos/invoices/",
+        params={"search": search, "store": store, "page": page, "page_size": page_size},
+    )
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def get_invoice(invoice_id: int) -> Any:
+    """Get full details of a POS invoice by ID."""
+    return await _client.get(f"/pos/invoices/{invoice_id}/")
+
+
+# ---------------------------------------------------------------------------
+# Credit Customers, Products, Invoices, Ledger & Draft Cart tools
+# ---------------------------------------------------------------------------
+
+@mcp.tool(annotations=READ_ONLY)
+async def search_credit_customers(search: str, limit: int = 20) -> Any:
+    """Search credit and party customers by name or phone number."""
+    return await _client.get("/credit/customers/search/", params={"search": search, "limit": limit})
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def get_credit_customer(customer_id: int) -> Any:
+    """Get details for a specific credit customer by ID."""
+    return await _client.get(f"/credit/customers/{customer_id}/")
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def search_credit_products(search: str = "", limit: int = 20) -> Any:
+    """Search credit products by name or code."""
+    return await _client.get("/credit/products/search/", params={"search": search, "limit": limit})
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def list_credit_invoices(
+    customer_id: int | None = None,
+    page: int = 1,
+    page_size: int = 25,
+) -> Any:
+    """List credit invoices, optionally filtered by credit customer ID."""
+    return await _client.get(
+        "/credit/invoices/",
+        params={"customer": customer_id, "page": page, "page_size": page_size},
+    )
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def get_credit_invoice(invoice_id: int) -> Any:
+    """Get details for a specific credit invoice by ID."""
+    return await _client.get(f"/credit/invoices/{invoice_id}/")
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def get_credit_ledger(
+    customer_id: int | None = None,
+    page: int = 1,
+    page_size: int = 25,
+) -> Any:
+    """List credit ledger entries, optionally filtered by customer ID."""
+    return await _client.get(
+        "/credit/ledger/",
+        params={"customer": customer_id, "page": page, "page_size": page_size},
+    )
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def get_credit_ledger_statement(
+    customer_id: int,
+    start_date: str = "",
+    end_date: str = "",
+) -> Any:
+    """Get the credit ledger statement and running balance for a credit customer."""
+    return await _client.get(
+        "/credit/ledger/statement/",
+        params={
+            "customer_id": customer_id,
+            "start_date": start_date,
+            "end_date": end_date,
+        },
+    )
+
+
+@mcp.tool(annotations=WRITE_NON_DESTRUCTIVE)
+async def create_credit_cart(store_id: int, credit_customer_id: int) -> Any:
+    """Create a quantity-only draft credit cart for a store and credit customer."""
+    return await _client.post(
+        "/credit/carts/",
+        json_body={"store": store_id, "credit_customer_id": credit_customer_id},
+    )
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def get_credit_cart(cart_id: int) -> Any:
+    """Get details of an existing draft credit cart owned by the MCP service."""
+    return await _client.get(f"/credit/carts/{cart_id}/")
+
+
+@mcp.tool(annotations=WRITE_NON_DESTRUCTIVE)
+async def add_credit_cart_item(
+    cart_id: int,
+    quantity: int,
+    catalog_product_id: int | None = None,
+    credit_product_id: int | None = None,
+) -> Any:
+    """Add a product item to a draft credit cart (quantity-only, unit_price=0.00).
+
+    Provide exactly one of `catalog_product_id` or `credit_product_id`.
+    """
+    if (catalog_product_id is None) == (credit_product_id is None):
+        raise ValueError("Provide exactly one of catalog_product_id or credit_product_id.")
+    if quantity <= 0:
+        raise ValueError("quantity must be a positive integer.")
+    payload: dict[str, Any] = {"quantity": quantity, "unit_price": "0.00"}
+    if catalog_product_id is not None:
+        payload["catalog_product_id"] = catalog_product_id
+    else:
+        payload["credit_product_id"] = credit_product_id
+    return await _client.post(f"/credit/carts/{cart_id}/items/", json_body=payload)
+
+
+@mcp.tool(annotations=WRITE_NON_DESTRUCTIVE)
+async def update_credit_cart_item(cart_id: int, item_id: int, quantity: int) -> Any:
+    """Update the quantity of an item in a draft credit cart."""
+    if quantity <= 0:
+        raise ValueError("quantity must be a positive integer.")
+    return await _client.patch(
+        f"/credit/carts/{cart_id}/items/{item_id}/",
+        json_body={"quantity": quantity},
+    )
+
+
+@mcp.tool(annotations=WRITE_DESTRUCTIVE)
+async def remove_credit_cart_item(cart_id: int, item_id: int) -> Any:
+    """Remove an item from a draft credit cart."""
+    return await _client.delete(f"/credit/carts/{cart_id}/items/{item_id}/")
+
+
+# ---------------------------------------------------------------------------
+# Salary Book tools (requires SalaryBook group on MCP service user)
+# ---------------------------------------------------------------------------
+
+@mcp.tool(annotations=READ_ONLY)
+async def list_employees(query: str = "") -> Any:
+    """List Salary Book employees, optionally filtered by name or employee ID."""
+    return await _client.get("/salary-book/employees/", params={"q": query})
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def get_employee_attendance(
+    employee_id: int,
+    month: int | None = None,
+    year: int | None = None,
+) -> Any:
+    """Get attendance history for a Salary Book employee."""
+    return await _client.get(
+        f"/salary-book/employees/{employee_id}/attendance/",
+        params={"month": month, "year": year},
+    )
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def get_employee_advances(employee_id: int) -> Any:
+    """Get advance history for a Salary Book employee."""
+    return await _client.get(f"/salary-book/employees/{employee_id}/advances/")
+
+
+# ---------------------------------------------------------------------------
+# WABA (WhatsApp Business) tools
+# ---------------------------------------------------------------------------
+
+@mcp.tool(annotations=READ_ONLY)
+async def list_waba_groups() -> Any:
+    """List registered WhatsApp (WABA) groups."""
+    return await _client.get("/waba/groups/")
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def list_waba_payment_reminders() -> Any:
+    """List pending/scheduled WABA payment reminders."""
+    return await _client.get("/waba/payment-reminders/")
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def list_waba_dispatch_logs(limit: int = 20) -> Any:
+    """List recent WABA WhatsApp dispatch logs."""
+    return await _client.get("/waba/logs/", params={"limit": limit})
+
+
+# ---------------------------------------------------------------------------
+# Code Mode & Universal API Catalog tools
+# ---------------------------------------------------------------------------
+
+_CATALOG_BY_NAME: dict[str, APIEndpoint] = {e["name"]: e for e in API_CATALOG}
+_CATALOG_BY_TOOL: dict[str, APIEndpoint] = {e["tool_name"]: e for e in API_CATALOG}
+_CATALOG_BY_ROUTE: dict[str, APIEndpoint] = {e["route"]: e for e in API_CATALOG}
+
+
+def _resolve_endpoint(endpoint: str) -> APIEndpoint | None:
+    key = endpoint.strip()
+    if key in _CATALOG_BY_NAME:
+        return _CATALOG_BY_NAME[key]
+    if key in _CATALOG_BY_TOOL:
+        return _CATALOG_BY_TOOL[key]
+    if key in _CATALOG_BY_ROUTE:
+        return _CATALOG_BY_ROUTE[key]
+    normalized = "/" + key.lstrip("/")
+    if not normalized.endswith("/"):
+        normalized_slash = normalized + "/"
+        if normalized_slash in _CATALOG_BY_ROUTE:
+            return _CATALOG_BY_ROUTE[normalized_slash]
+    return _CATALOG_BY_ROUTE.get(normalized)
+
+
+def _format_route(route: str, path_params: dict[str, Any] | None) -> str:
+    params = dict(path_params or {})
+    missing: list[str] = []
+
+    def _replace(match: re.Match[str]) -> str:
+        param_name = match.group(1)
+        if param_name not in params or params[param_name] in (None, ""):
+            missing.append(param_name)
+            return match.group(0)
+        return str(params[param_name])
+
+    resolved = re.sub(r"<(?:[^:>]+:)?([^>]+)>", _replace, route)
+    if missing:
+        raise ValueError(f"Missing required path_params {missing} for route '{route}'.")
+    return resolved
+
+
+async def _invoke_catalog_endpoint(
+    entry: APIEndpoint,
+    method: str = "",
+    path_params: dict[str, Any] | None = None,
+    query_params: dict[str, Any] | None = None,
+    body: dict[str, Any] | None = None,
+) -> Any:
+    chosen_method = (method or entry["methods"][0]).strip().upper()
+    if chosen_method not in entry["methods"]:
+        raise ValueError(
+            f"Method '{chosen_method}' not allowed for '{entry['name']}' ({entry['route']}). "
+            f"Allowed: {entry['methods']}"
+        )
+    resolved_path = _format_route(entry["route"], path_params)
+    return await _client.request(
+        chosen_method,
+        resolved_path,
+        params=query_params,
+        json_body=body,
+    )
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def list_apis(
+    module: str = "",
+    search: str = "",
+    method: str = "",
+    limit: int = 100,
+) -> dict[str, Any]:
+    """List all available Inventory Manager API endpoints for discovery & Code Mode.
+
+    Filter by `module` (e.g. 'catalog', 'inventory', 'pos', 'credit', 'reports',
+    'salary_book', 'waba', 'parties', 'purchasing', 'pricing', 'locations', 'core'),
+    `search` substring, or HTTP `method` (GET/POST/PUT/PATCH/DELETE).
+    """
+    mod_filter = module.strip().lower()
+    q_filter = search.strip().lower()
+    method_filter = method.strip().upper()
+
+    matches: list[APIEndpoint] = []
+    for item in API_CATALOG:
+        if mod_filter and item["module"].lower() != mod_filter:
+            continue
+        if method_filter and method_filter not in item["methods"]:
+            continue
+        if q_filter:
+            haystack = f"{item['name']} {item['tool_name']} {item['route']} {item['doc']}".lower()
+            if q_filter not in haystack:
+                continue
+        matches.append(item)
+
+    modules = sorted({item["module"] for item in API_CATALOG})
+    capped = matches[: max(1, min(limit, 500))]
+    return {
+        "total_catalog_apis": len(API_CATALOG),
+        "matched": len(matches),
+        "returned": len(capped),
+        "modules": modules,
+        "apis": capped,
+    }
+
+
+@mcp.tool(annotations=WRITE_NON_DESTRUCTIVE)
+async def call_api(
+    endpoint: str,
+    method: str = "",
+    path_params: dict[str, Any] | None = None,
+    query_params: dict[str, Any] | None = None,
+    body: dict[str, Any] | None = None,
+) -> Any:
+    """Call any Inventory Manager API endpoint by `name`, `tool_name`, or `route`.
+
+    Example: `endpoint="dashboard-kpis"` or `endpoint="/products/<int:pk>/"` with
+    `path_params={"pk": 12}`.
+    """
+    entry = _resolve_endpoint(endpoint)
+    if entry is not None:
+        return await _invoke_catalog_endpoint(
+            entry,
+            method=method,
+            path_params=path_params,
+            query_params=query_params,
+            body=body,
+        )
+
+    if endpoint.startswith("/"):
+        chosen_method = (method or "GET").strip().upper()
+        resolved_path = _format_route(endpoint, path_params)
+        return await _client.request(
+            chosen_method,
+            resolved_path,
+            params=query_params,
+            json_body=body,
+        )
+
+    raise ValueError(
+        f"Unknown API endpoint '{endpoint}'. Call `list_apis` to see valid endpoint names and routes."
+    )
+
+
+@mcp.tool(annotations=WRITE_NON_DESTRUCTIVE)
+async def execute_api_batch(calls: list[dict[str, Any]]) -> dict[str, Any]:
+    """Execute multiple API calls in parallel (Code Mode batch execution).
+
+    Each item in `calls` is an object with:
+    - `endpoint` (required): endpoint name, tool_name, or route
+    - `method` (optional): HTTP method (defaults to endpoint's first method)
+    - `path_params` (optional dict): e.g. `{"pk": 12}`
+    - `query_params` (optional dict): URL query parameters
+    - `body` (optional dict): JSON request body
+    """
+    if not calls:
+        return {"results": []}
+    if len(calls) > 25:
+        raise ValueError("Maximum 25 calls per batch.")
+
+    async def _run_one(idx: int, spec: dict[str, Any]) -> dict[str, Any]:
+        ep = spec.get("endpoint", "")
+        try:
+            data = await call_api(
+                endpoint=str(ep),
+                method=str(spec.get("method", "")),
+                path_params=spec.get("path_params"),
+                query_params=spec.get("query_params"),
+                body=spec.get("body"),
+            )
+            return {"index": idx, "endpoint": ep, "ok": True, "data": data}
+        except Exception as exc:
+            return {"index": idx, "endpoint": ep, "ok": False, "error": str(exc)}
+
+    results = await asyncio.gather(*(_run_one(i, c) for i, c in enumerate(calls)))
+    return {"count": len(results), "results": list(results)}
+
+
+def _register_catalog_tools() -> None:
+    """Register every API in `API_CATALOG` as an individual MCP tool."""
+    for entry in API_CATALOG:
+        methods = entry["methods"]
+        is_read_only = methods == ["GET"]
+        has_delete = "DELETE" in methods
+        annotations = (
+            READ_ONLY
+            if is_read_only
+            else (WRITE_DESTRUCTIVE if has_delete else WRITE_NON_DESTRUCTIVE)
+        )
+        default_method = methods[0]
+        doc_line = f"{entry['doc']} " if entry["doc"] else ""
+        description = (
+            f"{doc_line}[{entry['module']}] {', '.join(methods)} /api/v1{entry['route']}"
+            + (f" (path_params: {', '.join(entry['path_params'])})" if entry["path_params"] else "")
+        )
+
+        def _make_handler(ep: APIEndpoint, def_method: str):
+            async def _handler(
+                method: str = def_method,
+                path_params: dict[str, Any] | None = None,
+                query_params: dict[str, Any] | None = None,
+                body: dict[str, Any] | None = None,
+            ) -> Any:
+                return await _invoke_catalog_endpoint(
+                    ep,
+                    method=method,
+                    path_params=path_params,
+                    query_params=query_params,
+                    body=body,
+                )
+
+            _handler.__name__ = ep["tool_name"]
+            _handler.__doc__ = description
+            return _handler
+
+        mcp.add_tool(
+            _make_handler(entry, default_method),
+            name=entry["tool_name"],
+            description=description,
+            annotations=annotations,
+        )
+
+
+def _configure_tool_mode() -> None:
+    mode = os.environ.get("MCP_TOOL_MODE", "all").strip().lower()
+    if mode == "code":
+        keep = {"search", "fetch", "list_apis", "call_api", "execute_api_batch"}
+        for name in list(mcp._tool_manager._tools.keys()):
+            if name not in keep:
+                mcp._tool_manager._tools.pop(name, None)
+    elif mode == "all":
+        _register_catalog_tools()
+
+
+_configure_tool_mode()
+
+
+# ---------------------------------------------------------------------------
+# HTTP App (Streamable HTTP + SSE + CORS + optional Bearer token auth)
+# ---------------------------------------------------------------------------
+
+def _is_authorized(request: Request, expected_token: str) -> bool:
+    auth_header = request.headers.get("authorization", "")
+    if auth_header.lower().startswith("bearer "):
+        token = auth_header[7:].strip()
+        return hmac.compare_digest(token, expected_token)
+    api_key = request.headers.get("x-api-key", "").strip()
+    if api_key:
+        return hmac.compare_digest(api_key, expected_token)
+    return False
+
+
+def build_http_app(transport: str = "streamable-http") -> Starlette:
+    """Build a Starlette ASGI app exposing /health and the MCP endpoint.
+
+    When `MCP_SERVER_TOKEN` is set, all non-health requests must present
+    `Authorization: Bearer <MCP_SERVER_TOKEN>` or `X-API-Key: <MCP_SERVER_TOKEN>`.
+    """
+    if transport == "sse":
+        inner_app = mcp.sse_app()
+    else:
+        inner_app = mcp.streamable_http_app()
+
+    async def health(_request: Request) -> JSONResponse:
+        return JSONResponse({"status": "ok", "service": "inventory-manager-mcp", "transport": transport})
+
+    app = Starlette(
+        routes=[
+            Route("/health", health, methods=["GET"]),
+            Mount("/", app=inner_app),
+        ],
+        lifespan=inner_app.router.lifespan_context,
+    )
+
+    expected_token = os.environ.get("MCP_SERVER_TOKEN", "").strip()
+    if expected_token:
+        @app.middleware("http")
+        async def bearer_auth_middleware(request: Request, call_next):
+            if request.method == "OPTIONS" or request.url.path == "/health":
+                return await call_next(request)
+            if not _is_authorized(request, expected_token):
+                return JSONResponse(
+                    {"error": "Unauthorized. Provide Authorization: Bearer <MCP_SERVER_TOKEN>."},
+                    status_code=401,
+                )
+            return await call_next(request)
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "X-API-Key", "Mcp-Session-Id"],
+        expose_headers=["Mcp-Session-Id"],
+    )
+    return app

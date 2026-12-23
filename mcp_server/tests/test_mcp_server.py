@@ -1,0 +1,168 @@
+"""Tests for the Inventory Manager MCP server and HTTP transport."""
+
+from __future__ import annotations
+
+import os
+import re
+import unittest
+from unittest.mock import AsyncMock, patch
+
+from starlette.testclient import TestClient
+
+from mcp_server import server
+from mcp_server.api_catalog import API_CATALOG
+
+
+class MCPServerToolTests(unittest.IsolatedAsyncioTestCase):
+    async def test_expected_tools_are_registered(self) -> None:
+        tools = await server.mcp.list_tools()
+        names = {t.name for t in tools}
+        expected = {
+            "search",
+            "fetch",
+            "search_products",
+            "list_products",
+            "get_product",
+            "list_categories",
+            "list_brands",
+            "list_stores",
+            "list_stock",
+            "list_low_stock",
+            "list_out_of_stock",
+            "list_invoices",
+            "get_invoice",
+            "search_credit_customers",
+            "get_credit_customer",
+            "search_credit_products",
+            "list_credit_invoices",
+            "get_credit_invoice",
+            "get_credit_ledger",
+            "get_credit_ledger_statement",
+            "create_credit_cart",
+            "get_credit_cart",
+            "add_credit_cart_item",
+            "update_credit_cart_item",
+            "remove_credit_cart_item",
+            "list_employees",
+            "get_employee_attendance",
+            "get_employee_advances",
+            "list_waba_groups",
+            "list_waba_payment_reminders",
+            "list_waba_dispatch_logs",
+        }
+        self.assertTrue(expected.issubset(names), f"Missing tools: {expected - names}")
+
+    async def test_chatgpt_search_and_fetch_contract(self) -> None:
+        async def fake_get(path: str, params=None):
+            if path == "/search/":
+                return {"results": [{"id": 12, "name": "USB-C Cable", "sku": "USB-12"}]}
+            if path == "/credit/customers/search/":
+                return [{"credit_customer_id": 7, "name": "Acme Traders", "phone": "+919999999999"}]
+            if path == "/products/12/":
+                return {"id": 12, "name": "USB-C Cable", "price": "199.00"}
+            raise AssertionError(f"Unexpected GET {path}")
+
+        with patch.object(server._client, "get", side_effect=fake_get):
+            search_res = await server.search("USB")
+            self.assertEqual(len(search_res["results"]), 2)
+            self.assertEqual(search_res["results"][0]["id"], "product:12")
+            self.assertEqual(search_res["results"][1]["id"], "credit_customer:7")
+
+            fetch_res = await server.fetch("product:12")
+            self.assertEqual(fetch_res["id"], "product:12")
+            self.assertEqual(fetch_res["data"]["name"], "USB-C Cable")
+
+    async def test_add_credit_cart_item_enforces_quantity_only_zero_price(self) -> None:
+        with self.assertRaises(ValueError):
+            await server.add_credit_cart_item(cart_id=1, quantity=2)
+        with self.assertRaises(ValueError):
+            await server.add_credit_cart_item(
+                cart_id=1, quantity=2, catalog_product_id=1, credit_product_id=2
+            )
+        with self.assertRaises(ValueError):
+            await server.add_credit_cart_item(cart_id=1, quantity=0, catalog_product_id=1)
+
+        with patch.object(server._client, "post", new=AsyncMock(return_value={"id": 99})) as mock_post:
+            res = await server.add_credit_cart_item(cart_id=5, quantity=3, catalog_product_id=10)
+            self.assertEqual(res, {"id": 99})
+            mock_post.assert_awaited_once_with(
+                "/credit/carts/5/items/",
+                json_body={"quantity": 3, "unit_price": "0.00", "catalog_product_id": 10},
+            )
+
+    async def test_all_catalog_apis_are_registered_and_valid_names(self) -> None:
+        tools = await server.mcp.list_tools()
+        names = {t.name for t in tools}
+        for entry in API_CATALOG:
+            self.assertIn(entry["tool_name"], names)
+        for name in names:
+            self.assertRegex(name, r"^[a-zA-Z0-9_-]{1,64}$")
+        self.assertGreaterEqual(len(names), len(API_CATALOG) + 30)
+
+    async def test_list_apis_call_api_and_execute_api_batch(self) -> None:
+        listed = await server.list_apis(module="reports", search="sales")
+        self.assertGreaterEqual(listed["matched"], 1)
+        self.assertTrue(all(a["module"] == "reports" for a in listed["apis"]))
+
+        async def fake_request(method, path, params=None, json_body=None):
+            return {"method": method, "path": path, "params": params, "body": json_body}
+
+        with patch.object(server._client, "request", side_effect=fake_request):
+            single = await server.call_api("product-detail", path_params={"pk": 42})
+            self.assertEqual(single["method"], "GET")
+            self.assertEqual(single["path"], "/products/42/")
+
+            batch = await server.execute_api_batch(
+                [
+                    {"endpoint": "dashboard-kpis"},
+                    {"endpoint": "api_stock_list", "query_params": {"store": 1}},
+                    {"endpoint": "nonexistent-endpoint"},
+                ]
+            )
+            self.assertEqual(batch["count"], 3)
+            self.assertTrue(batch["results"][0]["ok"])
+            self.assertEqual(batch["results"][0]["data"]["path"], "/reports/dashboard-kpis/")
+            self.assertTrue(batch["results"][1]["ok"])
+            self.assertEqual(batch["results"][1]["data"]["params"], {"store": 1})
+            self.assertFalse(batch["results"][2]["ok"])
+
+
+class MCPServerHTTPTests(unittest.TestCase):
+    def test_health_and_bearer_auth_and_streamable_http_initialize(self) -> None:
+        init_payload = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "clientInfo": {"name": "test-client", "version": "1.0.0"},
+            },
+        }
+        headers = {
+            "Accept": "application/json, text/event-stream",
+            "Content-Type": "application/json",
+        }
+
+        with patch.dict(os.environ, {"MCP_SERVER_TOKEN": "secret-test-token"}):
+            app = server.build_http_app("streamable-http")
+            with TestClient(app) as client:
+                health = client.get("/health")
+                self.assertEqual(health.status_code, 200)
+                self.assertEqual(health.json()["status"], "ok")
+
+                unauth = client.post("/mcp", json=init_payload, headers=headers)
+                self.assertEqual(unauth.status_code, 401)
+
+                auth = client.post(
+                    "/mcp",
+                    json=init_payload,
+                    headers={**headers, "Authorization": "Bearer secret-test-token"},
+                )
+                self.assertEqual(auth.status_code, 200)
+                body = auth.json()
+                self.assertEqual(body["result"]["serverInfo"]["name"], "inventory-manager")
+
+
+if __name__ == "__main__":
+    unittest.main()
