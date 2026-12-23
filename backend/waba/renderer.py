@@ -433,118 +433,215 @@ def render_pos_invoice_pngs(invoice, *, quantity_only: bool = False) -> list[byt
     return _screenshot_html_pages(docs, '#invoice-print-root')
 
 
+def _fmt_indian_num(val: Decimal | float | int | None) -> str:
+    """Format number with Indian grouping (e.g. 1,17,018.00)."""
+    num = Decimal(str(val or 0)).quantize(Decimal('0.01'))
+    neg = num < 0
+    num = abs(num)
+    int_part, frac_part = f'{num:.2f}'.split('.')
+    if len(int_part) > 3:
+        last3 = int_part[-3:]
+        rest = int_part[:-3]
+        groups = []
+        while len(rest) > 2:
+            groups.append(rest[-2:])
+            rest = rest[:-2]
+        if rest:
+            groups.append(rest)
+        int_str = ','.join(reversed(groups)) + ',' + last3
+    else:
+        int_str = int_part
+    return f'{"-" if neg else ""}{int_str}.{frac_part}'
+
+
+def _fmt_dr_cr(val: Decimal) -> str:
+    side = 'Dr' if val >= 0 else 'Cr'
+    return f'{_fmt_indian_num(abs(val))} {side}'
+
+
 def render_credit_ledger_pngs(credit_customer, *, only_last_page: bool = False) -> list[bytes]:
-    """Render a CreditCustomer's ledger statement to multi-page PNGs."""
+    """Render a CreditCustomer's ledger statement matching the teal Credit Ledger Statement layout."""
+    from django.db.models import Q
     from backend.credit.models import CreditLedgerEntry
+    from backend.credit.serializers import CreditLedgerEntrySerializer
 
     entries = list(
         CreditLedgerEntry.objects.filter(customer=credit_customer)
-        .select_related('invoice', 'payment')
-        .order_by('created_at', 'id')
+        .exclude(
+            Q(invoice__isnull=False, invoice__status='void')
+            | Q(source_pos_invoice__isnull=False, source_pos_invoice__status='void')
+            | Q(credit_return__isnull=False, credit_return__status='void')
+        )
+        .select_related('invoice', 'source_pos_invoice', 'credit_return', 'payment')
+        .order_by('id')
     )
+    serialized = CreditLedgerEntrySerializer(entries, many=True).data
+
     running = Decimal('0.00')
+    total_debit_all = Decimal('0.00')
+    total_credit_all = Decimal('0.00')
     rows: list[dict] = []
-    for e in entries:
+    for e, raw in zip(entries, serialized):
         prev_running = running
         amt = Decimal(str(e.amount or 0))
         is_debit = e.entry_type == 'debit'
-        running = running + amt if is_debit else running - amt
+        if is_debit:
+            running += amt
+            total_debit_all += amt
+        else:
+            running -= amt
+            total_credit_all += amt
         dt = e.created_at
+        if e.payment_id and e.payment and e.payment.paid_at:
+            dt = e.payment.paid_at
+        elif e.credit_return_id and e.credit_return and e.credit_return.created_at:
+            dt = e.credit_return.created_at
+        elif e.invoice_id and e.invoice and e.invoice.created_at:
+            dt = e.invoice.created_at
+        elif e.source_pos_invoice_id and e.source_pos_invoice and e.source_pos_invoice.created_at:
+            dt = e.source_pos_invoice.created_at
         if dt and timezone.is_aware(dt):
             dt = timezone.localtime(dt)
-        desc = (e.description or '').strip()
-        if not desc:
-            if e.invoice:
-                desc = f'Invoice {e.invoice.invoice_number}'
-            elif e.payment:
-                desc = f'Payment ({e.payment.payment_mode})'
-            else:
-                desc = e.entry_type.title()
+
+        particulars = (raw.get('particulars') or '').strip() or (e.description or e.entry_type.title())
         rows.append(
             {
-                'date': dt.strftime('%d %b %Y') if dt else '',
-                'desc': desc,
-                'debit': _fmt_inr(amt) if is_debit else '',
-                'credit': _fmt_inr(amt) if not is_debit else '',
-                'balance': _fmt_inr(running),
+                'idx': len(rows) + 1,
+                'date': dt.strftime('%d/%m/%Y') if dt else '',
+                'desc': particulars,
+                'debit': _fmt_indian_num(amt) if is_debit else '',
+                'credit': _fmt_indian_num(amt) if not is_debit else '',
+                'balance': _fmt_dr_cr(running),
+                'bal_positive': running >= 0,
                 'prev_balance': prev_running,
                 'is_opening': False,
             }
         )
 
-    chunks = _chunk(rows, 28)
+    chunks = _chunk(rows, 15)
     part_count = len(chunks)
-    bal = Decimal(str(getattr(credit_customer, 'balance', running) or running))
 
     if only_last_page and rows:
         last_chunk = chunks[-1]
         if len(last_chunk) < 3 and len(rows) > len(last_chunk):
             last_chunk = rows[-min(3, len(rows)):]
-        pages_to_render = [(part_count, last_chunk, True)]
+        pages_to_render = [(part_count, last_chunk, len(rows) > len(last_chunk))]
     else:
         pages_to_render = [(idx, ch, idx > 1) for idx, ch in enumerate(chunks, start=1)]
+
+    teal = '#0f766e'
+    teal_head = '#e6f4f1'
+    border_col = '#cbd5e1'
+    debit_bg = '#fee2e2'
+    debit_text = '#b91c1c'
+    credit_bg = '#dcfce7'
+    credit_text = '#15803d'
+    now_str = timezone.localtime(timezone.now()).strftime('%d/%m/%Y %-I:%M %p')
 
     docs: list[str] = []
     for part_idx, raw_page_rows, has_prior in pages_to_render:
         page_rows = list(raw_page_rows)
-        if has_prior and page_rows and len(rows) > len(page_rows):
-            page_rows.insert(
+        first_idx = page_rows[0]['idx'] if page_rows else 1
+        last_idx = page_rows[-1]['idx'] if page_rows else 0
+        first_date = page_rows[0]['date'] if page_rows else ''
+        last_date = page_rows[-1]['date'] if page_rows else ''
+        date_range_str = (
+            f'({first_date} - {last_date})'
+            if first_date and last_date
+            else ''
+        )
+
+        display_rows = list(page_rows)
+        if has_prior and page_rows:
+            display_rows.insert(
                 0,
                 {
                     'date': '',
-                    'desc': 'Balance Brought Forward',
+                    'desc': 'Balance Carried Forward',
                     'debit': '',
                     'credit': '',
-                    'balance': _fmt_inr(page_rows[0]['prev_balance']),
+                    'balance': _fmt_dr_cr(page_rows[0]['prev_balance']),
+                    'bal_positive': page_rows[0]['prev_balance'] >= 0,
                     'is_opening': True,
                 },
             )
-        body_html = ''.join(
-            f'<tr style="background:{PRIMARY_PALE if r.get("is_opening") else (ROW_ALT if i % 2 == 1 else "#fff")};{"font-weight:700;" if r.get("is_opening") else ""}">'
-            f'<td style="border:1px solid {PRIMARY_BORDER};padding:6px 8px;width:96px;">{_esc(r["date"])}</td>'
-            f'<td style="border:1px solid {PRIMARY_BORDER};padding:6px 8px;">{_esc(r["desc"])}</td>'
-            f'<td style="border:1px solid {PRIMARY_BORDER};padding:6px 8px;text-align:right;width:105px;color:#b91c1c;font-weight:600;">{_esc(r["debit"])}</td>'
-            f'<td style="border:1px solid {PRIMARY_BORDER};padding:6px 8px;text-align:right;width:105px;color:#047857;font-weight:600;">{_esc(r["credit"])}</td>'
-            f'<td style="border:1px solid {PRIMARY_BORDER};padding:6px 8px;text-align:right;width:115px;font-weight:700;">{_esc(r["balance"])}</td>'
-            f'</tr>'
-            for i, r in enumerate(page_rows)
+
+        is_final_page = part_idx == part_count
+        rows_html_parts = []
+        for r in display_rows:
+            is_open = r.get('is_opening')
+            row_bg = '#f8fafc' if is_open else '#ffffff'
+            d_bg = debit_bg if r['debit'] else row_bg
+            c_bg = credit_bg if r['credit'] else row_bg
+            b_color = debit_text if r.get('bal_positive', True) else credit_text
+            weight = '700' if is_open else '500'
+            rows_html_parts.append(
+                f'<tr style="background:{row_bg};">'
+                f'<td style="border:1px solid {border_col};padding:7px 8px;width:92px;color:#334155;">{_esc(r["date"])}</td>'
+                f'<td style="border:1px solid {border_col};padding:7px 8px;font-weight:{weight};color:#0f172a;">{_esc(r["desc"])}</td>'
+                f'<td style="border:1px solid {border_col};padding:7px 8px;text-align:right;width:108px;background:{d_bg};color:{debit_text};font-weight:600;">{_esc(r["debit"])}</td>'
+                f'<td style="border:1px solid {border_col};padding:7px 8px;text-align:right;width:108px;background:{c_bg};color:{credit_text};font-weight:600;">{_esc(r["credit"])}</td>'
+                f'<td style="border:1px solid {border_col};padding:7px 8px;text-align:right;width:124px;color:{b_color};font-weight:700;">{_esc(r["balance"])}</td>'
+                f'</tr>'
+            )
+
+        if is_final_page and rows:
+            closing_color = debit_text if running >= 0 else credit_text
+            rows_html_parts.append(
+                f'<tr style="background:#f1f5f9;font-weight:700;">'
+                f'<td style="border:1px solid {border_col};padding:8px;"></td>'
+                f'<td style="border:1px solid {border_col};padding:8px;color:#0f172a;">Grand Total</td>'
+                f'<td style="border:1px solid {border_col};padding:8px;text-align:right;background:{debit_bg};color:{debit_text};">{_esc(_fmt_indian_num(total_debit_all))}</td>'
+                f'<td style="border:1px solid {border_col};padding:8px;text-align:right;background:{credit_bg};color:{credit_text};">{_esc(_fmt_indian_num(total_credit_all))}</td>'
+                f'<td style="border:1px solid {border_col};padding:8px;text-align:right;color:{closing_color};">{_esc(_fmt_dr_cr(running))}</td>'
+                f'</tr>'
+            )
+
+        part_line = (
+            f'Part {part_idx} of {part_count} · Lines {first_idx}–{last_idx}'
+            if page_rows
+            else ''
         )
-        part_note = (
-            'Latest Statement'
-            if only_last_page
-            else (f'Page {part_idx} of {part_count}' if part_count > 1 else '')
+        continued_line = (
+            f'<div style="font-size:11px;font-weight:600;color:#334155;margin-bottom:6px;">Entries continued...</div>'
+            if has_prior
+            else ''
         )
         doc = f"""<!doctype html>
 <html><head><meta charset="utf-8"><style>body{{margin:0;padding:0;background:#fff;font-family:Arial,Helvetica,sans-serif;}}</style></head>
 <body>
-  <div id="ledger-print-root" style="width:794px;min-height:1123px;margin:0 auto;background:#fff;color:{TEXT};font-size:12px;line-height:1.4;box-sizing:border-box;display:flex;flex-direction:column;border:3px solid {PRIMARY};">
-    <div style="background:{PRIMARY};padding:18px 24px;color:#fff;display:flex;justify-content:space-between;align-items:center;">
-      <div>
-        <div style="font-size:22px;font-weight:800;text-transform:uppercase;">{_esc(SHOP_NAME)}</div>
-        <div style="font-size:12px;font-weight:700;letter-spacing:0.6px;margin-top:3px;">CREDIT LEDGER STATEMENT</div>
-      </div>
-      <div style="text-align:right;">
-        <div style="font-size:11px;opacity:0.9;">Current Balance</div>
-        <div style="font-size:18px;font-weight:800;">{_esc(_fmt_inr(bal))}</div>
-      </div>
+  <div id="ledger-print-root" style="width:794px;min-height:1123px;margin:0 auto;background:#fff;color:#0f172a;font-size:12px;line-height:1.4;box-sizing:border-box;display:flex;flex-direction:column;border:3px solid {teal};">
+    <div style="background:{teal};padding:12px 20px;color:#fff;display:flex;justify-content:space-between;align-items:center;">
+      <div style="font-size:18px;font-weight:800;">{_esc(SHOP_NAME)}</div>
+      <div style="font-size:12px;font-weight:700;">Credit Ledger</div>
     </div>
-    <div style="padding:10px 24px;background:{PRIMARY_PALE};border-bottom:2px solid {PRIMARY_BORDER};display:flex;justify-content:space-between;">
-      <div><strong>Customer:</strong> {_esc(credit_customer.name)}</div>
-      <div style="color:{MUTED};font-weight:600;">{_esc(part_note)}</div>
+    <div style="padding:14px 20px 8px;text-align:center;">
+      <div style="font-size:17px;font-weight:800;color:#0f172a;">{_esc(credit_customer.name)} Statement</div>
+      {f'<div style="font-size:11px;color:#475569;margin-top:2px;">{_esc(date_range_str)}</div>' if date_range_str else ''}
+      {f'<div style="font-size:11px;font-weight:700;color:#334155;margin-top:3px;">{_esc(part_line)}</div>' if part_line else ''}
     </div>
-    <div style="padding:14px 20px;flex:1;">
+    <div style="padding:6px 18px 14px;flex:1;">
+      {continued_line}
       <table style="width:100%;border-collapse:collapse;font-size:12px;">
         <thead>
-          <tr style="background:{PRIMARY_PALE};color:{SECONDARY};font-weight:700;">
-            <th style="border:1px solid {PRIMARY_BORDER};padding:7px 8px;text-align:left;width:96px;">Date</th>
-            <th style="border:1px solid {PRIMARY_BORDER};padding:7px 8px;text-align:left;">Particulars</th>
-            <th style="border:1px solid {PRIMARY_BORDER};padding:7px 8px;text-align:right;width:105px;">Debit (+)</th>
-            <th style="border:1px solid {PRIMARY_BORDER};padding:7px 8px;text-align:right;width:105px;">Credit (-)</th>
-            <th style="border:1px solid {PRIMARY_BORDER};padding:7px 8px;text-align:right;width:115px;">Balance</th>
+          <tr style="background:{teal_head};color:#0f172a;font-weight:700;">
+            <th style="border:1px solid {border_col};padding:8px;text-align:left;width:92px;">Date</th>
+            <th style="border:1px solid {border_col};padding:8px;text-align:left;">Particulars</th>
+            <th style="border:1px solid {border_col};padding:8px;text-align:right;width:108px;background:{debit_bg};">Debit(-)</th>
+            <th style="border:1px solid {border_col};padding:8px;text-align:right;width:108px;background:{credit_bg};">Credit(+)</th>
+            <th style="border:1px solid {border_col};padding:8px;text-align:right;width:124px;">Balance</th>
           </tr>
         </thead>
-        <tbody>{body_html}</tbody>
+        <tbody>{"".join(rows_html_parts)}</tbody>
       </table>
+      <div style="display:flex;justify-content:space-between;font-size:10px;color:#64748b;margin-top:10px;">
+        <div>Report Generated : {_esc(now_str)}</div>
+        <div>Page {part_idx} of {part_count}</div>
+      </div>
+    </div>
+    <div style="margin-top:auto;background:{teal};padding:8px 20px;color:#fff;display:flex;justify-content:space-between;align-items:center;font-size:11px;font-weight:700;">
+      <div>{_esc(SHOP_NAME)}</div>
+      <div>Credit Ledger</div>
     </div>
   </div>
 </body></html>"""
