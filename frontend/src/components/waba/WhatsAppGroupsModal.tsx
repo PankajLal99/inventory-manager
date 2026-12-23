@@ -133,6 +133,8 @@ export default function WhatsAppGroupsModal({
   const [editForm, setEditForm] = useState({ name: '', group_link: '', tag: 'credit_invoice' });
   const [quickLinkEditId, setQuickLinkEditId] = useState<number | null>(null);
   const [quickLinkValue, setQuickLinkValue] = useState('');
+  const [renamingGroupId, setRenamingGroupId] = useState<number | null>(null);
+  const [renameValue, setRenameValue] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [verifyingId, setVerifyingId] = useState<number | null>(null);
   const [editingPurposes, setEditingPurposes] = useState(false);
@@ -506,6 +508,24 @@ export default function WhatsAppGroupsModal({
     },
   });
 
+  const renameGroupMutation = useMutation({
+    mutationFn: async ({ groupId, name }: { groupId: number; name: string }) => {
+      const trimmed = name.trim();
+      if (!trimmed) throw new Error('Group name is required');
+      await wabaApi.groups.update(groupId, { name: trimmed });
+    },
+    onSuccess: async () => {
+      setRenamingGroupId(null);
+      setRenameValue('');
+      await refreshCustomerAndGroups();
+      toast('Group name updated', 'success');
+    },
+    onError: (err: any) => {
+      const d = err?.response?.data;
+      toast(d?.detail || d?.name?.[0] || err?.message || 'Failed to rename group', 'error');
+    },
+  });
+
   const createAndLinkMutation = useMutation({
     mutationFn: async () => {
       const linkTrimmed = normalizeWhatsAppLink(newGroup.group_link);
@@ -705,9 +725,68 @@ export default function WhatsAppGroupsModal({
 
                               <div className="min-w-0 space-y-1">
                                 <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="font-semibold text-sm text-gray-900 truncate">
-                                    {lnk.name}
-                                  </span>
+                                  {renamingGroupId === lnk.waba_group_id && !isEditing ? (
+                                    <div className="flex items-center gap-1">
+                                      <input
+                                        type="text"
+                                        value={renameValue}
+                                        onChange={(e) => setRenameValue(e.target.value)}
+                                        onKeyDown={(e) => {
+                                          if (e.key === 'Enter' && renameValue.trim()) {
+                                            e.preventDefault();
+                                            renameGroupMutation.mutate({
+                                              groupId: lnk.waba_group_id,
+                                              name: renameValue,
+                                            });
+                                          } else if (e.key === 'Escape') {
+                                            setRenamingGroupId(null);
+                                          }
+                                        }}
+                                        placeholder="Group name"
+                                        autoFocus
+                                        className="rounded-md border border-[#00A884] bg-white px-2 py-0.5 text-sm font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#00A884]/30"
+                                      />
+                                      <button
+                                        type="button"
+                                        disabled={!renameValue.trim() || renameGroupMutation.isPending}
+                                        onClick={() =>
+                                          renameGroupMutation.mutate({
+                                            groupId: lnk.waba_group_id,
+                                            name: renameValue,
+                                          })
+                                        }
+                                        className="p-1 rounded bg-[#00A884] text-white hover:bg-[#008f70] disabled:opacity-50"
+                                        title="Save group name"
+                                      >
+                                        <Check className="h-3.5 w-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setRenamingGroupId(null)}
+                                        className="p-1 rounded bg-gray-100 text-gray-600 hover:bg-gray-200"
+                                        title="Cancel"
+                                      >
+                                        <X className="h-3.5 w-3.5" />
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <div className="inline-flex items-center gap-1 min-w-0">
+                                      <span className="font-semibold text-sm text-gray-900 truncate">
+                                        {lnk.name}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setRenamingGroupId(lnk.waba_group_id);
+                                          setRenameValue(lnk.name || '');
+                                        }}
+                                        className="p-0.5 rounded text-gray-400 hover:text-[#008069] hover:bg-gray-100 transition-colors"
+                                        title="Rename group"
+                                      >
+                                        <Edit3 className="h-3 w-3" />
+                                      </button>
+                                    </div>
+                                  )}
                                   <span
                                     className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${tagBadgeClass(lnk.tag)}`}
                                   >
@@ -1165,25 +1244,35 @@ export default function WhatsAppGroupsModal({
                       filteredExistingGroups.map((g: any) => {
                         const isSelected = String(g.id) === selectedGroupId;
                         const alreadyLinked = linkedGroupIds.has(g.id);
+                        const isRenamingThis = renamingGroupId === g.id;
+                        const toggleSelectGroup = () => {
+                          if (isRenamingThis) return;
+                          if (isSelected) {
+                            setSelectedGroupId('');
+                            setAttachInviteLink('');
+                            return;
+                          }
+                          setSelectedGroupId(String(g.id));
+                          if (g.tag) setSelectedTags([g.tag]);
+                          setAttachInviteLink('');
+                        };
                         return (
-                          <button
+                          <div
                             key={g.id}
-                            type="button"
-                            onClick={() => {
-                              if (isSelected) {
-                                setSelectedGroupId('');
-                                setAttachInviteLink('');
-                                return;
+                            role="button"
+                            tabIndex={0}
+                            onClick={toggleSelectGroup}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                toggleSelectGroup();
                               }
-                              setSelectedGroupId(String(g.id));
-                              if (g.tag) setSelectedTags([g.tag]);
-                              setAttachInviteLink('');
                             }}
-                            className={`w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left transition-colors ${
+                            className={`w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
                               isSelected ? 'bg-[#E7FCE8]' : 'hover:bg-gray-50'
                             }`}
                           >
-                            <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="flex items-center gap-2.5 min-w-0 flex-1">
                               <div
                                 className={`h-7 w-7 rounded-full flex items-center justify-center text-[10px] font-bold flex-shrink-0 ${
                                   isSelected
@@ -1193,17 +1282,71 @@ export default function WhatsAppGroupsModal({
                               >
                                 {isSelected ? <Check className="h-3.5 w-3.5" /> : getInitials(g.name)}
                               </div>
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-xs font-semibold text-gray-900 truncate">
-                                    {g.name}
-                                  </span>
-                                  {alreadyLinked && (
-                                    <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[10px] font-medium text-gray-600">
-                                      Linked
+                              <div className="min-w-0 flex-1">
+                                {isRenamingThis ? (
+                                  <div
+                                    className="flex items-center gap-1 mb-1"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    <input
+                                      type="text"
+                                      value={renameValue}
+                                      onChange={(e) => setRenameValue(e.target.value)}
+                                      onKeyDown={(e) => {
+                                        e.stopPropagation();
+                                        if (e.key === 'Enter' && renameValue.trim()) {
+                                          e.preventDefault();
+                                          renameGroupMutation.mutate({
+                                            groupId: g.id,
+                                            name: renameValue,
+                                          });
+                                        } else if (e.key === 'Escape') {
+                                          setRenamingGroupId(null);
+                                        }
+                                      }}
+                                      placeholder="Group name"
+                                      autoFocus
+                                      className="flex-1 min-w-0 rounded border border-[#00A884] bg-white px-2 py-0.5 text-xs font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#00A884]/30"
+                                    />
+                                    <button
+                                      type="button"
+                                      disabled={!renameValue.trim() || renameGroupMutation.isPending}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        renameGroupMutation.mutate({
+                                          groupId: g.id,
+                                          name: renameValue,
+                                        });
+                                      }}
+                                      className="p-1 rounded bg-[#00A884] text-white hover:bg-[#008f70] disabled:opacity-50"
+                                      title="Save group name"
+                                    >
+                                      <Check className="h-3 w-3" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setRenamingGroupId(null);
+                                      }}
+                                      className="p-1 rounded bg-gray-100 text-gray-600 hover:bg-gray-200"
+                                      title="Cancel"
+                                    >
+                                      <X className="h-3 w-3" />
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-xs font-semibold text-gray-900 truncate">
+                                      {g.name}
                                     </span>
-                                  )}
-                                </div>
+                                    {alreadyLinked && (
+                                      <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[10px] font-medium text-gray-600">
+                                        Linked
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
                                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-gray-500">
                                   <span
                                     className={`rounded-full px-2 py-0.5 text-[10px] font-semibold border ${tagBadgeClass(g.tag)}`}
@@ -1229,12 +1372,28 @@ export default function WhatsAppGroupsModal({
                                 </div>
                               </div>
                             </div>
-                            {isSelected && (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-semibold text-[#075E54] border border-[#9AE6B4] flex-shrink-0">
-                                Selected <X className="h-3 w-3" />
-                              </span>
-                            )}
-                          </button>
+                            <div className="flex items-center gap-1 flex-shrink-0">
+                              {!isRenamingThis && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setRenamingGroupId(g.id);
+                                    setRenameValue(g.name || '');
+                                  }}
+                                  className="p-1 rounded text-gray-400 hover:text-[#008069] hover:bg-gray-100 transition-colors"
+                                  title="Edit group name"
+                                >
+                                  <Edit3 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                              {isSelected && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-semibold text-[#075E54] border border-[#9AE6B4] flex-shrink-0">
+                                  Selected <X className="h-3 w-3" />
+                                </span>
+                              )}
+                            </div>
+                          </div>
                         );
                       })
                     )}
