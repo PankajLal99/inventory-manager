@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { customersApi, wabaApi } from '../../lib/api';
+import { creditApi, customersApi, wabaApi } from '../../lib/api';
 import { formatNumber } from '../../lib/utils';
 import { getMobileNumberError, normalizeMobileNumber } from '../../lib/validation';
 import Table, { TableRow, TableCell } from '../../components/ui/Table';
@@ -17,7 +17,7 @@ import EmojiFilterBar from '../../components/ui/EmojiFilterBar';
 import LoadingState from '../../components/ui/LoadingState';
 import EmptyState from '../../components/ui/EmptyState';
 import ErrorState from '../../components/ui/ErrorState';
-import { Users, Plus, Edit, Trash2, Search, X, Filter, TrendingUp, DollarSign, ArrowRight, MessageSquare, RefreshCw } from 'lucide-react';
+import { Users, Plus, Edit, Trash2, Search, X, Filter, TrendingUp, DollarSign, ArrowRight, MessageSquare, RefreshCw, Link2 } from 'lucide-react';
 import WhatsAppGroupsModal from '../../components/waba/WhatsAppGroupsModal';
 import { toast } from '../../lib/toast';
 import { useNavigate } from 'react-router-dom';
@@ -34,6 +34,9 @@ export default function Customers() {
   const [editingCustomer, setEditingCustomer] = useState<number | null>(null);
   const [editingHasCreditCustomer, setEditingHasCreditCustomer] = useState(false);
   const [syncToCreditLedger, setSyncToCreditLedger] = useState(true);
+  const [creditLinkCustomer, setCreditLinkCustomer] = useState<any | null>(null);
+  const [creditLinkSearch, setCreditLinkSearch] = useState('');
+  const [debouncedCreditLinkSearch, setDebouncedCreditLinkSearch] = useState('');
   const [showCreateGroup, setShowCreateGroup] = useState(false);
   const [newGroupData, setNewGroupData] = useState({
     name: '',
@@ -53,6 +56,67 @@ export default function Customers() {
   const [debouncedNameSearch, setDebouncedNameSearch] = useState('');
   const [customerToDelete, setCustomerToDelete] = useState<{ id: number; name: string } | null>(null);
   const [wabaModalCustomer, setWabaModalCustomer] = useState<any | null>(null);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebouncedCreditLinkSearch(creditLinkSearch.trim()), 250);
+    return () => window.clearTimeout(t);
+  }, [creditLinkSearch]);
+
+  const { data: creditLedgerSearchRows = [], isFetching: creditLedgerSearching } = useQuery({
+    queryKey: ['credit-ledger-link-search', debouncedCreditLinkSearch],
+    queryFn: async () => {
+      const res = await creditApi.ledger.byCustomer({
+        search: debouncedCreditLinkSearch,
+        with_heart: '0',
+      });
+      return Array.isArray(res.data) ? res.data : [];
+    },
+    enabled: !!creditLinkCustomer && debouncedCreditLinkSearch.length >= 1,
+  });
+
+  const creditLinkMutation = useMutation({
+    mutationFn: async (action: { type: 'link'; creditCustomerId: number } | { type: 'unlink'; creditCustomerId: number } | { type: 'ensure' }) => {
+      if (!creditLinkCustomer) return null;
+      if (action.type === 'ensure') {
+        const res = await creditApi.customers.ensure({ parties_customer_id: creditLinkCustomer.id });
+        return { mode: 'linked', cc: res.data };
+      }
+      if (action.type === 'unlink') {
+        const res = await creditApi.customers.update(action.creditCustomerId, { linked_customer: null });
+        return { mode: 'unlinked', cc: res.data };
+      }
+      const res = await creditApi.customers.update(action.creditCustomerId, { linked_customer: creditLinkCustomer.id });
+      return { mode: 'linked', cc: res.data };
+    },
+    onSuccess: async (result: any) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['customers'] }),
+        queryClient.invalidateQueries({ queryKey: ['credit-ledger-customers'] }),
+        queryClient.invalidateQueries({ queryKey: ['credit-ledger-statement'] }),
+      ]);
+      if (result?.mode === 'unlinked') {
+        setCreditLinkCustomer((prev: any) =>
+          prev ? { ...prev, credit_customer_id: null, credit_customer_name: null, has_credit_customer: false } : prev
+        );
+        toast('Unlinked from Credit Ledger', 'success');
+      } else if (result?.cc) {
+        setCreditLinkCustomer((prev: any) =>
+          prev
+            ? {
+                ...prev,
+                credit_customer_id: result.cc.id,
+                credit_customer_name: result.cc.name,
+                has_credit_customer: true,
+              }
+            : prev
+        );
+        toast(`Linked to Credit Ledger (${result.cc.name})`, 'success');
+      }
+    },
+    onError: (err: any) => {
+      toast(err?.response?.data?.detail || err?.response?.data?.linked_customer?.[0] || 'Failed to update Credit Ledger link', 'error');
+    },
+  });
   const queryClient = useQueryClient();
 
   // Debounce list search so typing does not filter on every keystroke
@@ -490,30 +554,45 @@ export default function Customers() {
                 <TableRow key={customer.id}>
                   <TableCell className="whitespace-normal">
                     <div className="font-medium text-gray-900">{customer.name}</div>
-                    {(customer.salary_book_employee_code ||
-                      (Array.isArray(customer.waba_group_links) && customer.waba_group_links.length > 0)) && (
-                      <div className="mt-1 flex flex-wrap gap-1 max-w-[260px] sm:max-w-[320px] whitespace-normal">
-                        {customer.salary_book_employee_code && (
-                          <span className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 border border-emerald-200">
-                            Salary Book: {customer.salary_book_employee_code}
+                    <div className="mt-1 flex flex-wrap gap-1 max-w-[260px] sm:max-w-[320px] whitespace-normal">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCreditLinkCustomer(customer);
+                          setCreditLinkSearch('');
+                        }}
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium border transition-colors ${
+                          customer.credit_customer_id
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                            : 'bg-amber-50 text-amber-800 border-dashed border-amber-300 hover:bg-amber-100'
+                        }`}
+                        title="Link or unlink this customer with Credit Ledger"
+                      >
+                        <Link2 className="h-3 w-3" />
+                        {customer.credit_customer_id
+                          ? `Credit: ${customer.credit_customer_name || `#${customer.credit_customer_id}`}`
+                          : 'Credit: Unlinked'}
+                      </button>
+                      {customer.salary_book_employee_code && (
+                        <span className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 border border-emerald-200">
+                          Salary Book: {customer.salary_book_employee_code}
+                        </span>
+                      )}
+                      {Array.isArray(customer.waba_group_links) &&
+                        customer.waba_group_links.map((lnk: any) => (
+                          <span
+                            key={lnk.id}
+                            className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium border max-w-full truncate ${
+                              lnk.is_active === false
+                                ? 'bg-gray-100 text-gray-500 border-gray-300 line-through'
+                                : 'bg-blue-50 text-blue-700 border-blue-200'
+                            }`}
+                            title={`${lnk.name} · ${lnk.tag}`}
+                          >
+                            {lnk.name} · {lnk.tag}
                           </span>
-                        )}
-                        {Array.isArray(customer.waba_group_links) &&
-                          customer.waba_group_links.map((lnk: any) => (
-                            <span
-                              key={lnk.id}
-                              className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium border max-w-full truncate ${
-                                lnk.is_active === false
-                                  ? 'bg-gray-100 text-gray-500 border-gray-300 line-through'
-                                  : 'bg-blue-50 text-blue-700 border-blue-200'
-                              }`}
-                              title={`${lnk.name} · ${lnk.tag}`}
-                            >
-                              {lnk.name} · {lnk.tag}
-                            </span>
-                          ))}
-                      </div>
-                    )}
+                        ))}
+                    </div>
                   </TableCell>
                   <TableCell>
                     <span className="text-gray-600">{customer.phone || '-'}</span>
@@ -577,9 +656,28 @@ export default function Customers() {
                         <Users className="h-4 w-4 text-blue-600 flex-shrink-0" />
                         <h4 className="font-semibold text-gray-900 text-base">{customer.name}</h4>
                       </div>
-                      <Badge variant={customer.is_active !== false ? 'success' : 'default'} className="inline-flex">
-                        {customer.is_active !== false ? 'Active' : 'Inactive'}
-                      </Badge>
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                        <Badge variant={customer.is_active !== false ? 'success' : 'default'} className="inline-flex">
+                          {customer.is_active !== false ? 'Active' : 'Inactive'}
+                        </Badge>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCreditLinkCustomer(customer);
+                            setCreditLinkSearch('');
+                          }}
+                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium border transition-colors ${
+                            customer.credit_customer_id
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-amber-50 text-amber-800 border-dashed border-amber-300'
+                          }`}
+                        >
+                          <Link2 className="h-3 w-3" />
+                          {customer.credit_customer_id
+                            ? `Credit: ${customer.credit_customer_name || `#${customer.credit_customer_id}`}`
+                            : 'Credit: Unlinked'}
+                        </button>
+                      </div>
                     </div>
                     <div className="flex-shrink-0 flex items-center gap-2">
                       <button
@@ -912,6 +1010,107 @@ export default function Customers() {
           onCustomerUpdated={(fresh) => setWabaModalCustomer(fresh)}
           onOpenSalaryBook={(employeeId) => navigate(`/salary-book/employees/${employeeId}`)}
         />
+      )}
+
+      {creditLinkCustomer && (
+        <Modal
+          isOpen={!!creditLinkCustomer}
+          onClose={() => setCreditLinkCustomer(null)}
+          title={`Credit Ledger Link — ${creditLinkCustomer.name}`}
+          size="md"
+        >
+          <div className="space-y-4">
+            {creditLinkCustomer.credit_customer_id ? (
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-emerald-900">Linked Credit Ledger Account</p>
+                  <p className="text-sm font-medium text-emerald-800 truncate">
+                    {creditLinkCustomer.credit_customer_name || `Customer #${creditLinkCustomer.credit_customer_id}`}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => navigate(`/credit-ledger/${creditLinkCustomer.credit_customer_id}`)}
+                  >
+                    Open Ledger
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="danger"
+                    disabled={creditLinkMutation.isPending}
+                    onClick={() =>
+                      creditLinkMutation.mutate({
+                        type: 'unlink',
+                        creditCustomerId: creditLinkCustomer.credit_customer_id,
+                      })
+                    }
+                  >
+                    Unlink
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 flex items-center justify-between gap-3">
+                <p className="text-xs text-amber-900">
+                  Not linked to any Credit Ledger customer yet.
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={creditLinkMutation.isPending}
+                  onClick={() => creditLinkMutation.mutate({ type: 'ensure' })}
+                >
+                  Auto-Link / Create
+                </Button>
+              </div>
+            )}
+
+            <div className="space-y-2">
+              <Input
+                label="Or link to an existing Credit Ledger customer"
+                value={creditLinkSearch}
+                onChange={(e) => setCreditLinkSearch(e.target.value)}
+                placeholder="Search Credit Ledger customer by name or phone…"
+              />
+              {debouncedCreditLinkSearch.length >= 1 ? (
+                <div className="max-h-48 overflow-y-auto rounded-md border border-gray-200 bg-white divide-y divide-gray-100">
+                  {creditLedgerSearching ? (
+                    <p className="px-3 py-2 text-xs text-gray-500">Searching…</p>
+                  ) : creditLedgerSearchRows.length === 0 ? (
+                    <p className="px-3 py-2 text-xs text-gray-500">No matching Credit Ledger customers</p>
+                  ) : (
+                    creditLedgerSearchRows.slice(0, 15).map((cc: any) => (
+                      <button
+                        key={cc.id}
+                        type="button"
+                        disabled={creditLinkMutation.isPending}
+                        onClick={() =>
+                          creditLinkMutation.mutate({ type: 'link', creditCustomerId: cc.id })
+                        }
+                        className="w-full text-left px-3 py-2 text-xs hover:bg-amber-50 flex items-center justify-between gap-2"
+                      >
+                        <span className="font-medium text-gray-900 truncate">{cc.name}</span>
+                        <span className="text-gray-500 shrink-0">
+                          {cc.phone ? `${cc.phone} · ` : ''}#{cc.id}
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              ) : null}
+            </div>
+
+            <div className="flex justify-end pt-1">
+              <Button type="button" variant="secondary" onClick={() => setCreditLinkCustomer(null)}>
+                Close
+              </Button>
+            </div>
+          </div>
+        </Modal>
       )}
     </div>
   );

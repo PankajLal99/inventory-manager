@@ -14,6 +14,8 @@ class CustomerGroupSerializer(serializers.ModelSerializer):
 class CustomerSerializer(serializers.ModelSerializer):
     customer_group_name = serializers.CharField(source='customer_group.name', read_only=True)
     has_credit_customer = serializers.SerializerMethodField()
+    credit_customer_id = serializers.SerializerMethodField()
+    credit_customer_name = serializers.SerializerMethodField()
     salary_book_employee_id = serializers.SerializerMethodField()
     salary_book_employee_code = serializers.SerializerMethodField()
     waba_group_links = serializers.SerializerMethodField()
@@ -23,6 +25,7 @@ class CustomerSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'name', 'phone', 'email', 'address', 'customer_group', 'customer_group_name',
             'credit_limit', 'credit_balance', 'is_active', 'has_credit_customer',
+            'credit_customer_id', 'credit_customer_name',
             'salary_book_employee_id', 'salary_book_employee_code', 'waba_group_links',
             'created_at', 'updated_at'
         ]
@@ -38,10 +41,24 @@ class CustomerSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError('Enter a valid 10-digit mobile number.')
         return cleaned
 
-    def get_has_credit_customer(self, obj):
+    def _active_credit_customer(self, obj):
         if hasattr(obj, '_prefetched_objects_cache') and 'credit_customers' in obj._prefetched_objects_cache:
-            return any(cc.is_active for cc in obj.credit_customers.all())
-        return obj.credit_customers.filter(is_active=True).exists()
+            for cc in obj.credit_customers.all():
+                if cc.is_active:
+                    return cc
+            return None
+        return obj.credit_customers.filter(is_active=True).order_by('id').first()
+
+    def get_has_credit_customer(self, obj):
+        return self._active_credit_customer(obj) is not None
+
+    def get_credit_customer_id(self, obj):
+        cc = self._active_credit_customer(obj)
+        return cc.id if cc else None
+
+    def get_credit_customer_name(self, obj):
+        cc = self._active_credit_customer(obj)
+        return cc.name if cc else None
 
     def get_salary_book_employee_id(self, obj):
         emp = getattr(obj, 'salary_book_employee', None)
