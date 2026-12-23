@@ -1442,17 +1442,7 @@ export default function CreditLedgerDetail() {
             ]
               .filter(Boolean)
               .join(' · ');
-            const openEditCustomerModal = () => {
-    if (!selectedCustomer) return;
-    setEditCustomerName(selectedCustomer.name || '');
-    setSyncCustomerToPos(Boolean(selectedCustomer.linked_customer));
-    setLinkedPosCustomerId(selectedCustomer.linked_customer ?? null);
-    setLinkedPosCustomerLabel(selectedCustomer.linked_customer_name || '');
-    setPosCustomerSearch('');
-    setShowEditCustomerModal(true);
-  };
-
-  return (
+            return (
               <button
                 key={i}
                 type="button"
@@ -2190,17 +2180,7 @@ export default function CreditLedgerDetail() {
                             : col.id === 'credit'
                               ? ledgerTheme.creditBg
                               : ledgerTheme.tableHead;
-                        const openEditCustomerModal = () => {
-    if (!selectedCustomer) return;
-    setEditCustomerName(selectedCustomer.name || '');
-    setSyncCustomerToPos(Boolean(selectedCustomer.linked_customer));
-    setLinkedPosCustomerId(selectedCustomer.linked_customer ?? null);
-    setLinkedPosCustomerLabel(selectedCustomer.linked_customer_name || '');
-    setPosCustomerSearch('');
-    setShowEditCustomerModal(true);
-  };
-
-  return (
+                        return (
                           <th
                             key={col.id}
                             className={`${align} px-2.5 py-1.5 whitespace-nowrap`}
@@ -2244,17 +2224,7 @@ export default function CreditLedgerDetail() {
                                     : col.align === 'center'
                                       ? 'text-center'
                                       : 'text-left';
-                                const openEditCustomerModal = () => {
-    if (!selectedCustomer) return;
-    setEditCustomerName(selectedCustomer.name || '');
-    setSyncCustomerToPos(Boolean(selectedCustomer.linked_customer));
-    setLinkedPosCustomerId(selectedCustomer.linked_customer ?? null);
-    setLinkedPosCustomerLabel(selectedCustomer.linked_customer_name || '');
-    setPosCustomerSearch('');
-    setShowEditCustomerModal(true);
-  };
-
-  return (
+                                return (
                                   <td
                                     key={col.id}
                                     className={`px-2.5 py-1.5 font-bold ${align} ${
@@ -2304,17 +2274,7 @@ export default function CreditLedgerDetail() {
                                 const balColor = /cr/i.test(r.balance)
                                   ? 'text-green-700'
                                   : 'text-red-700';
-                                const openEditCustomerModal = () => {
-    if (!selectedCustomer) return;
-    setEditCustomerName(selectedCustomer.name || '');
-    setSyncCustomerToPos(Boolean(selectedCustomer.linked_customer));
-    setLinkedPosCustomerId(selectedCustomer.linked_customer ?? null);
-    setLinkedPosCustomerLabel(selectedCustomer.linked_customer_name || '');
-    setPosCustomerSearch('');
-    setShowEditCustomerModal(true);
-  };
-
-  return (
+                                return (
                                   <td
                                     key={col.id}
                                     className={`px-2.5 py-1.5 tabular-nums ${align} ${bg} ${
@@ -2351,17 +2311,7 @@ export default function CreditLedgerDetail() {
                             ? 700
                             : 500;
 
-                        const openEditCustomerModal = () => {
-    if (!selectedCustomer) return;
-    setEditCustomerName(selectedCustomer.name || '');
-    setSyncCustomerToPos(Boolean(selectedCustomer.linked_customer));
-    setLinkedPosCustomerId(selectedCustomer.linked_customer ?? null);
-    setLinkedPosCustomerLabel(selectedCustomer.linked_customer_name || '');
-    setPosCustomerSearch('');
-    setShowEditCustomerModal(true);
-  };
-
-  return (
+                        return (
                           <tr
                             key={idx}
                             style={{ background: rowBg }}
@@ -2402,17 +2352,7 @@ export default function CreditLedgerDetail() {
                               ) {
                                 fw = 700;
                               }
-                              const openEditCustomerModal = () => {
-    if (!selectedCustomer) return;
-    setEditCustomerName(selectedCustomer.name || '');
-    setSyncCustomerToPos(Boolean(selectedCustomer.linked_customer));
-    setLinkedPosCustomerId(selectedCustomer.linked_customer ?? null);
-    setLinkedPosCustomerLabel(selectedCustomer.linked_customer_name || '');
-    setPosCustomerSearch('');
-    setShowEditCustomerModal(true);
-  };
-
-  return (
+                              return (
                                 <td
                                   key={col.id}
                                   className={`px-2.5 py-1 tabular-nums ${align} ${

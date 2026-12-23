@@ -66,6 +66,8 @@ export type CreditLedgerCustomerRow = {
   id: number;
   name: string;
   phone?: string;
+  linked_customer_id?: number | null;
+  linked_customer_name?: string;
   balance?: string | number;
   total_debit?: string | number;
   total_credit?: string | number;
