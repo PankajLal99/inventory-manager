@@ -273,6 +273,63 @@ class MCPServerToolTests(unittest.IsolatedAsyncioTestCase):
                 json_body={"credit_customer_id": 42, "dry_run": True},
             )
 
+    async def test_point1_daily_operation_tools(self) -> None:
+        with patch.object(server._client, "post", new=AsyncMock(return_value={"id": 1})) as mock_post:
+            await server.add_shop_boy_ledger_entry(
+                customer_id=9, entry_type="debit", amount=200, payment_mode="upi", description="Tea"
+            )
+            mock_post.assert_awaited_with(
+                "/internal-ledger/entries/",
+                json_body={
+                    "customer": 9,
+                    "entry_type": "debit",
+                    "amount": "200.00",
+                    "payment_mode": "upi",
+                    "description": "Tea",
+                },
+            )
+
+            await server.schedule_payment_reminder(
+                customer_id=4, amount=1000, due_date="2026-12-25", send_whatsapp_now=True
+            )
+            mock_post.assert_awaited_with(
+                "/waba/payment-reminders/",
+                json_body={
+                    "customer_id": 4,
+                    "amount": "1000.00",
+                    "due_date": "2026-12-25",
+                    "notes": "",
+                    "send_now": True,
+                },
+            )
+
+            await server.mark_employee_attendance(employee_id=3, status="present", attendance_date="2026-12-23")
+            mock_post.assert_awaited_with(
+                "/salary-book/attendance/",
+                json_body={"employee": 3, "date": "2026-12-23", "status": "PRESENT", "notes": ""},
+            )
+
+            await server.add_customer_or_supplier(kind="supplier", name="ABC Distributors", phone="9999999999")
+            mock_post.assert_awaited_with(
+                "/suppliers/",
+                json_body={"name": "ABC Distributors", "phone": "9999999999"},
+            )
+
+        with patch.object(server._client, "patch", new=AsyncMock(return_value={"ok": True})) as mock_patch:
+            await server.update_repair_status(invoice_id=12, repair_status="ready")
+            mock_patch.assert_awaited_with(
+                "/pos/invoices/12/update-repair-status/",
+                json_body={"repair_status": "ready"},
+            )
+
+            await server.update_collection_note(
+                credit_customer_id=7, collection_reason="Promised Friday", next_follow_up_date="2026-12-26"
+            )
+            mock_patch.assert_awaited_with(
+                "/credit/ledger/customers/7/collection/",
+                json_body={"collection_reason": "Promised Friday", "next_follow_up_date": "2026-12-26"},
+            )
+
 
 class MCPServerHTTPTests(unittest.TestCase):
     def test_health_and_bearer_auth_and_streamable_http_initialize(self) -> None:

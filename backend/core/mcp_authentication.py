@@ -28,10 +28,23 @@ _ALLOWED = {
     'stock-out-of-stock': {'GET'},
     'invoice-list-create': {'GET'},
     'invoice-detail': {'GET'},
-    'customer-list-create': {'GET'},
-    'customer-detail': {'GET'},
+    'repair-invoices-list': {'GET'},
+    'repair-status-choices': {'GET'},
+    'update-repair-status': {'PATCH'},
+    'cart-list-create': {'POST'},
+    'cart-detail': {'GET'},
+    'cart-items': {'POST'},
+    'customer-list-create': {'GET', 'POST'},
+    'customer-detail': {'GET', 'PATCH'},
     'customer-balance': {'GET'},
+    'supplier-list-create': {'GET', 'POST'},
     'ledger-by-customer': {'GET'},
+    'internal-customer-list-create': {'GET'},
+    'internal-customer-detail': {'GET'},
+    'internal-ledger-entry-list-create': {'GET', 'POST'},
+    'internal-ledger-entry-retrieve-update-destroy': {'GET', 'PATCH'},
+    'internal-ledger-customer-detail': {'GET'},
+    'payment-reminder-list-create': {'GET', 'POST'},
     'credit-customer-search': {'GET'},
     'credit-customer-detail': {'GET'},
     'credit-product-list-create': {'GET'},
@@ -40,9 +53,12 @@ _ALLOWED = {
     'credit-invoice-detail': {'GET'},
     'credit-ledger-list': {'GET'},
     'credit-ledger-statement': {'GET'},
+    'credit-ledger-collection-update': {'PATCH'},
     'salary-book-employee-list-create': {'GET'},
     'salary-book-employee-attendance': {'GET'},
     'salary-book-employee-advances': {'GET'},
+    'salary-book-attendance-list-create': {'GET', 'POST'},
+    'salary-book-leave-list-create': {'GET', 'POST'},
     'credit-cart-list-create': {'POST'},
     'credit-cart-detail': {'GET'},
     'credit-cart-items': {'POST'},
@@ -94,6 +110,22 @@ def _validate_write(request, name):
     elif name == 'purchase-detail':
         valid = 'status' not in data or data.get('status') == 'draft'
     elif name == 'purchase-items':
+        valid = True
+    elif name in {
+        'internal-ledger-entry-list-create',
+        'internal-ledger-entry-retrieve-update-destroy',
+        'payment-reminder-list-create',
+        'cart-list-create',
+        'cart-items',
+        'update-repair-status',
+        'salary-book-attendance-list-create',
+        'salary-book-leave-list-create',
+        'customer-list-create',
+        'customer-detail',
+        'supplier-list-create',
+        'credit-ledger-collection-update',
+        'expense-list-create',
+    }:
         valid = True
     elif name and name.startswith('waba-'):
         valid = True

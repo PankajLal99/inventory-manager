@@ -822,6 +822,154 @@ async def add_credit_payment(
 
 
 @mcp.tool(annotations=WRITE_NON_DESTRUCTIVE)
+async def add_shop_boy_ledger_entry(
+    customer_id: int,
+    entry_type: str,
+    amount: float,
+    payment_mode: str = "cash",
+    description: str = "",
+    cash_amount: float | None = None,
+    upi_amount: float | None = None,
+) -> Any:
+    """Add an entry to the Shop Boys Ledger (/internal-ledger) and auto-notify WhatsApp.
+
+    Args:
+        customer_id: MTSHOP customer ID.
+        entry_type: 'debit' or 'credit'.
+        amount: Positive amount.
+        payment_mode: 'cash', 'upi', or 'mix'.
+        description: Optional note/reason.
+        cash_amount: Optional cash portion (used when payment_mode='mix').
+        upi_amount: Optional UPI portion (used when payment_mode='mix').
+    """
+    etype = entry_type.strip().lower()
+    if etype not in {"debit", "credit"}:
+        raise ValueError("entry_type must be 'debit' or 'credit'.")
+    if amount <= 0:
+        raise ValueError("amount must be greater than 0.")
+    mode = payment_mode.strip().lower()
+    if mode not in {"cash", "upi", "mix", "mixed"}:
+        raise ValueError("payment_mode must be 'cash', 'upi', or 'mix'.")
+
+    payload: dict[str, Any] = {
+        "customer": customer_id,
+        "entry_type": etype,
+        "amount": f"{amount:.2f}",
+        "payment_mode": mode,
+        "description": description.strip(),
+    }
+    if cash_amount is not None:
+        payload["cash_amount"] = f"{cash_amount:.2f}"
+    if upi_amount is not None:
+        payload["upi_amount"] = f"{upi_amount:.2f}"
+    return await _client.post("/internal-ledger/entries/", json_body=payload)
+
+
+@mcp.tool(annotations=WRITE_NON_DESTRUCTIVE)
+async def schedule_payment_reminder(
+    customer_id: int,
+    amount: float,
+    due_date: str,
+    notes: str = "",
+    send_whatsapp_now: bool = False,
+) -> Any:
+    """Schedule a customer payment reminder (optionally dispatching on WhatsApp immediately)."""
+    if amount <= 0:
+        raise ValueError("amount must be greater than 0.")
+    if send_whatsapp_now:
+        return await _client.post(
+            "/waba/payment-reminders/",
+            json_body={
+                "customer_id": customer_id,
+                "amount": f"{amount:.2f}",
+                "due_date": due_date,
+                "notes": notes,
+                "send_now": True,
+            },
+        )
+    return await _client.post(
+        "/payment-reminders/",
+        json_body={
+            "customer": customer_id,
+            "amount": f"{amount:.2f}",
+            "due_date": due_date,
+            "notes": notes,
+        },
+    )
+
+
+@mcp.tool(annotations=WRITE_NON_DESTRUCTIVE)
+async def update_repair_status(invoice_id: int, repair_status: str) -> Any:
+    """Update the status of a repair invoice (e.g. pending, in_progress, ready, delivered)."""
+    return await _client.patch(
+        f"/pos/invoices/{invoice_id}/update-repair-status/",
+        json_body={"repair_status": repair_status.strip()},
+    )
+
+
+@mcp.tool(annotations=WRITE_NON_DESTRUCTIVE)
+async def mark_employee_attendance(
+    employee_id: int,
+    status: str = "PRESENT",
+    attendance_date: str = "",
+    notes: str = "",
+) -> Any:
+    """Mark daily attendance for a Salary Book employee (PRESENT, ABSENT, HALF_DAY)."""
+    return await _client.post(
+        "/salary-book/attendance/",
+        json_body={
+            "employee": employee_id,
+            "date": attendance_date.strip() or date.today().isoformat(),
+            "status": status.strip().upper(),
+            "notes": notes,
+        },
+    )
+
+
+@mcp.tool(annotations=WRITE_NON_DESTRUCTIVE)
+async def add_customer_or_supplier(
+    kind: str,
+    name: str,
+    phone: str = "",
+    email: str = "",
+    address: str = "",
+) -> Any:
+    """Create a new Customer (`kind='customer'`) or Supplier (`kind='supplier'`)."""
+    k = kind.strip().lower()
+    if k not in {"customer", "supplier"}:
+        raise ValueError("kind must be 'customer' or 'supplier'.")
+    payload: dict[str, Any] = {"name": name.strip()}
+    if phone:
+        payload["phone"] = phone.strip()
+    if email:
+        payload["email"] = email.strip()
+    if address:
+        payload["address"] = address.strip()
+    path = "/customers/" if k == "customer" else "/suppliers/"
+    return await _client.post(path, json_body=payload)
+
+
+@mcp.tool(annotations=WRITE_NON_DESTRUCTIVE)
+async def update_collection_note(
+    credit_customer_id: int,
+    collection_reason: str | None = None,
+    next_follow_up_date: str | None = None,
+) -> Any:
+    """Update collection follow-up reason and/or next follow-up date (YYYY-MM-DD) for a credit customer."""
+    if collection_reason is None and next_follow_up_date is None:
+        raise ValueError("Provide collection_reason and/or next_follow_up_date.")
+    payload: dict[str, Any] = {}
+    if collection_reason is not None:
+        payload["collection_reason"] = collection_reason
+    if next_follow_up_date is not None:
+        payload["next_follow_up_date"] = next_follow_up_date
+    return await _client.patch(
+        f"/credit/ledger/customers/{credit_customer_id}/collection/",
+        json_body=payload,
+    )
+
+
+@mcp.tool(annotations=WRITE_NON_DESTRUCTIVE)
 async def call_api(
     endpoint: str,
     method: str = "",
@@ -952,6 +1100,12 @@ def _configure_tool_mode() -> None:
             "create_draft_purchase",
             "add_expense",
             "add_credit_payment",
+            "add_shop_boy_ledger_entry",
+            "schedule_payment_reminder",
+            "update_repair_status",
+            "mark_employee_attendance",
+            "add_customer_or_supplier",
+            "update_collection_note",
             "call_api",
             "execute_api_batch",
         }
