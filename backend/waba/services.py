@@ -809,15 +809,12 @@ def dispatch_credit_ledger_images(
         return []
 
     total = len(pages)
-    bal = Decimal(str(getattr(credit_customer, 'balance', 0) or 0))
+    bal = Decimal(str(getattr(credit_customer, 'balance', 0) or 0)).quantize(Decimal('0.01'))
+    bal_str = str(int(bal)) if bal == bal.to_integral_value() else f'{bal:.2f}'
     if custom_caption is not None:
         base_caption = custom_caption
     else:
-        base_caption = (
-            f'📒 *Credit Ledger Statement — Manish Traders*\n'
-            f'👤 Customer: *{credit_customer.name}*\n'
-            f'💰 Current Balance: *Rs. {bal:,.2f}*'
-        )
+        base_caption = f'*BAL-{bal_str}*'
     today_str = timezone.localdate().isoformat()
     logs: list[WABADispatchLog] = []
     for grp in groups:
