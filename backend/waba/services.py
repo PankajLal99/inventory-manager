@@ -337,6 +337,34 @@ LEDGER_TAGS = {'ledger'}
 REMINDER_TAGS = {'payment_reminder', 'reminder', 'collection', 'payment'}
 STOCK_TAGS = {'stock', 'stock_update', 'morning_stock', 'catalog'}
 
+DEFAULT_ROUTING_TAGS: dict[str, list[str]] = {
+    'attendance': sorted(ATTENDANCE_TAGS),
+    'salary': sorted(SALARY_TAGS),
+    'mt_group': sorted(MT_GROUP_TAGS),
+    'invoice': sorted(INVOICE_TAGS),
+    'ledger': sorted(LEDGER_TAGS),
+    'reminder': sorted(REMINDER_TAGS),
+    'stock': sorted(STOCK_TAGS),
+}
+
+
+def get_routing_tags(category: str) -> set[str]:
+    """Return dynamic routing tags for `category` from WABAConfig.rules['routing_tags'], falling back to defaults."""
+    defaults = set(DEFAULT_ROUTING_TAGS.get(category, ()))
+    try:
+        cfg = WABAConfig.get_manish_traders_config()
+        rt = (cfg.rules or {}).get('routing_tags')
+        if isinstance(rt, dict) and category in rt:
+            raw = rt[category]
+            if isinstance(raw, str):
+                items = [s.strip().lower() for s in raw.split(',') if s.strip()]
+                return set(items)
+            if isinstance(raw, (list, tuple, set)):
+                return {str(s).strip().lower() for s in raw if str(s).strip()}
+    except Exception:
+        pass
+    return defaults
+
 
 def check_group_membership_via_intraflow(group_link: str = '', group_name: str = '') -> dict[str, Any]:
     """Ask IntraFlow if our WhatsApp session is already a member of the group and extract its @g.us JID."""
@@ -402,7 +430,7 @@ def notify_attendance_event(
     if employee.status != Employee.STATUS_ACTIVE:
         return []
     customer = employee.mtshop_customer
-    groups = resolve_customer_groups_for_tag(customer, ATTENDANCE_TAGS, flag_field='notify_on_checkin')
+    groups = resolve_customer_groups_for_tag(customer, get_routing_tags('attendance'), flag_field='notify_on_checkin')
 
     # Also include any global auto_send_attendance WABAGroup (e.g. main MT Staff Attendance group)
     for grp in WABAGroup.objects.filter(is_active=True, auto_send_attendance=True):
@@ -592,7 +620,7 @@ def dispatch_payment_reminder(reminder, *, dry_run: bool = False, force: bool = 
     customer = reminder.customer
     if not customer:
         return []
-    groups = resolve_customer_groups_for_tag(customer, REMINDER_TAGS, flag_field='notify_on_reminder')
+    groups = resolve_customer_groups_for_tag(customer, get_routing_tags('reminder'), flag_field='notify_on_reminder')
     msg = (
         f'🔔 *Payment Reminder — Manish Traders*\n'
         f'👤 Customer: *{customer.name}*\n'
@@ -640,7 +668,7 @@ def resolve_party_customer_for_credit_invoice(invoice):
 def count_invoice_photo_targets(invoice) -> int:
     """How many WABAGroups would receive this invoice's Photo (lets the UI skip rendering when 0)."""
     party_customer = resolve_party_customer_for_credit_invoice(invoice)
-    return len(resolve_customer_groups_for_tag(party_customer, INVOICE_TAGS, flag_field='notify_on_invoice'))
+    return len(resolve_customer_groups_for_tag(party_customer, get_routing_tags('invoice'), flag_field='notify_on_invoice'))
 
 
 def save_invoice_snapshots(invoice, pages: list[bytes]):
@@ -688,9 +716,9 @@ def dispatch_credit_invoice_image(
     if waba_group_id:
         groups = list(WABAGroup.objects.filter(pk=waba_group_id, is_active=True))
     else:
-        groups = resolve_customer_groups_for_tag(party_customer, INVOICE_TAGS)
+        groups = resolve_customer_groups_for_tag(party_customer, get_routing_tags('invoice'))
         if not groups:
-            groups = resolve_customer_groups_for_tag(party_customer, MT_GROUP_TAGS, flag_field='notify_on_invoice')
+            groups = resolve_customer_groups_for_tag(party_customer, get_routing_tags('mt_group'), flag_field='notify_on_invoice')
 
     if not groups:
         return []
@@ -742,8 +770,9 @@ def _resolve_party_customer_for_credit_customer(cred_cust):
 def resolve_global_mt_groups() -> list[WABAGroup]:
     """Return all active WABAGroups tagged with `mt_group` (primary or extra_tags)."""
     groups: list[WABAGroup] = []
+    mt_tags = get_routing_tags('mt_group')
     for grp in WABAGroup.objects.filter(is_active=True).order_by('id'):
-        if grp.all_tags_lower() & MT_GROUP_TAGS:
+        if grp.all_tags_lower() & mt_tags:
             groups.append(grp)
     return groups
 
@@ -764,14 +793,16 @@ def dispatch_credit_ledger_images(
     if waba_group_id:
         groups = list(WABAGroup.objects.filter(pk=waba_group_id, is_active=True))
     else:
-        groups = resolve_customer_groups_for_tag(party_customer, LEDGER_TAGS)
+        groups = resolve_customer_groups_for_tag(party_customer, get_routing_tags('ledger'))
         if not groups:
+            fallback_tags = get_routing_tags('invoice') | get_routing_tags('reminder')
             groups = resolve_customer_groups_for_tag(
-                party_customer, INVOICE_TAGS | REMINDER_TAGS, flag_field='notify_on_invoice'
+                party_customer, fallback_tags, flag_field='notify_on_invoice'
             )
         if not groups:
+            fallback_tags = get_routing_tags('invoice') | get_routing_tags('reminder')
             groups = resolve_customer_groups_for_tag(
-                party_customer, INVOICE_TAGS | REMINDER_TAGS, flag_field='notify_on_reminder'
+                party_customer, fallback_tags, flag_field='notify_on_reminder'
             )
     if not groups:
         return []
@@ -829,9 +860,9 @@ def dispatch_pos_invoice_images(
     if waba_group_id:
         groups = list(WABAGroup.objects.filter(pk=waba_group_id, is_active=True))
     else:
-        groups = resolve_customer_groups_for_tag(party_customer, INVOICE_TAGS)
+        groups = resolve_customer_groups_for_tag(party_customer, get_routing_tags('invoice'))
         if not groups:
-            groups = resolve_customer_groups_for_tag(party_customer, MT_GROUP_TAGS, flag_field='notify_on_invoice')
+            groups = resolve_customer_groups_for_tag(party_customer, get_routing_tags('mt_group'), flag_field='notify_on_invoice')
     if not groups:
         return [
             WABADispatchLog.objects.create(
@@ -895,7 +926,7 @@ def dispatch_pos_pending_images(
     if waba_group_id:
         groups = list(WABAGroup.objects.filter(pk=waba_group_id, is_active=True))
     else:
-        groups = resolve_customer_groups_for_tag(party_customer, MT_GROUP_TAGS)
+        groups = resolve_customer_groups_for_tag(party_customer, get_routing_tags('mt_group'))
     if not groups:
         return [
             WABADispatchLog.objects.create(
@@ -952,14 +983,15 @@ def notify_salary_group_payment(
     if not cfg.is_enabled:
         return []
 
-    groups = resolve_customer_groups_for_tag(customer, SALARY_TAGS)
+    salary_tags = get_routing_tags('salary')
+    groups = resolve_customer_groups_for_tag(customer, salary_tags)
     if not groups:
         try:
             from backend.salary_book.services.mtshop_advances import find_employee_for_mtshop_customer
 
             emp = find_employee_for_mtshop_customer(customer)
             if emp and emp.mtshop_customer_id and emp.mtshop_customer_id != customer.id:
-                groups = resolve_customer_groups_for_tag(emp.mtshop_customer, SALARY_TAGS)
+                groups = resolve_customer_groups_for_tag(emp.mtshop_customer, salary_tags)
         except Exception:
             groups = []
     if not groups:

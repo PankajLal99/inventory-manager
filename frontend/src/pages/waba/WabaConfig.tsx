@@ -42,6 +42,7 @@ export default function WabaConfig() {
     include_caption: false,
   });
   const [wholesaleUsersDraft, setWholesaleUsersDraft] = useState<string | null>(null);
+  const [routingTagsDraft, setRoutingTagsDraft] = useState<Record<string, string> | null>(null);
 
   const updateMutation = useMutation({
     mutationFn: (payload: { is_enabled?: boolean; rules?: Record<string, any> }) =>
@@ -117,6 +118,35 @@ export default function WabaConfig() {
     setWholesaleUsersDraft(null);
   };
 
+  const ROUTING_CATEGORIES = [
+    { key: 'invoice', label: 'Credit / POS / Repair Invoices' },
+    { key: 'ledger', label: 'Credit Ledger Statements' },
+    { key: 'mt_group', label: 'Pending Bills & Replacement (MT Group)' },
+    { key: 'attendance', label: 'Attendance Check-In / Out' },
+    { key: 'salary', label: 'Staff Cash / UPI / Salary' },
+    { key: 'reminder', label: 'Payment Reminders' },
+    { key: 'stock', label: '10 AM Stock Broadcasts' },
+  ];
+  const routingTagsObj = rules.routing_tags || {};
+  const getRoutingTagText = (catKey: string) => {
+    if (routingTagsDraft && catKey in routingTagsDraft) return routingTagsDraft[catKey];
+    const val = routingTagsObj[catKey];
+    return Array.isArray(val) ? val.join(', ') : String(val || '');
+  };
+  const saveRoutingTags = () => {
+    if (!isAdmin || !routingTagsDraft) return;
+    const next: Record<string, string[]> = {};
+    for (const cat of ROUTING_CATEGORIES) {
+      const txt = getRoutingTagText(cat.key);
+      next[cat.key] = txt
+        .split(',')
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean);
+    }
+    updateMutation.mutate({ rules: { routing_tags: next } });
+    setRoutingTagsDraft(null);
+  };
+
   return (
     <div className="space-y-6 max-w-6xl mx-auto">
       <PageHeader
@@ -144,6 +174,48 @@ export default function WabaConfig() {
         >
           {data.is_enabled ? 'Enabled' : 'Paused'}
         </Button>
+      </Card>
+
+      <Card className="p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-gray-900">Dynamic Event → Group Tags</h3>
+            <p className="text-xs text-gray-500 mt-0.5">
+              Control which WhatsApp group tags (comma-separated) receive each type of automated message.
+            </p>
+          </div>
+          {isAdmin && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={updateMutation.isPending || routingTagsDraft === null}
+              onClick={saveRoutingTags}
+              className="gap-1.5"
+            >
+              <Save className="h-4 w-4" />
+              Save Routing Tags
+            </Button>
+          )}
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {ROUTING_CATEGORIES.map((cat) => (
+            <Input
+              key={cat.key}
+              label={cat.label}
+              value={getRoutingTagText(cat.key)}
+              disabled={!isAdmin}
+              onChange={(e) => {
+                const base: Record<string, string> = {};
+                ROUTING_CATEGORIES.forEach((c) => {
+                  base[c.key] = getRoutingTagText(c.key);
+                });
+                base[cat.key] = e.target.value;
+                setRoutingTagsDraft(base);
+              }}
+              placeholder="comma-separated tags"
+            />
+          ))}
+        </div>
       </Card>
 
       <Card className="p-5 space-y-4">
@@ -202,6 +274,48 @@ export default function WabaConfig() {
               Save Usernames
             </Button>
           )}
+        </div>
+      </Card>
+
+      <Card className="p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-gray-900">Dynamic Event → Group Tags</h3>
+            <p className="text-xs text-gray-500 mt-0.5">
+              Control which WhatsApp group tags (comma-separated) receive each type of automated message.
+            </p>
+          </div>
+          {isAdmin && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={updateMutation.isPending || routingTagsDraft === null}
+              onClick={saveRoutingTags}
+              className="gap-1.5"
+            >
+              <Save className="h-4 w-4" />
+              Save Routing Tags
+            </Button>
+          )}
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {ROUTING_CATEGORIES.map((cat) => (
+            <Input
+              key={cat.key}
+              label={cat.label}
+              value={getRoutingTagText(cat.key)}
+              disabled={!isAdmin}
+              onChange={(e) => {
+                const base: Record<string, string> = {};
+                ROUTING_CATEGORIES.forEach((c) => {
+                  base[c.key] = getRoutingTagText(c.key);
+                });
+                base[cat.key] = e.target.value;
+                setRoutingTagsDraft(base);
+              }}
+              placeholder="comma-separated tags"
+            />
+          ))}
         </div>
       </Card>
 

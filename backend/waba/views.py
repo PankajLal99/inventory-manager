@@ -789,10 +789,15 @@ def payment_send_ledger_to_bills_group_view(request):
 def waba_config_view(request):
     """Get or update Manish Traders WABA routing & matching rules."""
     from .models import DEFAULT_MANISH_TRADERS_RULES, WABAConfig
+    from .services import DEFAULT_ROUTING_TAGS
 
     cfg = WABAConfig.get_manish_traders_config()
     if request.method == 'GET':
         merged_rules = {**DEFAULT_MANISH_TRADERS_RULES, **(cfg.rules or {})}
+        merged_rules['routing_tags'] = {
+            **DEFAULT_ROUTING_TAGS,
+            **(merged_rules.get('routing_tags') or {}),
+        }
         return Response(
             {
                 'tenant_name': cfg.tenant_name,
