@@ -330,6 +330,38 @@ class ProductListStockFromPurchaseTests(TransactionTestCase):
         detail = ProductSerializer(self.product).data
         self.assertEqual(detail['shop_stock'], 3)
 
+    def test_supplier_breakdown_zeroes_tracked_shop_qty_when_no_barcodes_exist(self):
+        """Tracked product with finalized shop purchases but zero active barcodes must report 0 shop_stock."""
+        from backend.catalog.serializers import ProductListSerializer
+
+        supp = TestDataFactory.create_supplier(name="NAVEE")
+        p1 = TestDataFactory.create_purchase(user=self.user, supplier=supp, status='finalized')
+        TestDataFactory.create_purchase_item(
+            purchase=p1, product=self.product,
+            quantity=Decimal('2'), shop_quantity=Decimal('2'), warehouse_quantity=Decimal('0')
+        )
+        p2 = TestDataFactory.create_purchase(user=self.user, supplier=supp, status='finalized')
+        TestDataFactory.create_purchase_item(
+            purchase=p2, product=self.product,
+            quantity=Decimal('2'), shop_quantity=Decimal('2'), warehouse_quantity=Decimal('0')
+        )
+
+        hidden = _get_supplier_breakdown_for_product(self.product, exclude_fully_zero_rows=True)
+        self.assertEqual(hidden, [])
+        shown = _get_supplier_breakdown_for_product(self.product, exclude_fully_zero_rows=False)
+        self.assertEqual(len(shown), 2)
+        self.assertTrue(all(row['shop_barcode_count'] == 0.0 for row in shown))
+
+        detail = ProductSerializer(self.product).data
+        self.assertEqual(detail['shop_stock'], 0)
+        self.assertEqual(detail['available_quantity'], 0.0)
+        self.assertEqual(detail['supplier_breakdown'], [])
+
+        list_data = ProductListSerializer(self.product).data
+        self.assertEqual(list_data['shop_stock'], 0.0)
+        self.assertEqual(list_data['available_quantity'], 0.0)
+        self.assertEqual(list_data['supplier_breakdown'], [])
+
     def test_product_serializer_shop_warehouse_tie_to_breakdown(self):
         """ProductSerializer (detail) shop_stock and warehouse_stock equal sum of breakdown columns."""
         supp_a = TestDataFactory.create_supplier(name="SupplierA")
