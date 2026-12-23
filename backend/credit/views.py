@@ -2152,6 +2152,8 @@ def _credit_ledger_customer_rows(request):
             'id': row.id,
             'name': row.name,
             'phone': row.phone or '',
+            'linked_customer_id': row.linked_customer_id,
+            'linked_customer_name': row.linked_customer.name if row.linked_customer_id else '',
             'customer_group_id': row.customer_group_id,
             'customer_group_name': row.customer_group.name if row.customer_group_id else '',
             'balance': str(balance),

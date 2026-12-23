@@ -991,9 +991,14 @@ export default function CreditLedger() {
                               <span className="block font-semibold text-stone-900 group-hover:text-amber-800 truncate leading-snug">
                                 {row.name || 'Anonymous'}
                               </span>
-                              {row.phone ? (
-                                <span className="block text-[11px] text-stone-400 tabular-nums">
-                                  {row.phone}
+                              {row.phone || !row.linked_customer_id ? (
+                                <span className="flex items-center gap-1.5 text-[11px] text-stone-400 tabular-nums mt-0.5">
+                                  {row.phone ? <span>{row.phone}</span> : null}
+                                  {!row.linked_customer_id ? (
+                                    <span className="inline-flex items-center rounded px-1.5 py-0 text-[10px] font-medium bg-amber-50 text-amber-800 border border-amber-200">
+                                      POS Unlinked
+                                    </span>
+                                  ) : null}
                                 </span>
                               ) : null}
                             </span>
@@ -1173,9 +1178,16 @@ export default function CreditLedger() {
                             {row.name || 'Anonymous'}
                           </span>
                         </span>
-                        <span className="block text-xs text-stone-500 mt-0.5 truncate">
-                          {row.customer_group_name || 'No group'}
-                          {row.phone ? ` · ${row.phone}` : ''}
+                        <span className="flex flex-wrap items-center gap-1.5 text-xs text-stone-500 mt-0.5">
+                          <span className="truncate">
+                            {row.customer_group_name || 'No group'}
+                            {row.phone ? ` · ${row.phone}` : ''}
+                          </span>
+                          {!row.linked_customer_id ? (
+                            <span className="inline-flex items-center rounded px-1.5 py-0 text-[10px] font-medium bg-amber-50 text-amber-800 border border-amber-200">
+                              POS Unlinked
+                            </span>
+                          ) : null}
                         </span>
                       </span>
                     </button>
