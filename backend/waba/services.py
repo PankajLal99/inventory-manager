@@ -312,7 +312,8 @@ def dispatch_to_intraflow(
             resp_body = json.loads(resp.read().decode('utf-8') or '{}')
             inner = resp_body.get('provider_response') if isinstance(resp_body.get('provider_response'), dict) else {}
             if inner.get('queued') is False or inner.get('openwa_note'):
-                log_row.status = 'skipped' if 'not in group' in str(inner.get('openwa_note') or '') else 'failed'
+                note_str = str(inner.get('openwa_note') or '')
+                log_row.status = 'skipped' if ('not in group' in note_str or 'not an admin' in note_str) else 'failed'
             else:
                 log_row.status = str(resp_body.get('status') or 'sent')
             log_row.provider_response = resp_body
