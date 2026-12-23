@@ -73,6 +73,9 @@ def waba_group_list_create(request):
     serializer = WABAGroupSerializer(instance=existing, data=data, partial=bool(existing))
     serializer.is_valid(raise_exception=True)
     grp = serializer.save()
+    if existing and 'is_active' not in data and not grp.is_active:
+        grp.is_active = True
+        grp.save(update_fields=['is_active', 'updated_at'])
     _apply_catalog_links(grp, data)
     if grp.group_link and not grp.group_jid:
         check_res = check_group_membership_via_intraflow(grp.group_link, grp.name)
@@ -154,6 +157,9 @@ def customer_waba_group_links(request):
     data = request.data if isinstance(request.data, dict) else {}
     customer = get_object_or_404(Customer, pk=data.get('customer_id') or data.get('customer'))
     grp = get_object_or_404(WABAGroup, pk=data.get('waba_group_id') or data.get('waba_group'))
+    if not grp.is_active:
+        grp.is_active = True
+        grp.save(update_fields=['is_active', 'updated_at'])
     tag = str(data.get('tag') or grp.tag or WABAGroup.TAG_GENERAL).strip() or WABAGroup.TAG_GENERAL
 
     link, created = CustomerWABAGroup.objects.update_or_create(
