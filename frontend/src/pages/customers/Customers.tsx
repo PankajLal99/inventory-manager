@@ -26,6 +26,7 @@ export default function Customers() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [search, setSearch] = useState(searchParams.get('search') || '');
+  const [debouncedSearch, setDebouncedSearch] = useState(searchParams.get('search') || '');
   const [statusFilter, setStatusFilter] = useState(searchParams.get('is_active') || '');
   const [customerGroupFilter, setCustomerGroupFilter] = useState(searchParams.get('customer_group') || '');
   const [emojiFilter, setEmojiFilter] = useState(searchParams.get('emoji') || '');
@@ -54,6 +55,14 @@ export default function Customers() {
   const [wabaModalCustomer, setWabaModalCustomer] = useState<any | null>(null);
   const queryClient = useQueryClient();
 
+  // Debounce list search so typing does not filter on every keystroke
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search);
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [search]);
+
   // Debounce name search
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -67,7 +76,10 @@ export default function Customers() {
     const urlGroup = searchParams.get('customer_group') || '';
     const urlEmoji = searchParams.get('emoji') || '';
 
-    if (urlSearch !== search) setSearch(urlSearch);
+    if (urlSearch !== search) {
+      setSearch(urlSearch);
+      setDebouncedSearch(urlSearch);
+    }
     if (urlStatus !== statusFilter) setStatusFilter(urlStatus);
     if (urlGroup !== customerGroupFilter) setCustomerGroupFilter(urlGroup);
     if (urlEmoji !== emojiFilter) setEmojiFilter(urlEmoji);
@@ -77,13 +89,13 @@ export default function Customers() {
   // Update URL params when filters change
   useEffect(() => {
     const params = new URLSearchParams();
-    if (search) params.set('search', search);
+    if (debouncedSearch) params.set('search', debouncedSearch);
     if (statusFilter) params.set('is_active', statusFilter);
     if (customerGroupFilter) params.set('customer_group', customerGroupFilter);
     if (emojiFilter) params.set('emoji', emojiFilter);
     setSearchParams(params, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search, statusFilter, customerGroupFilter, emojiFilter]);
+  }, [debouncedSearch, statusFilter, customerGroupFilter, emojiFilter]);
 
   // Fetch customer groups for dropdown
   const { data: customerGroupsData } = useQuery({
@@ -109,9 +121,9 @@ export default function Customers() {
   });
 
   const { data, isLoading, error } = useQuery({
-    queryKey: ['customers', search, emojiFilter, statusFilter, customerGroupFilter],
+    queryKey: ['customers', debouncedSearch, emojiFilter, statusFilter, customerGroupFilter],
     queryFn: async () => {
-      const params: Record<string, string | number> = { search, exclude_group_name: 'REPAIR', limit: 'all' };
+      const params: Record<string, string | number> = { search: debouncedSearch, exclude_group_name: 'REPAIR', limit: 'all' };
       if (emojiFilter) params.emoji = emojiFilter;
       if (statusFilter) params.is_active = statusFilter;
       if (customerGroupFilter) params.customer_group = customerGroupFilter;
@@ -316,19 +328,6 @@ export default function Customers() {
     };
   }, [filteredCustomers]);
 
-  if (isLoading) {
-    return <LoadingState message="Loading customers..." />;
-  }
-
-  if (error) {
-    return (
-      <ErrorState
-        message="Error loading customers. Please try again."
-        onRetry={() => queryClient.invalidateQueries({ queryKey: ['customers'] })}
-      />
-    );
-  }
-
   return (
     <div className="space-y-6">
       <PageHeader
@@ -420,6 +419,11 @@ export default function Customers() {
               placeholder="Search customers..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  setDebouncedSearch(search);
+                }
+              }}
               className="pl-10"
             />
           </div>
@@ -448,7 +452,14 @@ export default function Customers() {
         </div>
       </Card>
 
-      {filteredCustomers.length === 0 ? (
+      {isLoading ? (
+        <LoadingState message="Loading customers..." />
+      ) : error ? (
+        <ErrorState
+          message="Error loading customers. Please try again."
+          onRetry={() => queryClient.invalidateQueries({ queryKey: ['customers'] })}
+        />
+      ) : filteredCustomers.length === 0 ? (
         <Card>
           <EmptyState
             icon={Users}

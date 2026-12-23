@@ -23,6 +23,7 @@ export default function PersonalCustomers() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [search, setSearch] = useState(searchParams.get('search') || '');
+  const [debouncedSearch, setDebouncedSearch] = useState(searchParams.get('search') || '');
   const [statusFilter, setStatusFilter] = useState(searchParams.get('is_active') || '');
   const [showForm, setShowForm] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<number | null>(null);
@@ -37,6 +38,14 @@ export default function PersonalCustomers() {
   const [debouncedNameSearch, setDebouncedNameSearch] = useState('');
   const queryClient = useQueryClient();
 
+  // Debounce list search so typing does not filter on every keystroke
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search);
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [search]);
+
   // Debounce name search
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -49,7 +58,10 @@ export default function PersonalCustomers() {
     const urlSearch = searchParams.get('search') || '';
     const urlStatus = searchParams.get('is_active') || '';
 
-    if (urlSearch !== search) setSearch(urlSearch);
+    if (urlSearch !== search) {
+      setSearch(urlSearch);
+      setDebouncedSearch(urlSearch);
+    }
     if (urlStatus !== statusFilter) setStatusFilter(urlStatus);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -57,16 +69,16 @@ export default function PersonalCustomers() {
   // Update URL params when filters change
   useEffect(() => {
     const params = new URLSearchParams();
-    if (search) params.set('search', search);
+    if (debouncedSearch) params.set('search', debouncedSearch);
     if (statusFilter) params.set('is_active', statusFilter);
     setSearchParams(params, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search, statusFilter]);
+  }, [debouncedSearch, statusFilter]);
 
   const { data, isLoading, error } = useQuery({
-    queryKey: ['personal-customers', search],
+    queryKey: ['personal-customers', debouncedSearch],
     queryFn: async () => {
-      const response = await customersApi.personalCustomers.list({ search });
+      const response = await customersApi.personalCustomers.list({ search: debouncedSearch });
       return response.data;
     },
     retry: false,
@@ -297,6 +309,11 @@ export default function PersonalCustomers() {
               placeholder="Search personal customers..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  setDebouncedSearch(search);
+                }
+              }}
               className="pl-10"
             />
           </div>

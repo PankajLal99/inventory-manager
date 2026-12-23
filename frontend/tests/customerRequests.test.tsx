@@ -74,3 +74,40 @@ it('does not show results from the previous status while the new filter loads', 
   await waitFor(() => expect(screen.queryByText('Active customer')).not.toBeInTheDocument());
   await act(async () => resolveFiltered(response([])));
 });
+
+it('debounces customer search input instead of filtering on every keystroke', async () => {
+  vi.useFakeTimers();
+  try {
+    vi.mocked(customersApi.groups.list).mockResolvedValue(response([]));
+    vi.mocked(customersApi.list).mockResolvedValue(response([]));
+    vi.mocked(wabaApi.groups.list).mockResolvedValue(response({ results: [] }));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(<QueryClientProvider client={client}><MemoryRouter><Customers /></MemoryRouter></QueryClientProvider>);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(customersApi.list).toHaveBeenCalledTimes(1);
+
+    const searchInput = screen.getByPlaceholderText('Search customers...');
+    fireEvent.change(searchInput, { target: { value: 'A' } });
+    fireEvent.change(searchInput, { target: { value: 'Al' } });
+    fireEvent.change(searchInput, { target: { value: 'Ali' } });
+
+    expect(customersApi.list).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+      await Promise.resolve();
+    });
+
+    expect(customersApi.list).toHaveBeenCalledTimes(2);
+    expect(customersApi.list).toHaveBeenLastCalledWith({
+      search: 'Ali',
+      exclude_group_name: 'REPAIR',
+      limit: 'all',
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+});
