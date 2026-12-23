@@ -1344,32 +1344,29 @@ export default function CreditLedgerDetail() {
     }
     setSendingLedgerToGroup(true);
     try {
-      const blobs =
-        pictureBlobsRef.current.length > 0
-          ? pictureBlobsRef.current
-          : await buildCreditLedgerSnapshotBlobs(
-              iframe,
-              {
-                ...statement,
-                rows,
-                includeTime: showTime,
-              },
-              split
-            );
+      // Always render fresh from the currently open, loaded ledger and send only the latest page.
+      pictureBlobsRef.current = [];
+      const blobs = await buildCreditLedgerSnapshotBlobs(
+        iframe,
+        {
+          ...statement,
+          rows,
+          includeTime: showTime,
+        },
+        split
+      );
       if (!blobs.length) {
         toast('Could not create ledger picture', 'error');
         return;
       }
       pictureBlobsRef.current = blobs;
-      const res = await wabaApi.uploadCreditLedgerPhoto(Number(targetCustomerId), blobs, { force: true });
+      const latestPageBlob = [blobs[blobs.length - 1]];
+      const res = await wabaApi.uploadCreditLedgerPhoto(Number(targetCustomerId), latestPageBlob, { force: true });
       const dispatched = Number(res.data?.dispatched_count || 0);
       if (dispatched === 0) {
         toast('No active WhatsApp group linked to this customer for ledger/invoices.', 'info');
       } else {
-        toast(
-          `Credit ledger sent to customer WhatsApp group (${blobs.length} page${blobs.length > 1 ? 's' : ''})`,
-          'success'
-        );
+        toast('Latest credit ledger page sent to customer WhatsApp group', 'success');
       }
     } catch (e: any) {
       toast(e?.response?.data?.detail || e?.message || 'Failed to send ledger to customer', 'error');
