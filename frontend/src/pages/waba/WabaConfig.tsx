@@ -118,6 +118,51 @@ export default function WabaConfig() {
     setWholesaleUsersDraft(null);
   };
 
+  const TRIGGER_OPTIONS = [
+    { value: 'pos_credit', label: 'POS Credit Bill', desc: 'When a POS invoice is marked Credit' },
+    { value: 'pos_pending', label: 'POS Pending Bill', desc: 'When a POS invoice is saved as Pending' },
+    { value: 'replacement_pos', label: 'Replacement POS', desc: 'When a Replacement POS bill is created' },
+    { value: 'repair_credit', label: 'Repair Credit Bill', desc: 'When a Repair invoice is marked Credit' },
+    { value: 'credit_invoice_created', label: 'Credit Invoice Photo', desc: 'When a Credit Invoice PNG is uploaded' },
+    { value: 'credit_ledger_statement', label: 'Credit Ledger Statement', desc: 'When a Customer Credit Ledger PNG is sent' },
+    { value: 'payment_send_ledger', label: 'Payment Send Ledger', desc: 'When Send to Bills Group is clicked in Payments' },
+    { value: 'internal_ledger_cash_upi', label: 'Staff Cash / UPI / Mix Entry', desc: 'When an Internal Ledger Cash/UPI/Mix entry is saved' },
+    { value: 'attendance_checkin_out', label: 'Attendance Check-In / Out', desc: 'When an MT Employee punches in or out' },
+    { value: 'payment_reminder', label: 'Payment Reminder', desc: 'When a due/overdue payment reminder is dispatched' },
+    { value: 'morning_stock_broadcast', label: '10:00 AM Stock Broadcast', desc: 'Daily morning category & brand stock update' },
+    { value: 'nightly_auto_pending', label: '11:45 PM Auto-Pending', desc: 'Nightly unattended Pending bills (Qty Only)' },
+    { value: 'nightly_auto_ledger', label: '11:45 PM Auto-Ledger', desc: 'Nightly unattended Credit Ledger statements' },
+  ];
+
+  const purposeOptionsMap: Record<string, { label?: string; description?: string }> =
+    rules.purpose_options && typeof rules.purpose_options === 'object' ? rules.purpose_options : {};
+
+  const dynamicTagOptions = [
+    { value: 'credit_invoice', label: purposeOptionsMap.credit_invoice?.label || 'CREDIT BILLS' },
+    { value: 'ledger', label: purposeOptionsMap.ledger?.label || 'LEDGER' },
+    { value: 'mt_group', label: purposeOptionsMap.mt_group?.label || 'MT GROUP PENDING BILLS' },
+    { value: 'salary', label: purposeOptionsMap.salary?.label || 'STAFF PAYMENT CASH OR UPI' },
+    { value: 'attendance_checkin', label: purposeOptionsMap.attendance_checkin?.label || 'STAFF ATTENDANCE MSGS' },
+    { value: 'payment_reminder', label: purposeOptionsMap.payment_reminder?.label || 'Payment Reminders' },
+    { value: 'stock_update', label: purposeOptionsMap.stock_update?.label || 'Daily Stock Updates (10 AM)' },
+    { value: 'general', label: purposeOptionsMap.general?.label || 'General' },
+    ...Object.entries(purposeOptionsMap)
+      .filter(
+        ([k, v]) =>
+          ![
+            'credit_invoice',
+            'ledger',
+            'mt_group',
+            'salary',
+            'attendance_checkin',
+            'payment_reminder',
+            'stock_update',
+            'general',
+          ].includes(k) && v?.label,
+      )
+      .map(([k, v]) => ({ value: k, label: String(v.label) })),
+  ];
+
   const ROUTING_CATEGORIES = [
     { key: 'invoice', label: 'Credit / POS / Repair Invoices' },
     { key: 'ledger', label: 'Credit Ledger Statements' },
@@ -199,21 +244,59 @@ export default function WabaConfig() {
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {ROUTING_CATEGORIES.map((cat) => (
-            <Input
-              key={cat.key}
-              label={cat.label}
-              value={getRoutingTagText(cat.key)}
-              disabled={!isAdmin}
-              onChange={(e) => {
-                const base: Record<string, string> = {};
-                ROUTING_CATEGORIES.forEach((c) => {
-                  base[c.key] = getRoutingTagText(c.key);
-                });
-                base[cat.key] = e.target.value;
-                setRoutingTagsDraft(base);
-              }}
-              placeholder="comma-separated tags"
-            />
+            <div key={cat.key} className="space-y-1">
+              <Input
+                label={cat.label}
+                value={getRoutingTagText(cat.key)}
+                disabled={!isAdmin}
+                onChange={(e) => {
+                  const base: Record<string, string> = {};
+                  ROUTING_CATEGORIES.forEach((c) => {
+                    base[c.key] = getRoutingTagText(c.key);
+                  });
+                  base[cat.key] = e.target.value;
+                  setRoutingTagsDraft(base);
+                }}
+                placeholder="comma-separated tags"
+              />
+              {isAdmin && (
+                <div className="flex flex-wrap gap-1">
+                  {dynamicTagOptions.map((opt) => {
+                    const currentList = getRoutingTagText(cat.key)
+                      .split(',')
+                      .map((s) => s.trim().toLowerCase())
+                      .filter(Boolean);
+                    const active = currentList.includes(opt.value.toLowerCase());
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => {
+                          const nextList = active
+                            ? currentList.filter((t) => t !== opt.value.toLowerCase())
+                            : [...currentList, opt.value.toLowerCase()];
+                          const base: Record<string, string> = {};
+                          ROUTING_CATEGORIES.forEach((c) => {
+                            base[c.key] = getRoutingTagText(c.key);
+                          });
+                          base[cat.key] = nextList.join(', ');
+                          setRoutingTagsDraft(base);
+                        }}
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-medium border transition-colors ${
+                          active
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                            : 'bg-gray-50 text-gray-500 border-gray-200 hover:bg-gray-100'
+                        }`}
+                        title={`Tag key: ${opt.value}`}
+                      >
+                        {active ? '✓ ' : '+ '}
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           ))}
         </div>
       </Card>
@@ -300,21 +383,59 @@ export default function WabaConfig() {
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {ROUTING_CATEGORIES.map((cat) => (
-            <Input
-              key={cat.key}
-              label={cat.label}
-              value={getRoutingTagText(cat.key)}
-              disabled={!isAdmin}
-              onChange={(e) => {
-                const base: Record<string, string> = {};
-                ROUTING_CATEGORIES.forEach((c) => {
-                  base[c.key] = getRoutingTagText(c.key);
-                });
-                base[cat.key] = e.target.value;
-                setRoutingTagsDraft(base);
-              }}
-              placeholder="comma-separated tags"
-            />
+            <div key={cat.key} className="space-y-1">
+              <Input
+                label={cat.label}
+                value={getRoutingTagText(cat.key)}
+                disabled={!isAdmin}
+                onChange={(e) => {
+                  const base: Record<string, string> = {};
+                  ROUTING_CATEGORIES.forEach((c) => {
+                    base[c.key] = getRoutingTagText(c.key);
+                  });
+                  base[cat.key] = e.target.value;
+                  setRoutingTagsDraft(base);
+                }}
+                placeholder="comma-separated tags"
+              />
+              {isAdmin && (
+                <div className="flex flex-wrap gap-1">
+                  {dynamicTagOptions.map((opt) => {
+                    const currentList = getRoutingTagText(cat.key)
+                      .split(',')
+                      .map((s) => s.trim().toLowerCase())
+                      .filter(Boolean);
+                    const active = currentList.includes(opt.value.toLowerCase());
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => {
+                          const nextList = active
+                            ? currentList.filter((t) => t !== opt.value.toLowerCase())
+                            : [...currentList, opt.value.toLowerCase()];
+                          const base: Record<string, string> = {};
+                          ROUTING_CATEGORIES.forEach((c) => {
+                            base[c.key] = getRoutingTagText(c.key);
+                          });
+                          base[cat.key] = nextList.join(', ');
+                          setRoutingTagsDraft(base);
+                        }}
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-medium border transition-colors ${
+                          active
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                            : 'bg-gray-50 text-gray-500 border-gray-200 hover:bg-gray-100'
+                        }`}
+                        title={`Tag key: ${opt.value}`}
+                      >
+                        {active ? '✓ ' : '+ '}
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           ))}
         </div>
       </Card>
@@ -382,7 +503,12 @@ export default function WabaConfig() {
 
         {isAdmin && (
           <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 space-y-3">
-            <h4 className="text-xs font-semibold text-gray-800">+ Define New Matching Rule</h4>
+            <div>
+              <h4 className="text-xs font-semibold text-gray-800">+ Define New Matching Rule / Trigger</h4>
+              <p className="text-[11px] text-gray-500 mt-0.5">
+                Choose <strong>Trigger</strong> (when an action happens) → <strong>Target Group Tag</strong> (which WhatsApp groups receive it) → <strong>Format</strong> (Full vs Qty Only).
+              </p>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
               <Input
                 label="Rule Name"
@@ -390,18 +516,22 @@ export default function WabaConfig() {
                 onChange={(e) => setNewRule((r) => ({ ...r, name: e.target.value }))}
                 placeholder="e.g. Counter Credit → Bills"
               />
-              <Select
-                label="Trigger"
-                value={newRule.trigger}
-                onChange={(e) => setNewRule((r) => ({ ...r, trigger: e.target.value }))}
-              >
-                <option value="pos_credit">POS Credit</option>
-                <option value="pos_pending">POS Pending</option>
-                <option value="replacement_pos">Replacement POS</option>
-                <option value="repair_credit">Repair Credit</option>
-                <option value="payment_send_ledger">Payment Send Ledger</option>
-                <option value="attendance_checkin_out">Attendance</option>
-              </Select>
+              <div>
+                <Select
+                  label="Trigger"
+                  value={newRule.trigger}
+                  onChange={(e) => setNewRule((r) => ({ ...r, trigger: e.target.value }))}
+                >
+                  {TRIGGER_OPTIONS.map((t) => (
+                    <option key={t.value} value={t.value}>
+                      {t.label}
+                    </option>
+                  ))}
+                </Select>
+                <p className="mt-1 text-[10px] text-gray-500">
+                  {TRIGGER_OPTIONS.find((t) => t.value === newRule.trigger)?.desc}
+                </p>
+              </div>
               <Input
                 label="Applies To (Users)"
                 value={newRule.users}
@@ -413,11 +543,11 @@ export default function WabaConfig() {
                 value={newRule.target_tag}
                 onChange={(e) => setNewRule((r) => ({ ...r, target_tag: e.target.value }))}
               >
-                <option value="credit_invoice">credit_invoice (Bills &amp; Ledger)</option>
-                <option value="mt_group">mt_group (MT Group)</option>
-                <option value="salary">salary (Staff Salary)</option>
-                <option value="attendance_checkin">attendance_checkin</option>
-                <option value="payment_reminder">payment_reminder</option>
+                {dynamicTagOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label} ({opt.value})
+                  </option>
+                ))}
               </Select>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3">
