@@ -123,6 +123,25 @@ def _get_credit_default_group():
     return group
 
 
+def _normalize_credit_match_name(value: str | None) -> str:
+    if not value:
+        return ''
+    return (
+        str(value)
+        .replace(CREDIT_ELIGIBLE_NAME_MARKER, '')
+        .replace('\ufe0f', '')
+        .strip()
+        .lower()
+    )
+
+
+def _normalize_credit_match_phone(value: str | None) -> str:
+    if not value:
+        return ''
+    digits = ''.join(ch for ch in str(value) if ch.isdigit())
+    return digits[-10:] if len(digits) >= 10 else digits
+
+
 def ensure_credit_customer(*, credit_customer_id=None, parties_customer_id=None, name=None, phone=None):
     """
     Resolve or create a CreditCustomer.
@@ -150,6 +169,39 @@ def ensure_credit_customer(*, credit_customer_id=None, parties_customer_id=None,
                     by_phone.linked_customer = party
                     by_phone.save(update_fields=['linked_customer', 'updated_at'])
                 return by_phone
+            norm_phone = _normalize_credit_match_phone(party.phone)
+            if norm_phone:
+                for cand in CreditCustomer.objects.filter(
+                    is_active=True, linked_customer__isnull=True
+                ).exclude(phone__isnull=True).exclude(phone=''):
+                    if _normalize_credit_match_phone(cand.phone) == norm_phone:
+                        cand.linked_customer = party
+                        cand.save(update_fields=['linked_customer', 'updated_at'])
+                        return cand
+        # Fallback: match unlinked active CreditCustomer by exact/normalized name
+        party_name = (party.name or '').strip()
+        if party_name:
+            by_name = CreditCustomer.objects.filter(
+                is_active=True, linked_customer__isnull=True, name__iexact=party_name
+            ).first()
+            if by_name:
+                by_name.linked_customer = party
+                by_name.save(update_fields=['linked_customer', 'updated_at'])
+                return by_name
+            norm_name = _normalize_credit_match_name(party_name)
+            if norm_name:
+                name_matches = [
+                    cand
+                    for cand in CreditCustomer.objects.filter(
+                        is_active=True, linked_customer__isnull=True
+                    ).order_by('id')
+                    if _normalize_credit_match_name(cand.name) == norm_name
+                ]
+                if len(name_matches) == 1:
+                    cand = name_matches[0]
+                    cand.linked_customer = party
+                    cand.save(update_fields=['linked_customer', 'updated_at'])
+                    return cand
         return CreditCustomer.objects.create(
             name=party.name,
             phone=party.phone or None,
@@ -209,21 +261,48 @@ def credit_customer_detail(request, pk):
         return Response(CreditCustomerSerializer(customer).data)
 
     raw_name = request.data.get('name')
-    if raw_name is None or not str(raw_name).strip():
+    if raw_name is None and 'linked_customer' not in request.data:
+        return Response({'name': ['Customer name is required.']}, status=status.HTTP_400_BAD_REQUEST)
+    if raw_name is not None and not str(raw_name).strip():
         return Response({'name': ['Customer name is required.']}, status=status.HTTP_400_BAD_REQUEST)
 
     old_name = customer.name
-    new_name = str(raw_name).strip()
+    new_name = str(raw_name).strip() if raw_name is not None else customer.name
     sync_to_pos_raw = request.data.get('sync_to_pos', False)
     sync_to_pos = str(sync_to_pos_raw).lower() in ('1', 'true', 'yes') if isinstance(sync_to_pos_raw, str) else bool(sync_to_pos_raw)
 
-    update_fields = ['name', 'updated_at']
-    customer.name = new_name
+    update_fields = ['updated_at']
+    if raw_name is not None:
+        customer.name = new_name
+        update_fields.append('name')
     if 'phone' in request.data:
         raw_phone = request.data.get('phone')
         customer.phone = str(raw_phone).strip() or None if raw_phone is not None else None
         update_fields.append('phone')
+    if 'linked_customer' in request.data:
+        raw_linked = request.data.get('linked_customer')
+        if raw_linked in (None, ''):
+            customer.linked_customer = None
+        else:
+            party_obj = Customer.objects.filter(pk=raw_linked, is_active=True).first()
+            if party_obj is None:
+                return Response({'linked_customer': ['POS customer not found.']}, status=status.HTTP_400_BAD_REQUEST)
+            customer.linked_customer = party_obj
+        update_fields.append('linked_customer')
     customer.save(update_fields=update_fields)
+
+    if 'linked_customer' in request.data and customer.linked_customer_id:
+        from backend.pos.models import Invoice
+        from .ledger_sync import WHOLESALE_CREDIT_LEDGER_SYNC_USERNAMES, sync_wholesale_pos_credit_invoice
+
+        wholesale_invoices = Invoice.objects.select_related('created_by', 'customer').filter(
+            customer_id=customer.linked_customer_id,
+            status='credit',
+            invoice_type='credit',
+            created_by__username__in=WHOLESALE_CREDIT_LEDGER_SYNC_USERNAMES,
+        )
+        for inv in wholesale_invoices:
+            sync_wholesale_pos_credit_invoice(inv, user=inv.created_by)
 
     pos_customer_found = bool(customer.linked_customer_id)
     pos_synced = False
@@ -1289,6 +1368,7 @@ def _active_ledger_entries(qs):
     """Exclude ledger rows for voided invoices/returns — they cancel out and clutter the statement."""
     return qs.exclude(
         Q(invoice__isnull=False, invoice__status='void')
+        | Q(source_pos_invoice__isnull=False, source_pos_invoice__status='void')
         | Q(credit_return__isnull=False, credit_return__status='void')
     )
 
@@ -1308,6 +1388,13 @@ def _ledger_event_at(entry):
     invoice = getattr(entry, 'invoice', None)
     if getattr(entry, 'invoice_id', None) and invoice is not None and getattr(invoice, 'created_at', None):
         return invoice.created_at
+    source_pos_invoice = getattr(entry, 'source_pos_invoice', None)
+    if (
+        getattr(entry, 'source_pos_invoice_id', None)
+        and source_pos_invoice is not None
+        and getattr(source_pos_invoice, 'created_at', None)
+    ):
+        return source_pos_invoice.created_at
     return entry.created_at
 
 
@@ -1347,7 +1434,7 @@ def _event_at_ms(value):
 
 def _is_manual_ledger_entry(entry):
     """Opening balance / manual adjustments — not invoice, return, or main-ledger sync."""
-    if entry.invoice_id or entry.credit_return_id:
+    if entry.invoice_id or entry.source_pos_invoice_id or entry.credit_return_id:
         return False
     if entry.payment_id:
         payment = entry.payment
@@ -1660,7 +1747,7 @@ def credit_ledger_entry_detail(request, pk):
 def credit_ledger_list(request):
     limit = parse_optional_limit(request.query_params, maximum=200)
     qs = CreditLedgerEntry.objects.select_related(
-        'customer', 'invoice', 'credit_return', 'payment', 'created_by'
+        'customer', 'invoice', 'source_pos_invoice', 'credit_return', 'payment', 'created_by'
     ).all()
 
     customer_id = request.query_params.get('customer')
@@ -1740,7 +1827,7 @@ def credit_ledger_statement(request):
     merged = list(
         _active_ledger_entries(
             CreditLedgerEntry.objects.filter(customer_id=customer.id).select_related(
-                'invoice', 'credit_return', 'payment', 'created_by'
+                'invoice', 'source_pos_invoice', 'credit_return', 'payment', 'created_by'
             )
         )
     )
@@ -1917,6 +2004,7 @@ def _active_ledger_entry_q():
     """ORM filter matching non-void ledger rows (same idea as _active_ledger_entries)."""
     return (
         (Q(invoice__isnull=True) | ~Q(invoice__status='void'))
+        & (Q(source_pos_invoice__isnull=True) | ~Q(source_pos_invoice__status='void'))
         & (Q(credit_return__isnull=True) | ~Q(credit_return__status='void'))
     )
 
@@ -2117,7 +2205,7 @@ def _credit_ledger_export_entry_rows(customer_rows, filters, *, limit=10000):
         .filter(_active_ledger_entry_q())
         .select_related(
             'customer', 'customer__customer_group',
-            'invoice', 'credit_return', 'payment', 'created_by',
+            'invoice', 'source_pos_invoice', 'credit_return', 'payment', 'created_by',
         )
     )
     # Prefer event date for export range when available via payment/invoice/return

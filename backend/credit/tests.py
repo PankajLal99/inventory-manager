@@ -221,8 +221,8 @@ class CreditLedgerStatementOrderTests(TestCase):
             [
                 'Opening Balance',
                 'Cr UPI',
-                'Dr Sales',
-                'Dr Sales',
+                'Dr Sales (CREDIT-POS)',
+                'Dr Sales (CREDIT-POS)',
                 'Cr UPI',
                 'Cr Return',
                 'DOUBLE BILL MISTAKE',
@@ -448,3 +448,187 @@ class CreditCustomerNameEditSyncTests(TestCase):
         credit_cust.refresh_from_db()
         self.assertEqual(party.name, 'VICE POS ONLY ❤️')
         self.assertEqual(credit_cust.name, 'VICE ❤️')
+
+
+class WholesalePosCreditInvoiceSyncTests(TestCase):
+    def setUp(self):
+        from rest_framework.test import APIClient
+        from backend.core.models import User
+        from backend.locations.models import Store
+
+        self.client = APIClient()
+        self.store = Store.objects.create(name='Wholesale Main', shop_type='wholesale')
+        self.wholesale = User.objects.create_user(username='wholesale', password='pw')
+        self.wholesale1 = User.objects.create_user(username='wholesale1', password='pw')
+        self.wholesale2 = User.objects.create_user(username='wholesale2', password='pw')
+        self.retail_user = User.objects.create_user(username='retail1', password='pw')
+        self.admin = User.objects.create_user(username='admin_ws_test', password='pw', is_staff=True)
+        self.party = Customer.objects.create(name='WS PARTY ❤️', phone='9876543210')
+
+    def _create_pos_invoice(self, *, number, user, invoice_type='credit', inv_status='credit', total='500.00'):
+        from backend.pos.models import Invoice
+
+        return Invoice.objects.create(
+            invoice_number=number,
+            store=self.store,
+            customer=self.party,
+            invoice_type=invoice_type,
+            status=inv_status,
+            subtotal=Decimal(total),
+            total=Decimal(total),
+            due_amount=Decimal(total) if inv_status == 'credit' else Decimal('0.00'),
+            created_by=user,
+        )
+
+    def test_wholesale_users_sync_credit_invoices_to_credit_ledger(self):
+        for idx, user in enumerate((self.wholesale, self.wholesale1, self.wholesale2), start=1):
+            inv = self._create_pos_invoice(
+                number=f'WS-CR-{idx}',
+                user=user,
+                total='250.00',
+            )
+            entry = CreditLedgerEntry.objects.get(source_pos_invoice=inv)
+            self.assertEqual(entry.entry_type, 'debit')
+            self.assertEqual(entry.amount, Decimal('250.00'))
+            self.assertEqual(entry.description, f'Credit Invoice WS-CR-{idx}')
+
+        credit_cust = CreditCustomer.objects.get(linked_customer=self.party)
+        self.assertEqual(credit_cust.balance, Decimal('750.00'))
+
+        # Statement endpoint formats POS wholesale credit invoice as sale with invoice number
+        self.client.force_authenticate(self.admin)
+        resp = self.client.get(reverse('credit-ledger-statement'), {'customer': credit_cust.id})
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        rows = resp.data['rows']
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(rows[0]['vch_no'], 'WS-CR-1')
+        self.assertEqual(rows[0]['txn_type'], 'sale')
+        self.assertEqual(rows[0]['particulars'], 'Dr Sales (POS)')
+        self.assertEqual(rows[0]['entry_source'], 'POS')
+        self.assertFalse(rows[0]['is_manual'])
+
+    def test_non_wholesale_user_does_not_sync(self):
+        inv = self._create_pos_invoice(number='RET-CR-1', user=self.retail_user, total='400.00')
+        self.assertFalse(CreditLedgerEntry.objects.filter(source_pos_invoice=inv).exists())
+        self.assertFalse(CreditCustomer.objects.filter(linked_customer=self.party).exists())
+
+    def test_pending_then_credit_and_edit_void_delete_lifecycle(self):
+        inv = self._create_pos_invoice(
+            number='WS-PEND-1',
+            user=self.wholesale1,
+            invoice_type='pending',
+            inv_status='draft',
+            total='300.00',
+        )
+        self.assertFalse(CreditLedgerEntry.objects.filter(source_pos_invoice=inv).exists())
+
+        # Finalize pending -> credit
+        inv.invoice_type = 'credit'
+        inv.status = 'credit'
+        inv.save()
+
+        credit_cust = CreditCustomer.objects.get(linked_customer=self.party)
+        self.assertEqual(credit_cust.balance, Decimal('300.00'))
+        self.assertEqual(CreditLedgerEntry.objects.filter(source_pos_invoice=inv).count(), 1)
+
+        # Idempotent save + total update
+        inv.save()
+        self.assertEqual(CreditLedgerEntry.objects.filter(source_pos_invoice=inv).count(), 1)
+        inv.total = Decimal('450.00')
+        inv.save()
+        credit_cust.refresh_from_db()
+        self.assertEqual(credit_cust.balance, Decimal('450.00'))
+        self.assertEqual(CreditLedgerEntry.objects.get(source_pos_invoice=inv).amount, Decimal('450.00'))
+
+        # Voiding removes entry and restores balance
+        inv.status = 'void'
+        inv.save()
+        credit_cust.refresh_from_db()
+        self.assertEqual(credit_cust.balance, Decimal('0.00'))
+        self.assertFalse(CreditLedgerEntry.objects.filter(source_pos_invoice=inv).exists())
+
+        # Re-activate and delete removes entry and restores balance
+        inv.status = 'credit'
+        inv.save()
+        credit_cust.refresh_from_db()
+        self.assertEqual(credit_cust.balance, Decimal('450.00'))
+        inv.delete()
+        credit_cust.refresh_from_db()
+        self.assertEqual(credit_cust.balance, Decimal('0.00'))
+        self.assertFalse(CreditLedgerEntry.objects.filter(source_pos_invoice_id=inv.id).exists())
+
+    def test_sync_matches_unlinked_credit_customer_by_name_or_normalized_phone(self):
+        unlinked_credit = CreditCustomer.objects.create(
+            name='VICKY ❤️',
+            phone=None,
+            linked_customer=None,
+        )
+        vicky_party = Customer.objects.create(name='VICKY', phone='9876501111')
+        from backend.pos.models import Invoice
+
+        inv = Invoice.objects.create(
+            invoice_number='WS-VICKY-1',
+            store=self.store,
+            customer=vicky_party,
+            invoice_type='credit',
+            status='credit',
+            subtotal=Decimal('120.00'),
+            total=Decimal('120.00'),
+            due_amount=Decimal('120.00'),
+            created_by=self.wholesale1,
+        )
+        entry = CreditLedgerEntry.objects.get(source_pos_invoice=inv)
+        self.assertEqual(entry.customer_id, unlinked_credit.id)
+        unlinked_credit.refresh_from_db()
+        self.assertEqual(unlinked_credit.linked_customer_id, vicky_party.id)
+        self.assertEqual(unlinked_credit.balance, Decimal('120.00'))
+
+    def test_link_heart_credit_customers_links_both_directions(self):
+        from backend.credit.customer_sync import link_heart_credit_customers
+
+        # Case 1: heart-marked party with no CreditCustomer yet
+        heart_party = Customer.objects.create(name='NEW HEART ❤️', phone='9876502222')
+        # Case 2: unlinked heart-marked CreditCustomer matching non-heart party by name
+        cc_unlinked = CreditCustomer.objects.create(name='OLD HEART ❤️', phone=None, linked_customer=None)
+        party_plain = Customer.objects.create(name='OLD HEART', phone='9876503333')
+
+        stats = link_heart_credit_customers()
+        self.assertEqual(stats['created'], 2)  # self.party + heart_party
+        self.assertEqual(stats['linked_existing'], 1)
+        self.assertTrue(CreditCustomer.objects.filter(linked_customer=heart_party).exists())
+        cc_unlinked.refresh_from_db()
+        self.assertEqual(cc_unlinked.linked_customer_id, party_plain.id)
+
+    def test_patch_credit_customer_links_pos_customer_and_syncs_wholesale_invoices(self):
+        cc = CreditCustomer.objects.create(name='CUSTOM LEDGER ❤️', phone=None, linked_customer=None)
+        pos_cust = Customer.objects.create(name='DIFF NAME POS', phone='9876504444')
+        from backend.pos.models import Invoice
+
+        inv = Invoice.objects.create(
+            invoice_number='WS-MAP-1',
+            store=self.store,
+            customer=pos_cust,
+            invoice_type='credit',
+            status='credit',
+            subtotal=Decimal('199.00'),
+            total=Decimal('199.00'),
+            due_amount=Decimal('199.00'),
+            created_by=self.wholesale,
+        )
+        # Before manual remapping, post_save created/linked a CreditCustomer for pos_cust;
+        # now test remapping cc -> pos_cust via API.
+        self.client.force_authenticate(self.admin)
+        resp = self.client.patch(
+            reverse('credit-customer-detail', args=[cc.id]),
+            {'name': cc.name, 'linked_customer': pos_cust.id, 'sync_to_pos': False},
+            format='json',
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.data)
+        cc.refresh_from_db()
+        self.assertEqual(cc.linked_customer_id, pos_cust.id)
+        self.assertEqual(resp.data['linked_customer'], pos_cust.id)
+        self.assertEqual(resp.data['linked_customer_name'], 'DIFF NAME POS')
+        # Re-syncing invoice now posts to cc (since linked_customer points to pos_cust)
+        from backend.credit.ledger_sync import sync_wholesale_pos_credit_invoice
+        inv.delete()
+        self.assertFalse(CreditLedgerEntry.objects.filter(source_pos_invoice_id=inv.id).exists())

@@ -398,6 +398,14 @@ class CreditLedgerEntry(models.Model):
         blank=True,
         related_name='ledger_entries',
     )
+    source_pos_invoice = models.ForeignKey(
+        'pos.Invoice',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='synced_credit_ledger_entries',
+        help_text='Main POS credit invoice mirrored from wholesale users.',
+    )
     credit_return = models.ForeignKey(
         'CreditReturn',
         on_delete=models.SET_NULL,

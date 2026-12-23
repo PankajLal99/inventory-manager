@@ -11,6 +11,7 @@ import {
   FileSpreadsheet,
   FileText,
   Filter,
+  Link2,
   Minus,
   Pencil,
   Plus,
@@ -24,7 +25,7 @@ import {
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
-import { creditApi, wabaApi } from '../../lib/api';
+import { creditApi, customersApi, wabaApi } from '../../lib/api';
 import { dateStringWithCurrentTimeISO, formatNumber, getTodayDateString, toLocalDateString } from '../../lib/utils';
 import { toast } from '../../lib/toast';
 import Button from '../../components/ui/Button';
@@ -262,6 +263,10 @@ export default function CreditLedgerDetail() {
   const [showEditCustomerModal, setShowEditCustomerModal] = useState(false);
   const [editCustomerName, setEditCustomerName] = useState('');
   const [syncCustomerToPos, setSyncCustomerToPos] = useState(true);
+  const [linkedPosCustomerId, setLinkedPosCustomerId] = useState<number | null>(null);
+  const [linkedPosCustomerLabel, setLinkedPosCustomerLabel] = useState('');
+  const [posCustomerSearch, setPosCustomerSearch] = useState('');
+  const [debouncedPosCustomerSearch, setDebouncedPosCustomerSearch] = useState('');
   const [copyingPdf, setCopyingPdf] = useState(false);
   const [showLedgerImageBanner, setShowLedgerImageBanner] = useState(false);
   const [copyingLedgerImage, setCopyingLedgerImage] = useState(false);
@@ -311,8 +316,23 @@ export default function CreditLedgerDetail() {
 
   const selectedCustomer = statement?.customer || customerMeta;
 
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebouncedPosCustomerSearch(posCustomerSearch.trim()), 250);
+    return () => window.clearTimeout(t);
+  }, [posCustomerSearch]);
+
+  const { data: posCustomerMatches = [], isFetching: posCustomerSearching } = useQuery({
+    queryKey: ['pos-customer-link-search', debouncedPosCustomerSearch],
+    queryFn: async () => {
+      const res = await customersApi.list({ search: debouncedPosCustomerSearch });
+      const data = res.data;
+      return Array.isArray(data) ? data : data?.results || [];
+    },
+    enabled: showEditCustomerModal && debouncedPosCustomerSearch.length >= 1,
+  });
+
   const updateCustomerMutation = useMutation({
-    mutationFn: (payload: { name: string; sync_to_pos: boolean }) =>
+    mutationFn: (payload: { name: string; sync_to_pos: boolean; linked_customer?: number | null }) =>
       creditApi.customers.update(Number(customerId), payload),
     onSuccess: async (res: any) => {
       await Promise.all([
@@ -1422,7 +1442,17 @@ export default function CreditLedgerDetail() {
             ]
               .filter(Boolean)
               .join(' · ');
-            return (
+            const openEditCustomerModal = () => {
+    if (!selectedCustomer) return;
+    setEditCustomerName(selectedCustomer.name || '');
+    setSyncCustomerToPos(Boolean(selectedCustomer.linked_customer));
+    setLinkedPosCustomerId(selectedCustomer.linked_customer ?? null);
+    setLinkedPosCustomerLabel(selectedCustomer.linked_customer_name || '');
+    setPosCustomerSearch('');
+    setShowEditCustomerModal(true);
+  };
+
+  return (
               <button
                 key={i}
                 type="button"
@@ -1492,6 +1522,16 @@ export default function CreditLedgerDetail() {
     return <ErrorState message="Customer not found" onRetry={() => navigate(ledgerListPath)} />;
   }
 
+  const openEditCustomerModal = () => {
+    if (!selectedCustomer) return;
+    setEditCustomerName(selectedCustomer.name || '');
+    setSyncCustomerToPos(Boolean(selectedCustomer.linked_customer));
+    setLinkedPosCustomerId(selectedCustomer.linked_customer ?? null);
+    setLinkedPosCustomerLabel(selectedCustomer.linked_customer_name || '');
+    setPosCustomerSearch('');
+    setShowEditCustomerModal(true);
+  };
+
   return (
     <div className="space-y-4">
       {showLedgerImageBanner ? (
@@ -1548,22 +1588,37 @@ export default function CreditLedgerDetail() {
               {selectedCustomer && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setEditCustomerName(selectedCustomer.name || '');
-                    setSyncCustomerToPos(Boolean(selectedCustomer.linked_customer));
-                    setShowEditCustomerModal(true);
-                  }}
+                  onClick={openEditCustomerModal}
                   className="p-1.5 rounded-lg text-stone-500 hover:text-stone-900 hover:bg-stone-100 transition-colors shrink-0"
-                  title="Edit customer name"
-                  aria-label="Edit customer name"
+                  title="Edit & link customer"
+                  aria-label="Edit & link customer"
                 >
                   <Pencil className="h-4 w-4" />
                 </button>
               )}
             </div>
-            {selectedCustomer?.phone ? (
-              <p className="text-sm text-stone-500 mt-0.5">Phone: {selectedCustomer.phone}</p>
-            ) : null}
+            <div className="flex flex-wrap items-center gap-2 mt-0.5">
+              {selectedCustomer?.phone ? (
+                <p className="text-sm text-stone-500">Phone: {selectedCustomer.phone}</p>
+              ) : null}
+              {selectedCustomer ? (
+                <button
+                  type="button"
+                  onClick={openEditCustomerModal}
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium transition-colors ${
+                    selectedCustomer.linked_customer
+                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
+                      : 'bg-amber-50 text-amber-800 border border-dashed border-amber-300 hover:bg-amber-100'
+                  }`}
+                  title="Map this ledger customer to a POS customer"
+                >
+                  <Link2 className="h-3 w-3" />
+                  {selectedCustomer.linked_customer
+                    ? `POS: ${selectedCustomer.linked_customer_name || `#${selectedCustomer.linked_customer}`}`
+                    : 'Link POS customer'}
+                </button>
+              ) : null}
+            </div>
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -2135,7 +2190,17 @@ export default function CreditLedgerDetail() {
                             : col.id === 'credit'
                               ? ledgerTheme.creditBg
                               : ledgerTheme.tableHead;
-                        return (
+                        const openEditCustomerModal = () => {
+    if (!selectedCustomer) return;
+    setEditCustomerName(selectedCustomer.name || '');
+    setSyncCustomerToPos(Boolean(selectedCustomer.linked_customer));
+    setLinkedPosCustomerId(selectedCustomer.linked_customer ?? null);
+    setLinkedPosCustomerLabel(selectedCustomer.linked_customer_name || '');
+    setPosCustomerSearch('');
+    setShowEditCustomerModal(true);
+  };
+
+  return (
                           <th
                             key={col.id}
                             className={`${align} px-2.5 py-1.5 whitespace-nowrap`}
@@ -2179,7 +2244,17 @@ export default function CreditLedgerDetail() {
                                     : col.align === 'center'
                                       ? 'text-center'
                                       : 'text-left';
-                                return (
+                                const openEditCustomerModal = () => {
+    if (!selectedCustomer) return;
+    setEditCustomerName(selectedCustomer.name || '');
+    setSyncCustomerToPos(Boolean(selectedCustomer.linked_customer));
+    setLinkedPosCustomerId(selectedCustomer.linked_customer ?? null);
+    setLinkedPosCustomerLabel(selectedCustomer.linked_customer_name || '');
+    setPosCustomerSearch('');
+    setShowEditCustomerModal(true);
+  };
+
+  return (
                                   <td
                                     key={col.id}
                                     className={`px-2.5 py-1.5 font-bold ${align} ${
@@ -2229,7 +2304,17 @@ export default function CreditLedgerDetail() {
                                 const balColor = /cr/i.test(r.balance)
                                   ? 'text-green-700'
                                   : 'text-red-700';
-                                return (
+                                const openEditCustomerModal = () => {
+    if (!selectedCustomer) return;
+    setEditCustomerName(selectedCustomer.name || '');
+    setSyncCustomerToPos(Boolean(selectedCustomer.linked_customer));
+    setLinkedPosCustomerId(selectedCustomer.linked_customer ?? null);
+    setLinkedPosCustomerLabel(selectedCustomer.linked_customer_name || '');
+    setPosCustomerSearch('');
+    setShowEditCustomerModal(true);
+  };
+
+  return (
                                   <td
                                     key={col.id}
                                     className={`px-2.5 py-1.5 tabular-nums ${align} ${bg} ${
@@ -2266,7 +2351,17 @@ export default function CreditLedgerDetail() {
                             ? 700
                             : 500;
 
-                        return (
+                        const openEditCustomerModal = () => {
+    if (!selectedCustomer) return;
+    setEditCustomerName(selectedCustomer.name || '');
+    setSyncCustomerToPos(Boolean(selectedCustomer.linked_customer));
+    setLinkedPosCustomerId(selectedCustomer.linked_customer ?? null);
+    setLinkedPosCustomerLabel(selectedCustomer.linked_customer_name || '');
+    setPosCustomerSearch('');
+    setShowEditCustomerModal(true);
+  };
+
+  return (
                           <tr
                             key={idx}
                             style={{ background: rowBg }}
@@ -2307,7 +2402,17 @@ export default function CreditLedgerDetail() {
                               ) {
                                 fw = 700;
                               }
-                              return (
+                              const openEditCustomerModal = () => {
+    if (!selectedCustomer) return;
+    setEditCustomerName(selectedCustomer.name || '');
+    setSyncCustomerToPos(Boolean(selectedCustomer.linked_customer));
+    setLinkedPosCustomerId(selectedCustomer.linked_customer ?? null);
+    setLinkedPosCustomerLabel(selectedCustomer.linked_customer_name || '');
+    setPosCustomerSearch('');
+    setShowEditCustomerModal(true);
+  };
+
+  return (
                                 <td
                                   key={col.id}
                                   className={`px-2.5 py-1 tabular-nums ${align} ${
@@ -2643,7 +2748,7 @@ export default function CreditLedgerDetail() {
       <Modal
         isOpen={showEditCustomerModal}
         onClose={() => setShowEditCustomerModal(false)}
-        title="Edit Customer Name"
+        title="Edit & Link Customer"
         size="md"
       >
         <form
@@ -2656,6 +2761,7 @@ export default function CreditLedgerDetail() {
             updateCustomerMutation.mutate({
               name: editCustomerName.trim(),
               sync_to_pos: syncCustomerToPos,
+              linked_customer: linkedPosCustomerId,
             });
           }}
           className="space-y-4"
@@ -2668,12 +2774,75 @@ export default function CreditLedgerDetail() {
             required
             autoFocus
           />
+
+          <div className="rounded-lg border border-stone-200 bg-stone-50 p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-stone-700">
+                Linked POS Customer (for Wholesale / POS Sync)
+              </span>
+              {linkedPosCustomerId ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLinkedPosCustomerId(null);
+                    setLinkedPosCustomerLabel('');
+                  }}
+                  className="text-xs font-medium text-red-600 hover:underline"
+                >
+                  Unlink
+                </button>
+              ) : null}
+            </div>
+
+            {linkedPosCustomerId ? (
+              <div className="flex items-center gap-2 rounded-md bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 text-xs text-emerald-900">
+                <Link2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                <span className="font-medium truncate">
+                  {linkedPosCustomerLabel || `Customer #${linkedPosCustomerId}`}
+                </span>
+              </div>
+            ) : (
+              <p className="text-xs text-stone-500">
+                Not linked yet. Search below to map this ledger account to a POS customer.
+              </p>
+            )}
+
+            <Input
+              value={posCustomerSearch}
+              onChange={(e) => setPosCustomerSearch(e.target.value)}
+              placeholder="Search POS customer by name or phone…"
+            />
+
+            {debouncedPosCustomerSearch.length >= 1 ? (
+              <div className="max-h-40 overflow-y-auto rounded-md border border-stone-200 bg-white divide-y divide-stone-100">
+                {posCustomerSearching ? (
+                  <p className="px-3 py-2 text-xs text-stone-500">Searching…</p>
+                ) : posCustomerMatches.length === 0 ? (
+                  <p className="px-3 py-2 text-xs text-stone-500">No matching POS customers</p>
+                ) : (
+                  posCustomerMatches.slice(0, 15).map((p: any) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        setLinkedPosCustomerId(p.id);
+                        setLinkedPosCustomerLabel(p.phone ? `${p.name} (${p.phone})` : p.name);
+                        setPosCustomerSearch('');
+                      }}
+                      className={`w-full text-left px-3 py-2 text-xs hover:bg-amber-50 flex items-center justify-between gap-2 ${
+                        linkedPosCustomerId === p.id ? 'bg-emerald-50 font-semibold' : ''
+                      }`}
+                    >
+                      <span className="truncate text-stone-900">{p.name}</span>
+                      {p.phone ? <span className="text-stone-500 shrink-0">{p.phone}</span> : null}
+                    </button>
+                  ))
+                )}
+              </div>
+            ) : null}
+          </div>
+
           <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 space-y-2 text-xs text-amber-950">
-            <p className="font-medium">
-              {selectedCustomer?.linked_customer
-                ? `This customer is also linked in your POS / Customers list (${selectedCustomer.linked_customer_name || 'linked account'}).`
-                : 'This customer may also exist in your POS / Customers list. If not found there, only the Credit Ledger name will be updated.'}
-            </p>
             <label className="flex items-center gap-2 cursor-pointer font-medium text-stone-800">
               <input
                 type="checkbox"
@@ -2697,7 +2866,7 @@ export default function CreditLedgerDetail() {
               type="submit"
               disabled={!editCustomerName.trim() || updateCustomerMutation.isPending}
             >
-              {updateCustomerMutation.isPending ? 'Saving…' : 'Save Name'}
+              {updateCustomerMutation.isPending ? 'Saving…' : 'Save'}
             </Button>
           </div>
         </form>

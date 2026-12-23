@@ -250,28 +250,36 @@ class CreditPaymentSerializer(serializers.ModelSerializer):
 
 class CreditLedgerEntrySerializer(serializers.ModelSerializer):
     customer_name = serializers.CharField(source='customer.name', read_only=True, allow_null=True)
-    invoice_number = serializers.CharField(source='invoice.invoice_number', read_only=True, allow_null=True)
+    invoice_number = serializers.SerializerMethodField()
     return_number = serializers.CharField(source='credit_return.return_number', read_only=True, allow_null=True)
     payment_method = serializers.CharField(source='payment.payment_method', read_only=True, allow_null=True)
     txn_type = serializers.SerializerMethodField()
     vch_no = serializers.SerializerMethodField()
     particulars = serializers.SerializerMethodField()
     narration = serializers.SerializerMethodField()
+    entry_source = serializers.SerializerMethodField()
     created_by_name = serializers.SerializerMethodField()
     is_manual = serializers.SerializerMethodField()
 
     class Meta:
         model = CreditLedgerEntry
         fields = [
-            'id', 'customer', 'customer_name', 'invoice', 'invoice_number',
+            'id', 'customer', 'customer_name', 'invoice', 'source_pos_invoice', 'invoice_number',
             'credit_return', 'return_number',
             'payment', 'payment_method',
             'entry_type', 'amount', 'description',
-            'txn_type', 'vch_no', 'particulars', 'narration',
+            'txn_type', 'vch_no', 'particulars', 'narration', 'entry_source',
             'is_manual',
             'created_by', 'created_by_name', 'created_at',
         ]
         read_only_fields = fields
+
+    def get_invoice_number(self, obj):
+        if obj.invoice_id and obj.invoice:
+            return obj.invoice.invoice_number
+        if obj.source_pos_invoice_id and obj.source_pos_invoice:
+            return obj.source_pos_invoice.invoice_number
+        return None
 
     def get_created_by_name(self, obj):
         if obj.created_by:
@@ -279,7 +287,7 @@ class CreditLedgerEntrySerializer(serializers.ModelSerializer):
         return None
 
     def get_is_manual(self, obj):
-        if obj.invoice_id or obj.credit_return_id:
+        if obj.invoice_id or obj.source_pos_invoice_id or obj.credit_return_id:
             return False
         if obj.payment_id and obj.payment and obj.payment.source_ledger_entry_id:
             return False
@@ -290,13 +298,15 @@ class CreditLedgerEntrySerializer(serializers.ModelSerializer):
             return 'payment'
         if obj.credit_return_id:
             return 'return'
-        if obj.invoice_id:
+        if obj.invoice_id or obj.source_pos_invoice_id:
             return 'sale'
         return 'adjustment'
 
     def get_vch_no(self, obj):
         if obj.invoice_id and obj.invoice:
             return obj.invoice.invoice_number
+        if obj.source_pos_invoice_id and obj.source_pos_invoice:
+            return obj.source_pos_invoice.invoice_number
         if obj.credit_return_id and obj.credit_return:
             return obj.credit_return.return_number
         if obj.payment_id:
@@ -314,13 +324,24 @@ class CreditLedgerEntrySerializer(serializers.ModelSerializer):
         if obj.credit_return_id:
             return 'Cr Return'
         if obj.entry_type == 'credit' and obj.invoice_id:
-            return 'Cr Void Sale'
-        if not obj.invoice_id and not obj.payment_id and not obj.credit_return_id:
+            return 'Cr Void Sale (CREDIT-POS)'
+        if obj.entry_type == 'credit' and obj.source_pos_invoice_id:
+            return 'Cr Void Sale (POS)'
+        if not obj.invoice_id and not obj.source_pos_invoice_id and not obj.payment_id and not obj.credit_return_id:
             desc = (obj.description or '').strip()
             if desc:
                 return desc
             return 'Dr Adjustment' if obj.entry_type == 'debit' else 'Cr Adjustment'
-        return 'Dr Sales'
+        if obj.source_pos_invoice_id:
+            return 'Dr Sales (POS)'
+        return 'Dr Sales (CREDIT-POS)'
+
+    def get_entry_source(self, obj):
+        if obj.source_pos_invoice_id:
+            return 'POS'
+        if obj.invoice_id:
+            return 'CREDIT-POS'
+        return None
 
     def get_narration(self, obj):
         if obj.payment_id and obj.payment:

@@ -247,3 +247,121 @@ def sync_main_ledger_payment(ledger_entry, user=None) -> None:
             fields=['balance', 'next_follow_up_date', 'collection_reason']
         )
         auto_bump_follow_up_after_payment(credit_customer, user=user)
+
+
+WHOLESALE_CREDIT_LEDGER_SYNC_USERNAMES = frozenset({'wholesale', 'wholesale1', 'wholesale2'})
+
+
+def is_wholesale_pos_credit_invoice(invoice) -> bool:
+    """
+    Return True when a main-POS Invoice was created by wholesale / wholesale1 / wholesale2
+    and is an active credit invoice with a customer and positive total.
+    """
+    if not invoice or not getattr(invoice, 'pk', None):
+        return False
+    if not getattr(invoice, 'customer_id', None):
+        return False
+    if getattr(invoice, 'status', None) != 'credit' or getattr(invoice, 'invoice_type', None) != 'credit':
+        return False
+    total = Decimal(str(getattr(invoice, 'total', None) or 0))
+    if total <= Decimal('0.00'):
+        return False
+    created_by = getattr(invoice, 'created_by', None)
+    username = (getattr(created_by, 'username', None) or '').strip().lower()
+    return username in WHOLESALE_CREDIT_LEDGER_SYNC_USERNAMES
+
+
+def unsync_wholesale_pos_credit_invoice(invoice_or_id) -> None:
+    """Remove mirrored CreditLedgerEntry rows for a POS invoice and restore customer balance."""
+    invoice_id = getattr(invoice_or_id, 'pk', invoice_or_id)
+    if not invoice_id:
+        return
+    entries = list(
+        CreditLedgerEntry.objects.filter(source_pos_invoice_id=invoice_id).order_by('id')
+    )
+    if not entries:
+        return
+
+    with transaction.atomic():
+        # Re-read under transaction so balance reversal is exact.
+        entries = list(
+            CreditLedgerEntry.objects.filter(source_pos_invoice_id=invoice_id).order_by('id')
+        )
+        if not entries:
+            return
+        deltas_by_customer = {}
+        for entry in entries:
+            delta = -entry.amount if entry.entry_type == 'debit' else entry.amount
+            deltas_by_customer[entry.customer_id] = (
+                deltas_by_customer.get(entry.customer_id, Decimal('0.00')) + delta
+            )
+        CreditLedgerEntry.objects.filter(pk__in=[e.pk for e in entries]).delete()
+        for customer_id, delta in deltas_by_customer.items():
+            if delta == Decimal('0.00'):
+                continue
+            credit_customer = CreditCustomer.objects.select_for_update().get(pk=customer_id)
+            credit_customer.balance = F('balance') + delta
+            credit_customer.save(update_fields=['balance', 'updated_at'])
+
+
+def sync_wholesale_pos_credit_invoice(invoice, user=None) -> None:
+    """
+    Mirror a wholesale-created POS credit invoice into CreditLedgerEntry so
+    /credit-ledger/ stays in sync with POS credit invoices.
+    """
+    if not invoice or not getattr(invoice, 'pk', None):
+        return
+    if not is_wholesale_pos_credit_invoice(invoice):
+        unsync_wholesale_pos_credit_invoice(invoice.pk)
+        return
+
+    amount = Decimal(str(invoice.total)).quantize(Decimal('0.01'))
+    event_at = invoice.created_at or timezone.now()
+    description = f'Credit Invoice {invoice.invoice_number}'
+    actor = user or invoice.created_by
+
+    with transaction.atomic():
+        credit_customer = ensure_credit_customer(parties_customer_id=invoice.customer_id)
+        credit_customer = CreditCustomer.objects.select_for_update().get(pk=credit_customer.pk)
+
+        existing = list(
+            CreditLedgerEntry.objects.filter(source_pos_invoice_id=invoice.pk).order_by('id')
+        )
+        if (
+            len(existing) == 1
+            and existing[0].customer_id == credit_customer.pk
+            and existing[0].entry_type == 'debit'
+        ):
+            entry = existing[0]
+            delta = amount - entry.amount
+            changed_fields = []
+            if entry.amount != amount:
+                entry.amount = amount
+                changed_fields.append('amount')
+            if entry.created_at != event_at:
+                entry.created_at = event_at
+                changed_fields.append('created_at')
+            if entry.description != description:
+                entry.description = description
+                changed_fields.append('description')
+            if changed_fields:
+                entry.save(update_fields=changed_fields)
+            if delta != Decimal('0.00'):
+                credit_customer.balance = F('balance') + delta
+                credit_customer.save(update_fields=['balance', 'updated_at'])
+            return
+
+        if existing:
+            unsync_wholesale_pos_credit_invoice(invoice.pk)
+
+        CreditLedgerEntry.objects.create(
+            customer=credit_customer,
+            source_pos_invoice_id=invoice.pk,
+            entry_type='debit',
+            amount=amount,
+            description=description,
+            created_by=actor,
+            created_at=event_at,
+        )
+        credit_customer.balance = F('balance') + amount
+        credit_customer.save(update_fields=['balance', 'updated_at'])
