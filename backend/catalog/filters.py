@@ -204,10 +204,10 @@ class ProductFilter(django_filters.FilterSet):
                     if word:  # Skip empty words
                         combined_query = combined_query & Q(name__icontains=word)
                 
-                queryset = queryset.filter(combined_query).distinct()
+                queryset = queryset.filter(combined_query)
             else:
                 # Single word search
-                queryset = queryset.filter(Q(name__icontains=search_words[0])).distinct()
+                queryset = queryset.filter(Q(name__icontains=search_words[0]))
         else:
             # Search across all fields (default behavior)
             # Always search product names, SKUs, descriptions, brands, and categories

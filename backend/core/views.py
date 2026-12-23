@@ -10,7 +10,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.exceptions import ObjectDoesNotExist
 from django.shortcuts import get_object_or_404
-from django.db.models import Q
+from django.db.models import Q, Prefetch
 import json
 import re
 
@@ -680,12 +680,14 @@ def global_search(request):
             )
             products = (
                 products_base.filter(pk__in=ordered_ids)
+                .select_related('category', 'brand')
                 .prefetch_related(
-                    'barcodes',
-                    'barcodes__purchase__supplier',
-                    'stock_entries',
-                    'stock_entries__store',
-                    'stock_entries__warehouse',
+                    Prefetch(
+                        'barcodes',
+                        queryset=Barcode.objects.filter(
+                            tag__in=['new', 'returned']
+                        ).select_related('purchase__supplier'),
+                    ),
                 )
                 .annotate(_search_order=preserved_order)
                 .order_by('_search_order')
