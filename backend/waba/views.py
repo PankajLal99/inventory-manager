@@ -744,7 +744,7 @@ def pos_invoice_auto_dispatch_view(request, invoice_id: int):
 def payment_send_ledger_to_bills_group_view(request):
     """Render customer Credit Ledger PNG(s) as-is and dispatch with Summary + Last 5 Transactions caption."""
     from backend.parties.models import Customer
-    from .renderer import build_payment_ledger_caption, render_credit_ledger_pngs
+    from .renderer import render_credit_ledger_pngs
     from .services import dispatch_credit_ledger_images
 
     data = request.data if isinstance(request.data, dict) else {}
@@ -769,12 +769,11 @@ def payment_send_ledger_to_bills_group_view(request):
     else:
         return Response({'detail': 'customer_id is required.'}, status=status.HTTP_400_BAD_REQUEST)
 
-    pages = render_credit_ledger_pngs(credit_customer)
-    caption = build_payment_ledger_caption(credit_customer)
+    pages = render_credit_ledger_pngs(credit_customer, only_last_page=True)
     logs = dispatch_credit_ledger_images(
         credit_customer,
         pages=pages,
-        custom_caption=caption,
+        custom_caption=None,
         dry_run=bool(data.get('dry_run', False)),
         force=True,
     )

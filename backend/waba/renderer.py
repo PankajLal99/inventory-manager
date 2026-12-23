@@ -433,7 +433,7 @@ def render_pos_invoice_pngs(invoice, *, quantity_only: bool = False) -> list[byt
     return _screenshot_html_pages(docs, '#invoice-print-root')
 
 
-def render_credit_ledger_pngs(credit_customer) -> list[bytes]:
+def render_credit_ledger_pngs(credit_customer, *, only_last_page: bool = False) -> list[bytes]:
     """Render a CreditCustomer's ledger statement to multi-page PNGs."""
     from backend.credit.models import CreditLedgerEntry
 
@@ -521,7 +521,8 @@ def render_credit_ledger_pngs(credit_customer) -> list[bytes]:
 </body></html>"""
         docs.append(doc)
 
-    return _screenshot_html_pages(docs, '#ledger-print-root')
+    target_docs = docs[-1:] if (only_last_page and docs) else docs
+    return _screenshot_html_pages(target_docs, '#ledger-print-root')
 
 
 def build_payment_ledger_caption(credit_customer) -> str:
