@@ -445,6 +445,7 @@ def render_credit_ledger_pngs(credit_customer, *, only_last_page: bool = False) 
     running = Decimal('0.00')
     rows: list[dict] = []
     for e in entries:
+        prev_running = running
         amt = Decimal(str(e.amount or 0))
         is_debit = e.entry_type == 'debit'
         running = running + amt if is_debit else running - amt
@@ -466,16 +467,40 @@ def render_credit_ledger_pngs(credit_customer, *, only_last_page: bool = False) 
                 'debit': _fmt_inr(amt) if is_debit else '',
                 'credit': _fmt_inr(amt) if not is_debit else '',
                 'balance': _fmt_inr(running),
+                'prev_balance': prev_running,
+                'is_opening': False,
             }
         )
 
     chunks = _chunk(rows, 28)
     part_count = len(chunks)
     bal = Decimal(str(getattr(credit_customer, 'balance', running) or running))
+
+    if only_last_page and rows:
+        last_chunk = chunks[-1]
+        if len(last_chunk) < 3 and len(rows) > len(last_chunk):
+            last_chunk = rows[-min(3, len(rows)):]
+        pages_to_render = [(part_count, last_chunk, True)]
+    else:
+        pages_to_render = [(idx, ch, idx > 1) for idx, ch in enumerate(chunks, start=1)]
+
     docs: list[str] = []
-    for part_idx, page_rows in enumerate(chunks, start=1):
+    for part_idx, raw_page_rows, has_prior in pages_to_render:
+        page_rows = list(raw_page_rows)
+        if has_prior and page_rows and len(rows) > len(page_rows):
+            page_rows.insert(
+                0,
+                {
+                    'date': '',
+                    'desc': 'Balance Brought Forward',
+                    'debit': '',
+                    'credit': '',
+                    'balance': _fmt_inr(page_rows[0]['prev_balance']),
+                    'is_opening': True,
+                },
+            )
         body_html = ''.join(
-            f'<tr style="background:{ROW_ALT if i % 2 == 1 else "#fff"};">'
+            f'<tr style="background:{PRIMARY_PALE if r.get("is_opening") else (ROW_ALT if i % 2 == 1 else "#fff")};{"font-weight:700;" if r.get("is_opening") else ""}">'
             f'<td style="border:1px solid {PRIMARY_BORDER};padding:6px 8px;width:96px;">{_esc(r["date"])}</td>'
             f'<td style="border:1px solid {PRIMARY_BORDER};padding:6px 8px;">{_esc(r["desc"])}</td>'
             f'<td style="border:1px solid {PRIMARY_BORDER};padding:6px 8px;text-align:right;width:105px;color:#b91c1c;font-weight:600;">{_esc(r["debit"])}</td>'
@@ -484,7 +509,11 @@ def render_credit_ledger_pngs(credit_customer, *, only_last_page: bool = False) 
             f'</tr>'
             for i, r in enumerate(page_rows)
         )
-        part_note = f'Page {part_idx} of {part_count}' if part_count > 1 else ''
+        part_note = (
+            'Latest Statement'
+            if only_last_page
+            else (f'Page {part_idx} of {part_count}' if part_count > 1 else '')
+        )
         doc = f"""<!doctype html>
 <html><head><meta charset="utf-8"><style>body{{margin:0;padding:0;background:#fff;font-family:Arial,Helvetica,sans-serif;}}</style></head>
 <body>
