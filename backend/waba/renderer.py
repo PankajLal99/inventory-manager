@@ -79,14 +79,22 @@ def render_pos_invoice_pngs(invoice, *, quantity_only: bool = False) -> list[byt
         by_key[key]['qty'] += qty
         by_key[key]['total'] += line_total
 
-    is_repair = hasattr(invoice, 'repair') and invoice.repair is not None
+    store_name = invoice.store.name if getattr(invoice, 'store', None) else ''
+    is_repair = (hasattr(invoice, 'repair') and invoice.repair is not None) or (
+        str(store_name or '').strip().lower() == 'repair'
+    )
+    if is_repair:
+        primary, primary_pale, primary_border = '#d97706', '#fffbeb', '#fbbf24'
+        secondary, text, muted, row_alt, table_head = '#78350f', '#1c1917', '#57534e', '#fff7ed', '#fef3c7'
+    else:
+        primary, primary_pale, primary_border = PRIMARY, PRIMARY_PALE, PRIMARY_BORDER
+        secondary, text, muted, row_alt, table_head = SECONDARY, TEXT, MUTED, ROW_ALT, PRIMARY_PALE
     invoice_no = invoice.invoice_number or f'#{invoice.id}'
     created = invoice.created_at
     if created and timezone.is_aware(created):
         created = timezone.localtime(created)
     date_str = created.strftime('%d %b %Y, %I:%M %p') if created else ''
     cust_name = invoice.customer.name if invoice.customer else 'Walk-in Customer'
-    store_name = invoice.store.name if getattr(invoice, 'store', None) else ''
     total_pcs = sum((g['qty'] for g in grouped), Decimal('0'))
     total_amt = Decimal(str(invoice.total or 0))
 
@@ -99,20 +107,20 @@ def render_pos_invoice_pngs(invoice, *, quantity_only: bool = False) -> list[byt
         show_totals = part_idx == part_count
         rows_html = []
         for i, g in enumerate(page_rows):
-            bg = ROW_ALT if i % 2 == 1 else '#ffffff'
+            bg = row_alt if i % 2 == 1 else '#ffffff'
             avg_price = (g['total'] / g['qty']) if g['qty'] > 0 else g['unit_price']
             rate_cells = (
                 ''
                 if quantity_only
-                else f'<td style="border:1px solid {PRIMARY_BORDER};padding:7px 8px;text-align:right;width:82px;">{_esc(_fmt_inr(avg_price))}</td>'
-                f'<td style="border:1px solid {PRIMARY_BORDER};padding:7px 8px;text-align:right;width:98px;font-weight:700;color:{SECONDARY};">{_esc(_fmt_inr(g["total"]))}</td>'
+                else f'<td style="border:1px solid {primary_border};padding:7px 8px;text-align:right;width:82px;">{_esc(_fmt_inr(avg_price))}</td>'
+                f'<td style="border:1px solid {primary_border};padding:7px 8px;text-align:right;width:98px;font-weight:700;color:{secondary};">{_esc(_fmt_inr(g["total"]))}</td>'
             )
             rows_html.append(
                 f'<tr style="background:{bg};">'
-                f'<td style="border:1px solid {PRIMARY_BORDER};padding:7px 8px;text-align:center;width:42px;color:{MUTED};font-weight:600;">{line_offset + i + 1}</td>'
-                f'<td style="border:1px solid {PRIMARY_BORDER};padding:7px 8px;text-align:left;font-weight:600;">{_esc(g["name"])}</td>'
-                f'<td style="border:1px solid {PRIMARY_BORDER};padding:7px 8px;text-align:right;width:68px;font-weight:700;">{_esc(_fmt_qty(g["qty"]))}</td>'
-                f'<td style="border:1px solid {PRIMARY_BORDER};padding:7px 8px;text-align:center;width:52px;color:{MUTED};">Pcs.</td>'
+                f'<td style="border:1px solid {primary_border};padding:7px 8px;text-align:center;width:42px;color:{muted};font-weight:600;">{line_offset + i + 1}</td>'
+                f'<td style="border:1px solid {primary_border};padding:7px 8px;text-align:left;font-weight:600;">{_esc(g["name"])}</td>'
+                f'<td style="border:1px solid {primary_border};padding:7px 8px;text-align:right;width:68px;font-weight:700;">{_esc(_fmt_qty(g["qty"]))}</td>'
+                f'<td style="border:1px solid {primary_border};padding:7px 8px;text-align:center;width:52px;color:{muted};">Pcs.</td>'
                 f'{rate_cells}'
                 f'</tr>'
             )
@@ -121,8 +129,8 @@ def render_pos_invoice_pngs(invoice, *, quantity_only: bool = False) -> list[byt
         rate_headers = (
             ''
             if quantity_only
-            else f'<th style="border:1px solid {PRIMARY_BORDER};padding:8px;text-align:right;width:82px;">Rate</th>'
-            f'<th style="border:1px solid {PRIMARY_BORDER};padding:8px;text-align:right;width:98px;">Amount</th>'
+            else f'<th style="border:1px solid {primary_border};padding:8px;text-align:right;width:82px;">Rate</th>'
+            f'<th style="border:1px solid {primary_border};padding:8px;text-align:right;width:98px;">Amount</th>'
         )
         title_badge = 'PENDING — QUANTITY ONLY' if quantity_only else ('REPAIR INVOICE' if is_repair else 'SALE INVOICE')
         repair_banner = (
@@ -134,25 +142,25 @@ def render_pos_invoice_pngs(invoice, *, quantity_only: bool = False) -> list[byt
         if show_totals:
             if quantity_only:
                 totals_block = (
-                    f'<div style="margin-top:auto;padding:14px 20px;background:{PRIMARY_PALE};border-top:2px solid {PRIMARY_BORDER};display:flex;justify-content:space-between;align-items:center;">'
-                    f'<div style="font-size:12px;font-weight:700;color:{SECONDARY};">Total Qty: {_esc(_fmt_qty(total_pcs))} Pcs.</div>'
+                    f'<div style="margin-top:auto;padding:14px 20px;background:{primary_pale};border-top:2px solid {primary_border};display:flex;justify-content:space-between;align-items:center;">'
+                    f'<div style="font-size:12px;font-weight:700;color:{secondary};">Total Qty: {_esc(_fmt_qty(total_pcs))} Pcs.</div>'
                     f'<div style="font-size:12px;font-weight:700;color:#b45309;">Rates Pending</div>'
                     f'</div>'
                 )
             else:
                 totals_block = (
-                    f'<div style="margin-top:auto;padding:14px 20px;background:{PRIMARY_PALE};border-top:2px solid {PRIMARY_BORDER};display:flex;justify-content:space-between;align-items:center;">'
-                    f'<div style="font-size:12px;font-weight:700;color:{SECONDARY};">Total Qty: {_esc(_fmt_qty(total_pcs))} Pcs.</div>'
-                    f'<div style="font-size:16px;font-weight:800;color:{SECONDARY};">Grand Total: {_esc(_fmt_inr(total_amt))}</div>'
+                    f'<div style="margin-top:auto;padding:14px 20px;background:{primary_pale};border-top:2px solid {primary_border};display:flex;justify-content:space-between;align-items:center;">'
+                    f'<div style="font-size:12px;font-weight:700;color:{secondary};">Total Qty: {_esc(_fmt_qty(total_pcs))} Pcs.</div>'
+                    f'<div style="font-size:16px;font-weight:800;color:{secondary};">Grand Total: {_esc(_fmt_inr(total_amt))}</div>'
                     f'</div>'
                 )
 
-        part_note = f'<div style="font-size:11px;color:{MUTED};margin-top:4px;">Page {part_idx} of {part_count}</div>' if part_count > 1 else ''
+        part_note = f'<div style="font-size:11px;color:{muted};margin-top:4px;">Page {part_idx} of {part_count}</div>' if part_count > 1 else ''
         doc = f"""<!doctype html>
 <html><head><meta charset="utf-8"><style>body{{margin:0;padding:0;background:#fff;font-family:Arial,Helvetica,sans-serif;}}</style></head>
 <body>
-  <div id="invoice-print-root" style="width:794px;min-height:1123px;margin:0 auto;background:#fff;color:{TEXT};font-size:12px;line-height:1.4;box-sizing:border-box;display:flex;flex-direction:column;border:3px solid {PRIMARY};">
-    <div style="background:{PRIMARY};padding:20px 28px;color:#fff;">
+  <div id="invoice-print-root" style="width:794px;min-height:1123px;margin:0 auto;background:#fff;color:{text};font-size:12px;line-height:1.4;box-sizing:border-box;display:flex;flex-direction:column;border:3px solid {primary};">
+    <div style="background:{primary};padding:20px 28px;color:#fff;">
       <table style="width:100%;border-collapse:collapse;color:#fff;">
         <tr>
           <td style="vertical-align:middle;">
@@ -168,28 +176,28 @@ def render_pos_invoice_pngs(invoice, *, quantity_only: bool = False) -> list[byt
       </table>
       {repair_banner}
     </div>
-    <table style="width:100%;border-collapse:collapse;table-layout:fixed;background:{PRIMARY_PALE};border-bottom:2px solid {PRIMARY_BORDER};font-size:12px;">
+    <table style="width:100%;border-collapse:collapse;table-layout:fixed;background:{primary_pale};border-bottom:2px solid {primary_border};font-size:12px;">
       <tr>
-        <td style="width:58%;vertical-align:top;padding:12px 20px;border-right:1px solid {PRIMARY_BORDER};">
-          <div style="font-size:11px;font-weight:700;color:{SECONDARY};text-transform:uppercase;margin-bottom:4px;">Bill To</div>
+        <td style="width:58%;vertical-align:top;padding:12px 20px;border-right:1px solid {primary_border};">
+          <div style="font-size:11px;font-weight:700;color:{secondary};text-transform:uppercase;margin-bottom:4px;">Bill To</div>
           <div style="font-size:15px;font-weight:800;text-transform:uppercase;">{_esc(cust_name)}</div>
-          {f'<div style="font-size:12px;color:{MUTED};margin-top:3px;">Store: {_esc(store_name)}</div>' if store_name else ''}
+          {f'<div style="font-size:12px;color:{muted};margin-top:3px;">Store: {_esc(store_name)}</div>' if store_name else ''}
           {part_note}
         </td>
         <td style="width:42%;vertical-align:top;padding:12px 20px;">
-          <div style="font-size:11px;color:{MUTED};font-weight:700;">Date: <span style="color:{TEXT};">{_esc(date_str)}</span></div>
-          <div style="font-size:11px;color:{MUTED};font-weight:700;margin-top:4px;">Type: <span style="color:{TEXT};">{_esc(str(invoice.invoice_type or '').upper())}</span></div>
+          <div style="font-size:11px;color:{muted};font-weight:700;">Date: <span style="color:{text};">{_esc(date_str)}</span></div>
+          <div style="font-size:11px;color:{muted};font-weight:700;margin-top:4px;">Type: <span style="color:{text};">{_esc(str(invoice.invoice_type or '').upper())}</span></div>
         </td>
       </tr>
     </table>
     <div style="padding:14px 20px;flex:1;">
       <table style="width:100%;border-collapse:collapse;font-size:12px;">
         <thead>
-          <tr style="background:{PRIMARY_PALE};color:{SECONDARY};font-weight:700;">
-            <th style="border:1px solid {PRIMARY_BORDER};padding:8px;text-align:center;width:42px;">Sr</th>
-            <th style="border:1px solid {PRIMARY_BORDER};padding:8px;text-align:left;">Item Description</th>
-            <th style="border:1px solid {PRIMARY_BORDER};padding:8px;text-align:right;width:68px;">Qty</th>
-            <th style="border:1px solid {PRIMARY_BORDER};padding:8px;text-align:center;width:52px;">Unit</th>
+          <tr style="background:{table_head};color:{secondary};font-weight:700;">
+            <th style="border:1px solid {primary_border};padding:8px;text-align:center;width:42px;">Sr</th>
+            <th style="border:1px solid {primary_border};padding:8px;text-align:left;">Item Description</th>
+            <th style="border:1px solid {primary_border};padding:8px;text-align:right;width:68px;">Qty</th>
+            <th style="border:1px solid {primary_border};padding:8px;text-align:center;width:52px;">Unit</th>
             {rate_headers}
           </tr>
         </thead>
