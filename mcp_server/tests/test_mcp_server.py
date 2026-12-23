@@ -192,6 +192,58 @@ class MCPServerToolTests(unittest.IsolatedAsyncioTestCase):
                 },
             )
 
+    async def test_add_expense_and_add_credit_payment_modes(self) -> None:
+        with self.assertRaises(ValueError):
+            await server.add_expense(expense_type="Tea", expense_amount=0, payment_mode="CASH")
+        with self.assertRaises(ValueError):
+            await server.add_expense(expense_type="Tea", expense_amount=50, payment_mode="CARD_INVALID")
+
+        with patch.object(server._client, "post", new=AsyncMock(return_value={"id": 11})) as mock_post:
+            res = await server.add_expense(
+                expense_type="Tea",
+                expense_amount=150.5,
+                payment_mode="upi",
+                expense_date="2026-12-23",
+            )
+            self.assertEqual(res["id"], 11)
+            mock_post.assert_awaited_once_with(
+                "/expenses/",
+                json_body={
+                    "expense_date": "2026-12-23",
+                    "expense_type": "Tea",
+                    "expense_amount": "150.50",
+                    "payment_choices_type": "ONLINE",
+                    "lender_name": "Manish Traders",
+                    "borrower_name": "",
+                },
+            )
+
+        with self.assertRaises(ValueError):
+            await server.add_credit_payment(payment_method="cash", amount=100)
+        with self.assertRaises(ValueError):
+            await server.add_credit_payment(credit_customer_id=5, payment_method="mixed", cash_amount=0, upi_amount=0)
+
+        with patch.object(server._client, "post", new=AsyncMock(return_value={"id": 22})) as mock_post:
+            res = await server.add_credit_payment(
+                credit_customer_id=5,
+                payment_method="mixed",
+                cash_amount=500,
+                upi_amount=250,
+                notes="Part cash part UPI",
+            )
+            self.assertEqual(res["id"], 22)
+            mock_post.assert_awaited_once_with(
+                "/credit/payments/",
+                json_body={
+                    "payment_method": "mixed",
+                    "credit_customer_id": 5,
+                    "cash_amount": "500.00",
+                    "upi_amount": "250.00",
+                    "amount": "750.00",
+                    "notes": "Part cash part UPI",
+                },
+            )
+
 
 class MCPServerHTTPTests(unittest.TestCase):
     def test_health_and_bearer_auth_and_streamable_http_initialize(self) -> None:

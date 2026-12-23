@@ -6,6 +6,7 @@ Streamable HTTP / SSE (OpenAI ChatGPT Connectors/API, remote Gemini MCP).
 
 from __future__ import annotations
 
+from datetime import date
 import asyncio
 import hmac
 import json
@@ -643,6 +644,98 @@ async def create_draft_purchase(
 
 
 @mcp.tool(annotations=WRITE_NON_DESTRUCTIVE)
+async def add_expense(
+    expense_type: str,
+    expense_amount: float,
+    payment_mode: str = "CASH",
+    expense_date: str = "",
+    lender_name: str = "Manish Traders",
+    borrower_name: str = "",
+) -> Any:
+    """Record a new expense with payment mode (`CASH` or `ONLINE`).
+
+    Args:
+        expense_type: Category/description of expense (e.g. 'Tea', 'Transport', 'Rent').
+        expense_amount: Positive amount.
+        payment_mode: Payment mode: 'CASH' or 'ONLINE' (also accepts 'upi'/'online'/'bank').
+        expense_date: Date in YYYY-MM-DD format (defaults to today).
+        lender_name: Payer/lender name (default 'Manish Traders').
+        borrower_name: Optional payee/borrower name.
+    """
+    if expense_amount <= 0:
+        raise ValueError("expense_amount must be greater than 0.")
+    mode_norm = payment_mode.strip().upper()
+    if mode_norm in {"UPI", "BANK", "ONLINE", "NEFT", "IMPS", "CARD"}:
+        mode_norm = "ONLINE"
+    elif mode_norm != "CASH":
+        raise ValueError("payment_mode must be 'CASH' or 'ONLINE'.")
+
+    payload: dict[str, Any] = {
+        "expense_date": expense_date.strip() or date.today().isoformat(),
+        "expense_type": expense_type.strip(),
+        "expense_amount": f"{expense_amount:.2f}",
+        "payment_choices_type": mode_norm,
+        "lender_name": lender_name.strip() or "Manish Traders",
+        "borrower_name": borrower_name.strip(),
+    }
+    return await _client.post("/expenses/", json_body=payload)
+
+
+@mcp.tool(annotations=WRITE_NON_DESTRUCTIVE)
+async def add_credit_payment(
+    payment_method: str,
+    credit_customer_id: int | None = None,
+    parties_customer_id: int | None = None,
+    amount: float | None = None,
+    cash_amount: float | None = None,
+    upi_amount: float | None = None,
+    notes: str = "",
+    paid_at: str = "",
+) -> Any:
+    """Record a payment received from a credit customer with payment mode (`cash`, `upi`, or `mixed`).
+
+    Provide either `credit_customer_id` or `parties_customer_id`.
+    - For `cash` or `upi`: provide `amount` (> 0).
+    - For `mixed`: provide `cash_amount` and `upi_amount` (total > 0).
+    """
+    if credit_customer_id is None and parties_customer_id is None:
+        raise ValueError("Provide either credit_customer_id or parties_customer_id.")
+
+    method = payment_method.strip().lower()
+    if method == "online":
+        method = "upi"
+    if method not in {"cash", "upi", "mixed"}:
+        raise ValueError("payment_method must be 'cash', 'upi', or 'mixed'.")
+
+    payload: dict[str, Any] = {"payment_method": method}
+    if credit_customer_id is not None:
+        payload["credit_customer_id"] = credit_customer_id
+    if parties_customer_id is not None:
+        payload["parties_customer_id"] = parties_customer_id
+
+    if method == "mixed":
+        cash_val = float(cash_amount or 0)
+        upi_val = float(upi_amount or 0)
+        if cash_val < 0 or upi_val < 0 or (cash_val + upi_val) <= 0:
+            raise ValueError("For mixed payment, provide non-negative cash_amount and upi_amount summing > 0.")
+        payload["cash_amount"] = f"{cash_val:.2f}"
+        payload["upi_amount"] = f"{upi_val:.2f}"
+        payload["amount"] = f"{(cash_val + upi_val):.2f}"
+    else:
+        amt = float(amount if amount is not None else (cash_amount if method == "cash" else upi_amount) or 0)
+        if amt <= 0:
+            raise ValueError("amount must be greater than 0.")
+        payload["amount"] = f"{amt:.2f}"
+
+    if notes:
+        payload["notes"] = notes
+    if paid_at:
+        payload["paid_at"] = paid_at
+
+    return await _client.post("/credit/payments/", json_body=payload)
+
+
+@mcp.tool(annotations=WRITE_NON_DESTRUCTIVE)
 async def call_api(
     endpoint: str,
     method: str = "",
@@ -769,6 +862,8 @@ def _configure_tool_mode() -> None:
             "list_apis",
             "read_api_batch",
             "create_draft_purchase",
+            "add_expense",
+            "add_credit_payment",
             "call_api",
             "execute_api_batch",
         }
