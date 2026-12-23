@@ -135,6 +135,7 @@ export default function WhatsAppGroupsModal({
   const [quickLinkValue, setQuickLinkValue] = useState('');
   const [renamingGroupId, setRenamingGroupId] = useState<number | null>(null);
   const [renameValue, setRenameValue] = useState('');
+  const [deletingGroup, setDeletingGroup] = useState<any | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [verifyingId, setVerifyingId] = useState<number | null>(null);
   const [editingPurposes, setEditingPurposes] = useState(false);
@@ -509,6 +510,35 @@ export default function WhatsAppGroupsModal({
       toast(d?.detail || d?.name?.[0] || err?.message || 'Failed to rename group', 'error');
     },
   });
+
+  const deleteGroupMutation = useMutation({
+    mutationFn: async (groupId: number) => {
+      await wabaApi.groups.delete(groupId);
+      return groupId;
+    },
+    onSuccess: async (deletedId: number) => {
+      if (String(deletedId) === selectedGroupId) {
+        setSelectedGroupId('');
+        setAttachInviteLink('');
+      }
+      setDeletingGroup(null);
+      await refreshCustomerAndGroups();
+      toast('WhatsApp group deleted', 'success');
+    },
+    onError: (err: any) => {
+      const d = err?.response?.data;
+      toast(d?.detail || err?.message || 'Failed to delete group', 'error');
+    },
+  });
+
+  const { data: deletingAffectedData, isLoading: loadingAffected } = useQuery({
+    queryKey: ['waba-group-affected', deletingGroup?.id],
+    queryFn: async () => (await wabaApi.customerLinks.list({ waba_group_id: deletingGroup.id })).data,
+    enabled: Boolean(deletingGroup?.id),
+    staleTime: 0,
+    gcTime: 0,
+  });
+  const deletingAffectedLinks: any[] = deletingAffectedData?.results || [];
 
   const createAndLinkMutation = useMutation({
     mutationFn: async () => {
@@ -1358,18 +1388,31 @@ export default function WhatsAppGroupsModal({
                             </div>
                             <div className="flex items-center gap-1 flex-shrink-0">
                               {!isRenamingThis && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setRenamingGroupId(g.id);
-                                    setRenameValue(g.name || '');
-                                  }}
-                                  className="p-1 rounded text-gray-400 hover:text-[#008069] hover:bg-gray-100 transition-colors"
-                                  title="Edit group name"
-                                >
-                                  <Edit3 className="h-3.5 w-3.5" />
-                                </button>
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setRenamingGroupId(g.id);
+                                      setRenameValue(g.name || '');
+                                    }}
+                                    className="p-1 rounded text-gray-400 hover:text-[#008069] hover:bg-gray-100 transition-colors"
+                                    title="Edit group name"
+                                  >
+                                    <Edit3 className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setDeletingGroup(g);
+                                    }}
+                                    className="p-1 rounded text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors"
+                                    title="Delete group permanently"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </>
                               )}
                               {isSelected && (
                                 <span className="inline-flex items-center gap-1 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-semibold text-[#075E54] border border-[#9AE6B4] flex-shrink-0">
@@ -1713,6 +1756,128 @@ export default function WhatsAppGroupsModal({
           </div>
         </div>
       </div>
+
+      {deletingGroup && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4"
+          onClick={() => !deleteGroupMutation.isPending && setDeletingGroup(null)}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl bg-white shadow-2xl border border-red-200 overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-red-50 border-b border-red-100 px-5 py-3.5 flex items-center justify-between">
+              <div className="flex items-center gap-2 text-red-900">
+                <AlertTriangle className="h-5 w-5 text-red-600 flex-shrink-0" />
+                <div>
+                  <h3 className="text-sm font-bold">Delete WhatsApp Group?</h3>
+                  <p className="text-xs text-red-700">
+                    Review everything affected before permanently deleting.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={deleteGroupMutation.isPending}
+                onClick={() => setDeletingGroup(null)}
+                className="p-1 rounded-lg text-red-600 hover:bg-red-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs">
+              <div className="rounded-xl bg-gray-50 border border-gray-200 p-3 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-bold text-sm text-gray-900">{deletingGroup.name}</span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold border ${tagBadgeClass(deletingGroup.tag)}`}
+                  >
+                    {tagLabel(deletingGroup.tag)}
+                  </span>
+                </div>
+                {deletingGroup.group_link && (
+                  <p className="text-[11px] text-gray-500 break-all">{deletingGroup.group_link}</p>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="font-semibold text-gray-800 flex items-center justify-between">
+                  <span>Affected Customer Links</span>
+                  {!loadingAffected && (
+                    <span className="rounded-full bg-red-100 text-red-800 px-2 py-0.5 text-[10px] font-bold">
+                      {deletingAffectedLinks.length} link(s)
+                    </span>
+                  )}
+                </div>
+
+                {loadingAffected ? (
+                  <p className="text-gray-500 py-2">Checking affected customers…</p>
+                ) : deletingAffectedLinks.length === 0 ? (
+                  <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2 text-emerald-800">
+                    No customers are currently linked to this group. Safe to delete.
+                  </div>
+                ) : (
+                  <div className="max-h-44 overflow-y-auto rounded-lg border border-red-200 divide-y divide-red-100 bg-red-50/30">
+                    {deletingAffectedLinks.map((lnk: any) => (
+                      <div key={lnk.id} className="px-3 py-2 flex items-center justify-between gap-2">
+                        <span className="font-medium text-gray-900 truncate">
+                          {lnk.customer_name || `Customer #${lnk.customer}`}
+                        </span>
+                        <div className="flex items-center gap-1.5 flex-shrink-0">
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold border ${tagBadgeClass(lnk.tag)}`}
+                          >
+                            {tagLabel(lnk.tag)}
+                          </span>
+                          {lnk.is_active === false && (
+                            <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[10px] text-gray-600">
+                              Paused
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {(deletingGroup.category_names?.length > 0 || deletingGroup.brand_names?.length > 0) && (
+                <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-amber-900">
+                  <strong>Affected 10 AM Stock Sync:</strong>{' '}
+                  {[...(deletingGroup.category_names || []), ...(deletingGroup.brand_names || [])].join(', ')}
+                </div>
+              )}
+
+              <p className="text-[11px] text-gray-500">
+                Deleting this group permanently removes it and stops all automated messages to its linked
+                customers. Past dispatch history logs are kept.
+              </p>
+
+              <div className="flex justify-end gap-2 pt-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={deleteGroupMutation.isPending}
+                  onClick={() => setDeletingGroup(null)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="!bg-red-600 hover:!bg-red-700 !text-white"
+                  disabled={deleteGroupMutation.isPending || loadingAffected}
+                  onClick={() => deleteGroupMutation.mutate(deletingGroup.id)}
+                >
+                  {deleteGroupMutation.isPending ? 'Deleting…' : 'Delete Group Permanently'}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
