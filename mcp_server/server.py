@@ -445,6 +445,85 @@ async def list_waba_dispatch_logs(limit: int = 20) -> Any:
     return await _client.get("/waba/logs/", params={"limit": limit})
 
 
+@mcp.tool(annotations=READ_ONLY)
+async def get_whatsapp_overview(log_limit: int = 15) -> dict[str, Any]:
+    """Get all linked WhatsApp (WABA) groups, customer-group bindings, routing config, and recent logs.
+
+    Use this to see how many WhatsApp groups exist, which customers are linked to which
+    groups/tags, and how invoice/ledger photos are dispatched to groups.
+    """
+    groups_res, links_res, cfg_res, logs_res = await asyncio.gather(
+        _client.get("/waba/groups/"),
+        _client.get("/waba/customer-groups/"),
+        _client.get("/waba/config/"),
+        _client.get("/waba/logs/", params={"limit": _cap_limit(log_limit)}),
+        return_exceptions=True,
+    )
+
+    def _unwrap(val: Any) -> Any:
+        return {"error": str(val)} if isinstance(val, Exception) else val
+
+    groups_data = _unwrap(groups_res)
+    if isinstance(groups_data, list):
+        group_count = len(groups_data)
+    elif isinstance(groups_data, dict) and isinstance(groups_data.get("results"), list):
+        group_count = groups_data.get("_total_items", len(groups_data["results"]))
+    else:
+        group_count = None
+
+    return {
+        "group_count": group_count,
+        "groups": groups_data,
+        "customer_group_links": _unwrap(links_res),
+        "config": _unwrap(cfg_res),
+        "recent_logs": _unwrap(logs_res),
+        "photo_dispatch_flows": {
+            "pos_invoice": "POST /waba/invoices/<invoice_id>/auto-dispatch/ (renders POS/Repair PNG via Playwright and sends to credit_invoice or mt_group)",
+            "credit_invoice": "POST /waba/credit-invoices/<invoice_id>/send-to-group/ (sends stored UI Photo PNGs to linked WABAGroup or waba_group_id)",
+            "credit_ledger": "POST /waba/payments/send-to-bills-group/ (renders Credit Ledger PNG and sends to customer's linked bills/credit group)",
+        },
+    }
+
+
+@mcp.tool(annotations=WRITE_NON_DESTRUCTIVE)
+async def send_whatsapp_photo(
+    target_type: str,
+    target_id: int,
+    waba_group_id: int | None = None,
+    dry_run: bool = False,
+    force: bool = True,
+) -> Any:
+    """Send an invoice or credit-ledger photo to the linked WhatsApp (WABA) group.
+
+    Args:
+        target_type: One of 'pos_invoice', 'credit_invoice', or 'credit_ledger'.
+        target_id: Invoice ID (for pos_invoice/credit_invoice) or Credit Customer ID (for credit_ledger).
+        waba_group_id: Optional explicit WABA group ID (used by credit_invoice).
+        dry_run: If true, previews without actually sending on WhatsApp.
+        force: Re-send even if previously dispatched.
+    """
+    kind = target_type.strip().lower()
+    if kind == "pos_invoice":
+        return await _client.post(
+            f"/waba/invoices/{target_id}/auto-dispatch/",
+            json_body={"dry_run": dry_run, "force": force},
+        )
+    if kind == "credit_invoice":
+        body: dict[str, Any] = {"dry_run": dry_run, "force": force}
+        if waba_group_id is not None:
+            body["waba_group_id"] = waba_group_id
+        return await _client.post(
+            f"/waba/credit-invoices/{target_id}/send-to-group/",
+            json_body=body,
+        )
+    if kind == "credit_ledger":
+        return await _client.post(
+            "/waba/payments/send-to-bills-group/",
+            json_body={"credit_customer_id": target_id, "dry_run": dry_run},
+        )
+    raise ValueError("target_type must be 'pos_invoice', 'credit_invoice', or 'credit_ledger'.")
+
+
 # ---------------------------------------------------------------------------
 # Code Mode & Universal API Catalog tools
 # ---------------------------------------------------------------------------
@@ -868,6 +947,8 @@ def _configure_tool_mode() -> None:
             "fetch",
             "list_apis",
             "read_api_batch",
+            "get_whatsapp_overview",
+            "send_whatsapp_photo",
             "create_draft_purchase",
             "add_expense",
             "add_credit_payment",
