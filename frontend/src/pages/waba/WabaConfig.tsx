@@ -176,16 +176,42 @@ export default function WabaConfig() {
       .map(([k, v]) => ({ value: k, label: String(v.label) })),
   ];
 
-  const ROUTING_CATEGORIES = [
-    { key: 'invoice', label: purposeOptionsMap.credit_invoice?.label || 'Credit / POS / Repair Invoices' },
-    { key: 'ledger', label: purposeOptionsMap.ledger?.label || 'Credit Ledger Statements' },
-    { key: 'mt_group', label: purposeOptionsMap.mt_group?.label || 'Pending Bills & Replacement (MT Group)' },
-    { key: 'attendance', label: purposeOptionsMap.attendance_checkin?.label || 'Attendance Check-In / Out' },
-    { key: 'salary', label: purposeOptionsMap.salary?.label || 'Staff Cash / UPI / Salary' },
-    { key: 'reminder', label: purposeOptionsMap.payment_reminder?.label || 'Payment Reminders' },
-    { key: 'stock', label: purposeOptionsMap.stock_update?.label || '10 AM Stock Broadcasts' },
-  ];
   const routingTagsObj = rules.routing_tags || {};
+  const DEFAULT_ROUTING_CATEGORY_LABELS: Record<string, { purposeKey?: string; fallback: string }> = {
+    invoice: { purposeKey: 'credit_invoice', fallback: 'Credit / POS / Repair Invoices' },
+    ledger: { purposeKey: 'ledger', fallback: 'Credit Ledger Statements' },
+    mt_group: { purposeKey: 'mt_group', fallback: 'Pending Bills & Replacement (MT Group)' },
+    attendance: { purposeKey: 'attendance_checkin', fallback: 'Attendance Check-In / Out' },
+    salary: { purposeKey: 'salary', fallback: 'Staff Cash / UPI / Salary' },
+    reminder: { purposeKey: 'payment_reminder', fallback: 'Payment Reminders' },
+    stock: { purposeKey: 'stock_update', fallback: '10 AM Stock Broadcasts' },
+  };
+  const BUILTIN_PURPOSE_KEYS = new Set([
+    'credit_invoice',
+    'ledger',
+    'mt_group',
+    'salary',
+    'attendance_checkin',
+    'payment_reminder',
+    'stock_update',
+    'general',
+  ]);
+  const dynamicCategoryKeys = Array.from(
+    new Set([
+      ...Object.keys(DEFAULT_ROUTING_CATEGORY_LABELS),
+      ...Object.keys(routingTagsObj),
+      ...Object.keys(purposeOptionsMap).filter((k) => !BUILTIN_PURPOSE_KEYS.has(k)),
+    ]),
+  );
+  const ROUTING_CATEGORIES = dynamicCategoryKeys.map((key) => {
+    const meta = DEFAULT_ROUTING_CATEGORY_LABELS[key];
+    const label =
+      (meta?.purposeKey && purposeOptionsMap[meta.purposeKey]?.label) ||
+      purposeOptionsMap[key]?.label ||
+      meta?.fallback ||
+      key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+    return { key, label };
+  });
   const getRoutingTagText = (catKey: string) => {
     if (routingTagsDraft && catKey in routingTagsDraft) return routingTagsDraft[catKey];
     const val = routingTagsObj[catKey];

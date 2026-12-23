@@ -216,45 +216,93 @@ export default function WhatsAppGroupsModal({
     if (activeLinks.length < 2) return [];
 
     const rt = wabaConfigData?.rules?.routing_tags || {};
-    const toSet = (key: string, fallback: string[]) => {
-      const val = rt[key];
-      if (Array.isArray(val)) return new Set(val.map((s: any) => String(s).trim().toLowerCase()).filter(Boolean));
-      return new Set(fallback);
+    const DEFAULT_ROUTING_TAGS: Record<string, string[]> = {
+      attendance: ['attendance', 'checkin', 'check_in', 'attendance_checkin', 'mt_attendance', 'mt_group'],
+      invoice: ['credit_invoice', 'invoice', 'bill', 'billing'],
+      ledger: ['ledger'],
+      salary: ['salary'],
+      reminder: ['payment_reminder', 'reminder', 'collection', 'payment'],
     };
+    const CATEGORY_META: Record<
+      string,
+      {
+        name: string;
+        purposeKey?: string;
+        flagField?: 'notify_on_checkin' | 'notify_on_invoice' | 'notify_on_reminder';
+        flagLabel?: string;
+      }
+    > = {
+      attendance: {
+        name: 'Attendance Check-In / Out',
+        purposeKey: 'attendance_checkin',
+        flagField: 'notify_on_checkin',
+        flagLabel: 'Attendance alert',
+      },
+      invoice: {
+        name: 'Invoices & Bills',
+        purposeKey: 'credit_invoice',
+        flagField: 'notify_on_invoice',
+        flagLabel: 'Bills & Invoices alert',
+      },
+      ledger: { name: 'Credit Ledger', purposeKey: 'ledger' },
+      mt_group: { name: 'Pending Bills & Replacement (MT Group)', purposeKey: 'mt_group' },
+      salary: { name: 'Staff Cash / UPI / Salary', purposeKey: 'salary' },
+      reminder: {
+        name: 'Payment Reminders',
+        purposeKey: 'payment_reminder',
+        flagField: 'notify_on_reminder',
+        flagLabel: 'Reminders alert',
+      },
+      stock: { name: '10 AM Stock Broadcasts', purposeKey: 'stock_update' },
+    };
+
+    const formatKeyName = (key: string) =>
+      key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 
     const categories: Array<{
       name: string;
       tags: Set<string>;
       flagField?: 'notify_on_checkin' | 'notify_on_invoice' | 'notify_on_reminder';
       flagLabel?: string;
-    }> = [
-      {
-        name: 'Attendance Check-In / Out',
-        tags: toSet('attendance', ['attendance', 'checkin', 'check_in', 'attendance_checkin', 'mt_attendance', 'mt_group']),
-        flagField: 'notify_on_checkin',
-        flagLabel: 'Attendance alert',
-      },
-      {
-        name: 'Invoices & Bills',
-        tags: toSet('invoice', ['credit_invoice', 'invoice', 'bill', 'billing']),
-        flagField: 'notify_on_invoice',
-        flagLabel: 'Bills & Invoices alert',
-      },
-      {
-        name: 'Credit Ledger',
-        tags: toSet('ledger', ['ledger']),
-      },
-      {
-        name: 'Staff Cash / UPI / Salary',
-        tags: toSet('salary', ['salary']),
-      },
-      {
-        name: 'Payment Reminders',
-        tags: toSet('reminder', ['payment_reminder', 'reminder', 'collection', 'payment']),
-        flagField: 'notify_on_reminder',
-        flagLabel: 'Reminders alert',
-      },
-    ];
+    }> = [];
+    const coveredTags = new Set<string>();
+
+    const allCategoryKeys = Array.from(
+      new Set([...Object.keys(DEFAULT_ROUTING_TAGS), ...Object.keys(rt)]),
+    );
+
+    for (const key of allCategoryKeys) {
+      const rawTags = Array.isArray(rt[key]) ? rt[key] : DEFAULT_ROUTING_TAGS[key] || [];
+      const tagSet = new Set(
+        rawTags.map((s: any) => String(s).trim().toLowerCase()).filter(Boolean),
+      );
+      if (tagSet.size === 0) continue;
+      tagSet.forEach((t) => coveredTags.add(t));
+
+      const meta = CATEGORY_META[key];
+      const customPurposeLabel = meta?.purposeKey
+        ? tagOptions.find((t) => t.value === meta.purposeKey)?.label
+        : tagOptions.find((t) => t.value === key)?.label;
+      const name = customPurposeLabel || meta?.name || formatKeyName(key);
+
+      categories.push({
+        name,
+        tags: tagSet,
+        flagField: meta?.flagField,
+        flagLabel: meta?.flagLabel,
+      });
+    }
+
+    // Also include any custom/uncovered active link tags dynamically
+    for (const lnk of activeLinks) {
+      const tagLower = String(lnk.tag || '').trim().toLowerCase();
+      if (!tagLower || tagLower === 'general' || coveredTags.has(tagLower)) continue;
+      coveredTags.add(tagLower);
+      categories.push({
+        name: tagLabel(lnk.tag),
+        tags: new Set([tagLower]),
+      });
+    }
 
     const warnings: Array<{ category: string; targets: string[]; reason: string }> = [];
     for (const cat of categories) {
