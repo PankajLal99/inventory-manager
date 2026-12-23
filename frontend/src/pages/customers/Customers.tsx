@@ -92,6 +92,9 @@ export default function Customers() {
       const response = await customersApi.groups.list();
       return response.data;
     },
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnMount: 'always',
     retry: false,
   });
 
@@ -115,11 +118,10 @@ export default function Customers() {
       const response = await customersApi.list(params);
       return response.data;
     },
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnMount: 'always',
     retry: false,
-    placeholderData: (previousData, previousQuery) =>
-      previousQuery?.queryKey[3] === statusFilter && previousQuery?.queryKey[4] === customerGroupFilter
-        ? previousData
-        : undefined,
   });
 
   const filteredCustomers = useMemo(

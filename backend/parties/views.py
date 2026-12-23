@@ -160,23 +160,8 @@ def customer_list_create(request):
         is_active = (request.query_params.get('is_active') or '').strip().lower()
         if is_active not in {'', 'true', 'false'}:
             return Response({'is_active': ['Must be true or false.']}, status=status.HTTP_400_BAD_REQUEST)
-        
-        # Try cache first
-        from backend.core.model_cache import get_customer_list_cache_key, CUSTOMER_LIST_CACHE_TTL
-        filters = (
-            search or '', customer_group or '', exclude_group or '',
-            (exclude_group_name or '').strip().lower(), emoji_filter, is_active,
-            (exact_name or '').strip(), exclude_repair_and_ungrouped, limit_param,
-        )
-        filter_hash = sha256(json.dumps(filters, ensure_ascii=True).encode()).hexdigest()
-        cache_key = f"{get_customer_list_cache_key()}_filters_{filter_hash}"
-        cached_data = cache.get(cache_key)
-        if cached_data:
-            response = Response(cached_data)
-            _set_no_cache_headers(response)
-            return response
-        
-        # Cache miss - fetch from database
+
+        # Always fetch fresh customer list from database (no server-side cache)
         # Optimize with select_related / prefetch_related to prevent N+1 queries
         queryset = (
             Customer.objects.select_related('customer_group', 'salary_book_employee')
@@ -217,12 +202,7 @@ def customer_list_create(request):
         else:
             queryset = queryset[:100]  # Limit results for search performance
         serializer = CustomerSerializer(queryset, many=True)
-        response_data = serializer.data
-        
-        # Cache the result
-        cache.set(cache_key, response_data, CUSTOMER_LIST_CACHE_TTL)
-        
-        response = Response(response_data)
+        response = Response(serializer.data)
         _set_no_cache_headers(response)
         return response
     else:
@@ -243,20 +223,10 @@ def customer_detail(request, pk):
     customer = get_object_or_404(Customer, pk=pk)
     
     if request.method == 'GET':
-        # Try cache first
-        from backend.core.model_cache import get_cached_customer, cache_customer_data
-        cached_data = get_cached_customer(pk)
-        if cached_data:
-            return Response(cached_data)
-        
-        # Cache miss - fetch from database
         serializer = CustomerSerializer(customer)
-        response_data = serializer.data
-        
-        # Cache the result
-        cache_customer_data(customer)
-        
-        return Response(response_data)
+        response = Response(serializer.data)
+        _set_no_cache_headers(response)
+        return response
     elif request.method == 'PUT':
         sync_raw = request.data.get('sync_to_credit_ledger', True)
         sync_to_credit = (
