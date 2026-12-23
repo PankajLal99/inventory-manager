@@ -298,6 +298,38 @@ class ProductListStockFromPurchaseTests(TransactionTestCase):
         self.assertEqual(len(shown), 1)
         self.assertEqual(shown[0]['shop_barcode_count'], 0.0)
 
+    def test_supplier_breakdown_caps_tracked_shop_qty_to_actual_available_barcodes(self):
+        """For tracked products with barcodes, shop_barcode_count cannot exceed actual new+returned barcodes."""
+        supp_new = TestDataFactory.create_supplier(name="APES")
+        supp_old = TestDataFactory.create_supplier(name="BBK")
+        p_new = TestDataFactory.create_purchase(user=self.user, supplier=supp_new, status='finalized')
+        item_new = TestDataFactory.create_purchase_item(
+            purchase=p_new, product=self.product,
+            quantity=Decimal('20'), shop_quantity=Decimal('20'), warehouse_quantity=Decimal('0')
+        )
+        p_old = TestDataFactory.create_purchase(user=self.user, supplier=supp_old, status='finalized')
+        TestDataFactory.create_purchase_item(
+            purchase=p_old, product=self.product,
+            quantity=Decimal('50'), shop_quantity=Decimal('50'), warehouse_quantity=Decimal('0')
+        )
+        # Only 3 new barcodes remain on item_new; the rest were sold/removed without sold barcode rows.
+        for i in range(3):
+            b = TestDataFactory.create_barcode(
+                product=self.product,
+                barcode=f"BC-CAP-{i}-{TestDataFactory.random_string(4)}",
+                tag='new',
+                purchase_item=item_new,
+            )
+            b.purchase = p_new
+            b.save()
+
+        hidden = _get_supplier_breakdown_for_product(self.product, exclude_fully_zero_rows=True)
+        self.assertEqual(len(hidden), 1)
+        self.assertEqual(hidden[0]['supplier'], 'APES')
+        self.assertEqual(hidden[0]['shop_barcode_count'], 3.0)
+        detail = ProductSerializer(self.product).data
+        self.assertEqual(detail['shop_stock'], 3)
+
     def test_product_serializer_shop_warehouse_tie_to_breakdown(self):
         """ProductSerializer (detail) shop_stock and warehouse_stock equal sum of breakdown columns."""
         supp_a = TestDataFactory.create_supplier(name="SupplierA")

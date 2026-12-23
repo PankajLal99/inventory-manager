@@ -509,7 +509,54 @@ def _get_supplier_breakdown_for_product(obj, exclude_fully_zero_rows=False):
             whse_available -= take_whse
             unlinked_used -= take_whse
 
-        computed_by_item_id[item.id] = (whse_allocated, shop_allocated, shop_available, whse_available)
+        computed_by_item_id[item.id] = [whse_allocated, shop_allocated, shop_available, whse_available]
+
+    # For tracked inventory with barcode records, total shop_available cannot exceed
+    # actual available (new + returned) barcodes. Attribute remaining new/returned barcodes
+    # to their purchase_item (then purchase, then newest-first) so sold-out batches drop to 0.
+    if obj.track_inventory:
+        prefetched = getattr(obj, '_prefetched_objects_cache', {}).get('barcodes')
+        if prefetched is not None:
+            nr_pairs = [
+                (b.purchase_item_id, b.purchase_id)
+                for b in prefetched
+                if b.tag in ('new', 'returned')
+            ]
+            has_any_barcodes = bool(prefetched) or obj.barcodes.exists()
+        else:
+            nr_pairs = list(
+                obj.barcodes.filter(tag__in=['new', 'returned']).values_list('purchase_item_id', 'purchase_id')
+            )
+            has_any_barcodes = bool(nr_pairs) or obj.barcodes.exists()
+
+        if has_any_barcodes:
+            total_nr = float(len(nr_pairs))
+            total_shop_avail = sum(vals[2] for vals in computed_by_item_id.values())
+            if total_shop_avail > total_nr:
+                nr_per_item = {}
+                nr_by_purchase = {}
+                unlinked_nr = 0.0
+                for pi_id, p_id in nr_pairs:
+                    if pi_id is not None:
+                        nr_per_item[pi_id] = nr_per_item.get(pi_id, 0.0) + 1.0
+                    elif p_id is not None:
+                        nr_by_purchase[p_id] = nr_by_purchase.get(p_id, 0.0) + 1.0
+                    else:
+                        unlinked_nr += 1.0
+
+                for item in items:
+                    vals = computed_by_item_id[item.id]
+                    cur_shop = vals[2]
+                    allowed = min(cur_shop, nr_per_item.get(item.id, 0.0))
+                    if allowed < cur_shop and item.purchase_id and nr_by_purchase.get(item.purchase_id, 0.0) > 0:
+                        take_p = min(cur_shop - allowed, nr_by_purchase[item.purchase_id])
+                        allowed += take_p
+                        nr_by_purchase[item.purchase_id] -= take_p
+                    if allowed < cur_shop and unlinked_nr > 0:
+                        take_u = min(cur_shop - allowed, unlinked_nr)
+                        allowed += take_u
+                        unlinked_nr -= take_u
+                    vals[2] = allowed
 
     breakdown = []
     for item in items:
