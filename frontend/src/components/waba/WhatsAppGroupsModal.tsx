@@ -358,12 +358,19 @@ export default function WhatsAppGroupsModal({
   const matchedNewLinkGroup = useMemo(() => {
     const code = extractInviteCode(newGroup.group_link);
     if (!code || code.length < 6) return null;
-    return (
-      wabaGroupsList.find(
-        (g: any) => String(g.group_link || '').toLowerCase().includes(code.toLowerCase()),
-      ) || null
+    const matches = wabaGroupsList.filter((g: any) =>
+      String(g.group_link || '').toLowerCase().includes(code.toLowerCase()),
     );
-  }, [wabaGroupsList, newGroup.group_link]);
+    if (matches.length === 0) return null;
+    const typedName = newGroup.name.trim().toLowerCase();
+    if (typedName) {
+      const nameMatch = matches.find(
+        (g: any) => String(g.name || '').trim().toLowerCase() === typedName,
+      );
+      if (nameMatch) return nameMatch;
+    }
+    return matches[0];
+  }, [wabaGroupsList, newGroup.group_link, newGroup.name]);
 
   const refreshCustomerAndGroups = async () => {
     await queryClient.invalidateQueries({ queryKey: ['waba-groups'] });
@@ -456,30 +463,7 @@ export default function WhatsAppGroupsModal({
       const nextTag = editForm.tag;
       if (!nextName) throw new Error('Group name is required');
 
-      const linkCode = extractInviteCode(nextLink);
-      const matchingOtherGroup = nextLink
-        ? wabaGroupsList.find(
-            (g: any) =>
-              g.id !== lnk.waba_group_id &&
-              linkCode &&
-              String(g.group_link || '').toLowerCase().includes(linkCode.toLowerCase()),
-          )
-        : null;
-
-      if (matchingOtherGroup) {
-        await wabaApi.customerLinks.delete(lnk.id);
-        await wabaApi.customerLinks.upsert({
-          customer_id: customer.id,
-          waba_group_id: matchingOtherGroup.id,
-          tag: nextTag,
-          notify_on_checkin: lnk.notify_on_checkin,
-          notify_on_invoice: lnk.notify_on_invoice,
-          notify_on_reminder: lnk.notify_on_reminder,
-        });
-        return;
-      }
-
-      // Update current group details in place
+      // Update current group details in place (never silently swap to another group)
       await wabaApi.groups.update(lnk.waba_group_id, {
         name: nextName,
         group_link: nextLink,
