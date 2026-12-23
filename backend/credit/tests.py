@@ -668,3 +668,18 @@ class WholesalePosCreditInvoiceSyncTests(TestCase):
         cc.refresh_from_db()
         self.assertEqual(cc.balance, Decimal('0.00'))
         self.assertFalse(CreditLedgerEntry.objects.filter(source_pos_invoice=old_inv).exists())
+
+    def test_autolink_credit_customers_matches_exact_and_spelling(self):
+        from django.core.management import call_command
+
+        cc_exact = CreditCustomer.objects.create(name='RATHORE SHAMPUR ❤️', phone=None, linked_customer=None)
+        pos_exact = Customer.objects.create(name='RATHORE  SHAMPUR', phone='9876505555')
+
+        cc_spell = CreditCustomer.objects.create(name='VICKY SHUJALPUR ❤️', phone=None, linked_customer=None)
+        pos_spell = Customer.objects.create(name='VICKY SUJALPUR', phone='9876506666')
+
+        call_command('autolink_credit_customers')
+        cc_exact.refresh_from_db()
+        cc_spell.refresh_from_db()
+        self.assertEqual(cc_exact.linked_customer_id, pos_exact.id)
+        self.assertEqual(cc_spell.linked_customer_id, pos_spell.id)
