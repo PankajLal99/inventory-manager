@@ -632,3 +632,39 @@ class WholesalePosCreditInvoiceSyncTests(TestCase):
         from backend.credit.ledger_sync import sync_wholesale_pos_credit_invoice
         inv.delete()
         self.assertFalse(CreditLedgerEntry.objects.filter(source_pos_invoice_id=inv.id).exists())
+
+    def test_pre_start_date_wholesale_invoice_is_not_synced_and_is_pruned(self):
+        from datetime import datetime
+        from django.core.management import call_command
+        from backend.pos.models import Invoice
+
+        old_dt = timezone.make_aware(datetime(2026, 12, 22, 21, 40, 0), timezone.get_current_timezone())
+        old_inv = Invoice.objects.create(
+            invoice_number='WS-OLD-1',
+            store=self.store,
+            customer=self.party,
+            invoice_type='credit',
+            status='credit',
+            subtotal=Decimal('500.00'),
+            total=Decimal('500.00'),
+            due_amount=Decimal('500.00'),
+            created_by=self.wholesale1,
+            created_at=old_dt,
+        )
+        # Should NOT sync automatically
+        self.assertFalse(CreditLedgerEntry.objects.filter(source_pos_invoice=old_inv).exists())
+
+        # Simulate a stale entry from an earlier sync and verify command prunes it
+        cc = CreditCustomer.objects.create(name='WS PARTY ❤️', linked_customer=self.party, balance=Decimal('500.00'))
+        CreditLedgerEntry.objects.create(
+            customer=cc,
+            source_pos_invoice=old_inv,
+            entry_type='debit',
+            amount=Decimal('500.00'),
+            description='Credit Invoice WS-OLD-1',
+            created_at=old_dt,
+        )
+        call_command('sync_wholesale_credit_invoices', '--skip-link-customers')
+        cc.refresh_from_db()
+        self.assertEqual(cc.balance, Decimal('0.00'))
+        self.assertFalse(CreditLedgerEntry.objects.filter(source_pos_invoice=old_inv).exists())

@@ -1,12 +1,14 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
 from backend.credit.customer_sync import link_heart_credit_customers
 from backend.credit.ledger_sync import (
+    WHOLESALE_CREDIT_LEDGER_SYNC_START_DATE,
     WHOLESALE_CREDIT_LEDGER_SYNC_USERNAMES,
     sync_wholesale_pos_credit_invoice,
+    unsync_wholesale_pos_credit_invoice,
 )
 from backend.credit.models import CreditLedgerEntry
 from backend.pos.models import Invoice
@@ -19,8 +21,8 @@ class Command(BaseCommand):
         parser.add_argument(
             '--days',
             type=int,
-            default=7,
-            help='How many recent days of invoices to scan (default: 7; 0 = all).',
+            default=0,
+            help='How many recent days back from today to scan (default: 0 = today only).',
         )
         parser.add_argument(
             '--invoice-number',
@@ -54,6 +56,29 @@ class Command(BaseCommand):
             for msg in link_stats['actions']:
                 self.stdout.write(f'  {msg}')
 
+        # Remove any synced entries whose POS invoice is before WHOLESALE_CREDIT_LEDGER_SYNC_START_DATE
+        stale_entries = list(
+            CreditLedgerEntry.objects.filter(source_pos_invoice__isnull=False)
+            .select_related('source_pos_invoice', 'customer')
+            .order_by('id')
+        )
+        pruned = 0
+        for stale in stale_entries:
+            inv = stale.source_pos_invoice
+            if inv and inv.created_at and timezone.localtime(inv.created_at).date() < WHOLESALE_CREDIT_LEDGER_SYNC_START_DATE:
+                if dry_run:
+                    self.stdout.write(
+                        f'  WOULD PRUNE pre-{WHOLESALE_CREDIT_LEDGER_SYNC_START_DATE} entry: '
+                        f'{inv.invoice_number} ({inv.created_at}) from CreditCustomer #{stale.customer_id} ({stale.customer.name})'
+                    )
+                else:
+                    unsync_wholesale_pos_credit_invoice(inv.pk)
+                    pruned += 1
+                    self.stdout.write(
+                        f'  Pruned pre-{WHOLESALE_CREDIT_LEDGER_SYNC_START_DATE} entry: '
+                        f'{inv.invoice_number} from CreditCustomer #{stale.customer_id} ({stale.customer.name})'
+                    )
+
         qs = Invoice.objects.select_related('created_by', 'customer').filter(
             status='credit',
             invoice_type='credit',
@@ -63,8 +88,15 @@ class Command(BaseCommand):
 
         if invoice_number:
             qs = qs.filter(invoice_number=invoice_number)
-        elif days > 0:
-            cutoff = timezone.now() - timedelta(days=days)
+        else:
+            start_date = max(
+                timezone.localdate() - timedelta(days=max(days, 0)),
+                WHOLESALE_CREDIT_LEDGER_SYNC_START_DATE,
+            )
+            cutoff = timezone.make_aware(
+                datetime.combine(start_date, datetime.min.time()),
+                timezone.get_current_timezone(),
+            )
             qs = qs.filter(created_at__gte=cutoff)
 
         invoices = list(qs)

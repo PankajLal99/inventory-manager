@@ -1,6 +1,7 @@
 """
 Mirror main-app manual payment ledger entries (Payments page, is_sent) into credit ledger.
 """
+from datetime import date
 from decimal import Decimal
 
 from django.db import transaction
@@ -250,18 +251,23 @@ def sync_main_ledger_payment(ledger_entry, user=None) -> None:
 
 
 WHOLESALE_CREDIT_LEDGER_SYNC_USERNAMES = frozenset({'wholesale', 'wholesale1', 'wholesale2'})
+WHOLESALE_CREDIT_LEDGER_SYNC_START_DATE = date(2026, 12, 23)
 
 
 def is_wholesale_pos_credit_invoice(invoice) -> bool:
     """
     Return True when a main-POS Invoice was created by wholesale / wholesale1 / wholesale2
-    and is an active credit invoice with a customer and positive total.
+    on/after WHOLESALE_CREDIT_LEDGER_SYNC_START_DATE and is an active credit invoice
+    with a customer and positive total.
     """
     if not invoice or not getattr(invoice, 'pk', None):
         return False
     if not getattr(invoice, 'customer_id', None):
         return False
     if getattr(invoice, 'status', None) != 'credit' or getattr(invoice, 'invoice_type', None) != 'credit':
+        return False
+    created_at = getattr(invoice, 'created_at', None)
+    if created_at is not None and timezone.localtime(created_at).date() < WHOLESALE_CREDIT_LEDGER_SYNC_START_DATE:
         return False
     total = Decimal(str(getattr(invoice, 'total', None) or 0))
     if total <= Decimal('0.00'):
