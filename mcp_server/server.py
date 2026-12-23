@@ -52,9 +52,10 @@ def _transport_security() -> TransportSecuritySettings:
 mcp = FastMCP(
     name="inventory-manager",
     instructions=(
-        "Inventory Manager MCP server for querying products, stock levels, stores, "
-        "POS invoices, credit customers, credit ledgers, quantity-only draft credit carts, "
-        "employee attendance/advances, and WhatsApp (WABA) groups/reminders."
+        "Inventory Manager MCP server in Code Mode. Always prefer `read_api_batch` to fetch "
+        "multiple read-only GET endpoints in parallel in a single call instead of calling tools "
+        "one at a time. Use `list_apis` first if you need exact endpoint names or routes. "
+        "Use `call_api` or `execute_api_batch` only when a POST/PUT/PATCH/DELETE write is needed."
     ),
     stateless_http=True,
     json_response=True,
@@ -540,6 +541,43 @@ async def list_apis(
     }
 
 
+@mcp.tool(annotations=READ_ONLY)
+async def read_api_batch(calls: list[dict[str, Any]]) -> dict[str, Any]:
+    """Execute multiple read-only GET API calls in parallel (Code Mode).
+
+    Always prefer this tool to collect data from multiple endpoints in one round-trip.
+    Each item in `calls` is an object with:
+    - `endpoint` (required): endpoint name, tool_name, or route
+    - `path_params` (optional dict): e.g. `{"pk": 12}`
+    - `query_params` (optional dict): URL query parameters
+    """
+    if not calls:
+        return {"count": 0, "results": []}
+    max_batch = max(1, int(os.environ.get("MCP_MAX_BATCH_CALLS", "10")))
+    if len(calls) > max_batch:
+        raise ValueError(f"Maximum {max_batch} calls per batch.")
+
+    async def _run_one(idx: int, spec: dict[str, Any]) -> dict[str, Any]:
+        ep = spec.get("endpoint", "")
+        try:
+            req_method = str(spec.get("method", "GET")).strip().upper() or "GET"
+            if req_method != "GET":
+                raise ValueError("read_api_batch only permits GET requests; use call_api for writes.")
+            data = await call_api(
+                endpoint=str(ep),
+                method="GET",
+                path_params=spec.get("path_params"),
+                query_params=spec.get("query_params"),
+                body=None,
+            )
+            return {"index": idx, "endpoint": ep, "ok": True, "data": data}
+        except Exception as exc:
+            return {"index": idx, "endpoint": ep, "ok": False, "error": str(exc)}
+
+    results = await asyncio.gather(*(_run_one(i, c) for i, c in enumerate(calls)))
+    return {"count": len(results), "results": list(results)}
+
+
 @mcp.tool(annotations=WRITE_NON_DESTRUCTIVE)
 async def call_api(
     endpoint: str,
@@ -661,7 +699,7 @@ def _register_catalog_tools() -> None:
 def _configure_tool_mode() -> None:
     mode = os.environ.get("MCP_TOOL_MODE", "all").strip().lower()
     if mode == "code":
-        keep = {"search", "fetch", "list_apis", "call_api", "execute_api_batch"}
+        keep = {"search", "fetch", "list_apis", "read_api_batch", "call_api", "execute_api_batch"}
         for name in list(mcp._tool_manager._tools.keys()):
             if name not in keep:
                 mcp._tool_manager._tools.pop(name, None)

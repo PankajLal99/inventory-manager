@@ -143,6 +143,25 @@ class MCPServerToolTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await server.execute_api_batch([{"endpoint": "dashboard-kpis"}] * 11)
 
+    async def test_read_api_batch_is_readonly_and_blocks_writes(self) -> None:
+        tools = {t.name: t for t in await server.mcp.list_tools()}
+        self.assertIn("read_api_batch", tools)
+        self.assertTrue(tools["read_api_batch"].annotations.readOnlyHint)
+
+        async def fake_request(method, path, params=None, json_body=None):
+            return {"method": method, "path": path}
+
+        with patch.object(server._client, "request", side_effect=fake_request):
+            res = await server.read_api_batch(
+                [
+                    {"endpoint": "top-products"},
+                    {"endpoint": "credit-cart-list-create", "method": "POST"},
+                ]
+            )
+            self.assertTrue(res["results"][0]["ok"])
+            self.assertFalse(res["results"][1]["ok"])
+            self.assertIn("only permits GET", res["results"][1]["error"])
+
 
 class MCPServerHTTPTests(unittest.TestCase):
     def test_health_and_bearer_auth_and_streamable_http_initialize(self) -> None:
