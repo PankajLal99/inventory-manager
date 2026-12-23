@@ -1,4 +1,4 @@
-"""Minimal OAuth 2.1 + PKCE + RFC 9728/8414 provider for Gemini & ChatGPT MCP."""
+"""OAuth 2.1 + PKCE + RFC 9728/8414 provider with per-user Inventory Manager login."""
 
 from __future__ import annotations
 
@@ -12,10 +12,13 @@ import time
 from typing import Any
 from urllib.parse import urlencode
 
+import httpx
 import jwt
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.routing import Route
+
+from .client import get_api_base_url
 
 _DYNAMIC_CLIENTS: dict[str, dict[str, Any]] = {}
 _AUTH_CODES: dict[str, dict[str, Any]] = {}
@@ -33,13 +36,6 @@ def _signing_key() -> str:
         or os.environ.get("MCP_SERVER_TOKEN", "").strip()
         or os.environ.get("MCP_OAUTH_CLIENT_SECRET", "").strip()
         or "dev-insecure-oauth-key"
-    )
-
-
-def _passcode() -> str:
-    return (
-        os.environ.get("MCP_OAUTH_PASSCODE", "").strip()
-        or os.environ.get("MCP_SERVER_TOKEN", "").strip()
     )
 
 
@@ -79,42 +75,79 @@ def _lookup_client(client_id: str) -> dict[str, Any] | None:
     return _DYNAMIC_CLIENTS.get(client_id)
 
 
-def verify_oauth_bearer(token: str) -> bool:
+def decode_oauth_bearer(token: str) -> dict[str, Any] | None:
     try:
         payload = jwt.decode(token, _signing_key(), algorithms=["HS256"], audience="inventory-manager-mcp")
-        return payload.get("typ") == "access"
+        if payload.get("typ") != "access":
+            return None
+        return payload
     except jwt.PyJWTError:
-        return False
+        return None
 
 
-def _issue_tokens(client_id: str, scope: str) -> dict[str, Any]:
+def verify_oauth_bearer(token: str) -> bool:
+    return decode_oauth_bearer(token) is not None
+
+
+async def _authenticate_inventory_user(username: str, password: str, api_url: str) -> dict[str, str]:
+    login_url = f"{api_url.rstrip('/')}/auth/login/"
+    headers = {"Accept": "application/json", "Content-Type": "application/json"}
+    loopback_https = os.environ.get("INVENTORY_LOOPBACK_FORWARDED_HTTPS", "true").strip().lower() == "true"
+    if loopback_https and login_url.startswith(("http://127.0.0.1", "http://localhost")):
+        headers["X-Forwarded-Proto"] = "https"
+
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        resp = await client.post(
+            login_url,
+            json={"username": username, "password": password},
+            headers=headers,
+        )
+    if resp.status_code != 200:
+        detail = "Invalid username or password."
+        try:
+            err = resp.json()
+            detail = err.get("detail") or err.get("error") or detail
+        except Exception:
+            pass
+        raise ValueError(detail)
+
+    data = resp.json()
+    access = data.get("access", "")
+    refresh = data.get("refresh", "")
+    if not access:
+        raise ValueError("Login succeeded but no access token was returned.")
+    return {"access": access, "refresh": refresh}
+
+
+def _issue_tokens(
+    client_id: str,
+    scope: str,
+    *,
+    username: str,
+    django_access: str,
+    django_refresh: str,
+    api_url: str,
+) -> dict[str, Any]:
     now = int(time.time())
     access_ttl = 3600 * 24
     refresh_ttl = 3600 * 24 * 30
     key = _signing_key()
+    shared_claims = {
+        "sub": username,
+        "aud": "inventory-manager-mcp",
+        "client_id": client_id,
+        "scope": scope,
+        "django_access": django_access,
+        "django_refresh": django_refresh,
+        "api_url": api_url,
+    }
     access_token = jwt.encode(
-        {
-            "sub": "inventory-mcp-user",
-            "aud": "inventory-manager-mcp",
-            "client_id": client_id,
-            "scope": scope,
-            "typ": "access",
-            "iat": now,
-            "exp": now + access_ttl,
-        },
+        {**shared_claims, "typ": "access", "iat": now, "exp": now + access_ttl},
         key,
         algorithm="HS256",
     )
     refresh_token = jwt.encode(
-        {
-            "sub": "inventory-mcp-user",
-            "aud": "inventory-manager-mcp",
-            "client_id": client_id,
-            "scope": scope,
-            "typ": "refresh",
-            "iat": now,
-            "exp": now + refresh_ttl,
-        },
+        {**shared_claims, "typ": "refresh", "iat": now, "exp": now + refresh_ttl},
         key,
         algorithm="HS256",
     )
@@ -149,7 +182,7 @@ def _verify_pkce(code_verifier: str, code_challenge: str, method: str) -> bool:
     return hmac.compare_digest(computed, code_challenge)
 
 
-def _render_consent_page(
+def _render_login_page(
     *,
     client_id: str,
     redirect_uri: str,
@@ -159,25 +192,26 @@ def _render_consent_page(
     code_challenge_method: str,
     error: str = "",
 ) -> HTMLResponse:
-    err_html = f'<p style="color:#b91c1c;margin-bottom:12px;">{html.escape(error)}</p>' if error else ""
+    err_html = f'<p style="color:#f87171;margin:0 0 12px;font-size:13px;">{html.escape(error)}</p>' if error else ""
     body = f"""<!doctype html>
 <html>
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Authorize Inventory Manager MCP</title>
+<title>Sign in — Inventory Manager MCP</title>
 <style>
   body{{font-family:system-ui,-apple-system,sans-serif;background:#0f172a;color:#e2e8f0;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:16px}}
   .card{{background:#1e293b;border:1px solid #334155;border-radius:12px;max-width:420px;width:100%;padding:24px;box-shadow:0 10px 30px rgba(0,0,0,.4)}}
   h1{{font-size:18px;margin:0 0 8px}}
-  p{{font-size:14px;color:#94a3b8;line-height:1.5}}
-  input{{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#f8fafc;margin:10px 0 16px;font-size:14px}}
+  p{{font-size:14px;color:#94a3b8;line-height:1.5;margin:0 0 14px}}
+  label{{display:block;font-size:13px;font-weight:600;margin-bottom:6px}}
+  input{{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#f8fafc;margin:0 0 14px;font-size:14px}}
   button{{width:100%;padding:11px;border-radius:8px;border:0;background:#2563eb;color:#fff;font-weight:600;font-size:14px;cursor:pointer}}
   button:hover{{background:#1d4ed8}}
   code{{background:#0f172a;padding:2px 6px;border-radius:4px;font-size:12px}}
 </style></head>
 <body>
   <div class="card">
-    <h1>Authorize Inventory Manager MCP</h1>
-    <p>Client <code>{html.escape(client_id)}</code> is requesting access to your Inventory Manager tools (<code>{html.escape(scope)}</code>).</p>
+    <h1>Sign in to Inventory Manager</h1>
+    <p>Client <code>{html.escape(client_id)}</code> is requesting access to your Inventory Manager account (<code>{html.escape(scope)}</code>).</p>
     {err_html}
     <form method="post" action="/oauth/authorize">
       <input type="hidden" name="client_id" value="{html.escape(client_id)}">
@@ -186,9 +220,11 @@ def _render_consent_page(
       <input type="hidden" name="scope" value="{html.escape(scope)}">
       <input type="hidden" name="code_challenge" value="{html.escape(code_challenge)}">
       <input type="hidden" name="code_challenge_method" value="{html.escape(code_challenge_method)}">
-      <label for="passcode" style="font-size:13px;font-weight:600;">Access Passcode / Token</label>
-      <input id="passcode" name="passcode" type="password" placeholder="Enter MCP access passcode" required autofocus>
-      <button type="submit">Approve &amp; Connect</button>
+      <label for="username">Username</label>
+      <input id="username" name="username" type="text" placeholder="Inventory Manager username" required autofocus>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" placeholder="Password" required>
+      <button type="submit">Sign In &amp; Approve</button>
     </form>
   </div>
 </body></html>"""
@@ -278,7 +314,7 @@ def oauth_routes() -> list[Route]:
             return JSONResponse({"error": "invalid_redirect_uri"}, status_code=400)
 
         if request.method == "GET":
-            return _render_consent_page(
+            return _render_login_page(
                 client_id=client_id,
                 redirect_uri=redirect_uri,
                 state=state,
@@ -288,17 +324,21 @@ def oauth_routes() -> list[Route]:
             )
 
         form = await request.form()
-        passcode = str(form.get("passcode", "")).strip()
-        expected = _passcode()
-        if expected and not hmac.compare_digest(passcode, expected):
-            return _render_consent_page(
+        username = str(form.get("username", "")).strip()
+        password = str(form.get("password", ""))
+        api_url = get_api_base_url()
+
+        try:
+            tokens = await _authenticate_inventory_user(username, password, api_url)
+        except Exception as exc:
+            return _render_login_page(
                 client_id=client_id,
                 redirect_uri=redirect_uri,
                 state=state,
                 scope=scope,
                 code_challenge=code_challenge,
                 code_challenge_method=code_challenge_method,
-                error="Invalid passcode. Please try again.",
+                error=str(exc),
             )
 
         code = secrets.token_urlsafe(24)
@@ -308,6 +348,10 @@ def oauth_routes() -> list[Route]:
             "scope": scope,
             "code_challenge": code_challenge,
             "code_challenge_method": code_challenge_method,
+            "username": username,
+            "django_access": tokens["access"],
+            "django_refresh": tokens["refresh"],
+            "api_url": api_url,
             "exp": time.time() + 300,
         }
         sep = "&" if "?" in redirect_uri else "?"
@@ -344,7 +388,16 @@ def oauth_routes() -> list[Route]:
                 return JSONResponse({"error": "invalid_grant"}, status_code=400)
             if not _verify_pkce(code_verifier, record["code_challenge"], record["code_challenge_method"]):
                 return JSONResponse({"error": "invalid_grant"}, status_code=400)
-            return JSONResponse(_issue_tokens(client_id, record["scope"]))
+            return JSONResponse(
+                _issue_tokens(
+                    client_id,
+                    record["scope"],
+                    username=record["username"],
+                    django_access=record["django_access"],
+                    django_refresh=record["django_refresh"],
+                    api_url=record["api_url"],
+                )
+            )
 
         if grant_type == "refresh_token":
             refresh_token = str(form.get("refresh_token", "")).strip()
@@ -356,7 +409,16 @@ def oauth_routes() -> list[Route]:
                     return JSONResponse({"error": "invalid_grant"}, status_code=400)
             except jwt.PyJWTError:
                 return JSONResponse({"error": "invalid_grant"}, status_code=400)
-            return JSONResponse(_issue_tokens(client_id, str(payload.get("scope", "mcp:tools"))))
+            return JSONResponse(
+                _issue_tokens(
+                    client_id,
+                    str(payload.get("scope", "mcp:tools")),
+                    username=str(payload.get("sub", "")),
+                    django_access=str(payload.get("django_access", "")),
+                    django_refresh=str(payload.get("django_refresh", "")),
+                    api_url=str(payload.get("api_url", get_api_base_url())),
+                )
+            )
 
         return JSONResponse({"error": "unsupported_grant_type"}, status_code=400)
 

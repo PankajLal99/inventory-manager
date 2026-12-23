@@ -24,8 +24,13 @@ from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 
 from .api_catalog import API_CATALOG, APIEndpoint
-from .client import InventoryAPIClient, get_api_base_url
-from .oauth import is_oauth_enabled, oauth_routes, verify_oauth_bearer
+from .client import (
+    InventoryAPIClient,
+    get_api_base_url,
+    reset_request_auth_context,
+    set_request_auth_context,
+)
+from .oauth import decode_oauth_bearer, is_oauth_enabled, oauth_routes
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True)
 WRITE_NON_DESTRUCTIVE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False)
@@ -714,18 +719,24 @@ _configure_tool_mode()
 # HTTP App (Streamable HTTP + SSE + CORS + optional Bearer token auth)
 # ---------------------------------------------------------------------------
 
-def _is_authorized(request: Request, expected_token: str) -> bool:
+def _resolve_auth_context(request: Request, expected_token: str) -> tuple[bool, dict[str, str] | None]:
     auth_header = request.headers.get("authorization", "")
     if auth_header.lower().startswith("bearer "):
         token = auth_header[7:].strip()
         if expected_token and hmac.compare_digest(token, expected_token):
-            return True
-        if is_oauth_enabled() and verify_oauth_bearer(token):
-            return True
+            return True, None
+        if is_oauth_enabled():
+            claims = decode_oauth_bearer(token)
+            if claims is not None:
+                return True, {
+                    "django_access": str(claims.get("django_access", "")),
+                    "django_refresh": str(claims.get("django_refresh", "")),
+                    "api_url": str(claims.get("api_url", "")),
+                }
     api_key = request.headers.get("x-api-key", "").strip()
-    if api_key and expected_token:
-        return hmac.compare_digest(api_key, expected_token)
-    return False
+    if api_key and expected_token and hmac.compare_digest(api_key, expected_token):
+        return True, None
+    return False, None
 
 
 def _www_authenticate_header(request: Request) -> str:
@@ -774,14 +785,19 @@ def build_http_app(transport: str = "streamable-http") -> Starlette:
                 or path.startswith("/oauth/")
             ):
                 return await call_next(request)
-            if not _is_authorized(request, expected_token):
+            ok, user_ctx = _resolve_auth_context(request, expected_token)
+            if not ok:
                 headers = {"WWW-Authenticate": _www_authenticate_header(request)} if is_oauth_enabled() else {}
                 return JSONResponse(
                     {"error": "Unauthorized. Provide a valid Bearer token or complete OAuth."},
                     status_code=401,
                     headers=headers,
                 )
-            return await call_next(request)
+            ctx_token = set_request_auth_context(user_ctx)
+            try:
+                return await call_next(request)
+            finally:
+                reset_request_auth_context(ctx_token)
 
         app.add_middleware(BaseHTTPMiddleware, dispatch=_bearer_dispatch)
 

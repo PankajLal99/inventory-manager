@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import json
 import os
 import time
@@ -28,7 +29,23 @@ class InventoryAPIError(RuntimeError):
         self.payload = payload
 
 
+_USER_AUTH_CTX: contextvars.ContextVar[dict[str, str] | None] = contextvars.ContextVar(
+    "mcp_user_auth_ctx", default=None
+)
+
+
+def set_request_auth_context(ctx: dict[str, str] | None) -> contextvars.Token[dict[str, str] | None]:
+    return _USER_AUTH_CTX.set(ctx)
+
+
+def reset_request_auth_context(token: contextvars.Token[dict[str, str] | None]) -> None:
+    _USER_AUTH_CTX.reset(token)
+
+
 def _build_auth_header() -> dict[str, str]:
+    ctx = _USER_AUTH_CTX.get()
+    if ctx and ctx.get("django_access"):
+        return {"Authorization": f"Bearer {ctx['django_access']}"}
     service_key = os.environ.get("INVENTORY_MCP_SERVICE_KEY", "").strip()
     if service_key:
         return {"Authorization": f"MCP {service_key}"}
@@ -39,6 +56,9 @@ def _build_auth_header() -> dict[str, str]:
 
 
 def get_api_base_url() -> str:
+    ctx = _USER_AUTH_CTX.get()
+    if ctx and ctx.get("api_url"):
+        return ctx["api_url"].strip().rstrip("/")
     base = os.environ.get("INVENTORY_API_URL", "http://127.0.0.1:8000/api/v1").strip()
     return base.rstrip("/")
 
@@ -116,6 +136,32 @@ class InventoryAPIClient:
             )
         return self._http
 
+    async def _try_refresh_user_token(self, base_url: str) -> bool:
+        ctx = _USER_AUTH_CTX.get()
+        if not ctx or not ctx.get("django_refresh"):
+            return False
+        refresh_url = f"{base_url}/auth/refresh/"
+        headers = {"Accept": "application/json"}
+        loopback_https = os.environ.get("INVENTORY_LOOPBACK_FORWARDED_HTTPS", "true").strip().lower() == "true"
+        if loopback_https and refresh_url.startswith(("http://127.0.0.1", "http://localhost")):
+            headers["X-Forwarded-Proto"] = "https"
+        try:
+            resp = await self._get_http().post(
+                refresh_url,
+                json={"refresh": ctx["django_refresh"]},
+                headers=headers,
+            )
+            if resp.status_code == 200:
+                payload = resp.json()
+                if payload.get("access"):
+                    ctx["django_access"] = payload["access"]
+                    if payload.get("refresh"):
+                        ctx["django_refresh"] = payload["refresh"]
+                    return True
+        except Exception:
+            pass
+        return False
+
     async def request(
         self,
         method: str,
@@ -124,7 +170,8 @@ class InventoryAPIClient:
         params: dict[str, Any] | None = None,
         json_body: dict[str, Any] | None = None,
     ) -> Any:
-        url = f"{self.base_url}/{path.lstrip('/')}"
+        base_url = get_api_base_url()
+        url = f"{base_url}/{path.lstrip('/')}"
         headers = {
             "Accept": "application/json",
             **_build_auth_header(),
@@ -140,8 +187,9 @@ class InventoryAPIClient:
 
         cache_ttl = _env_float("MCP_GET_CACHE_TTL", 5.0)
         cache_key = ""
+        auth_scope = headers.get("Authorization", "")[-16:]
         if method == "GET" and cache_ttl > 0:
-            cache_key = f"{url}?{json.dumps(cleaned_params, sort_keys=True, default=str)}"
+            cache_key = f"{auth_scope}:{url}?{json.dumps(cleaned_params, sort_keys=True, default=str)}"
             cached = self._get_cache.get(cache_key)
             if cached and (time.monotonic() - cached[0]) < cache_ttl:
                 return cached[1]
@@ -157,6 +205,15 @@ class InventoryAPIClient:
                 json=json_body,
                 headers=headers,
             )
+            if response.status_code == 401 and await self._try_refresh_user_token(base_url):
+                headers.update(_build_auth_header())
+                response = await client.request(
+                    method,
+                    url,
+                    params=cleaned_params,
+                    json=json_body,
+                    headers=headers,
+                )
         except httpx.HTTPError as exc:
             raise InventoryAPIError(f"Cannot reach Inventory API at {url}: {exc}") from exc
 

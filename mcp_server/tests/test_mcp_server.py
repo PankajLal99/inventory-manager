@@ -214,8 +214,8 @@ class MCPServerHTTPTests(unittest.TestCase):
             "MCP_OAUTH_ENABLED": "true",
             "MCP_OAUTH_CLIENT_ID": "gemini-client-id",
             "MCP_OAUTH_CLIENT_SECRET": "gemini-client-secret",
-            "MCP_OAUTH_PASSCODE": "my-passcode",
             "MCP_SERVER_TOKEN": "static-fallback-token",
+            "INVENTORY_MCP_SERVICE_KEY": "shared-service-key",
         }
         with patch.dict(os.environ, env):
             server.mcp._session_manager = None
@@ -237,19 +237,25 @@ class MCPServerHTTPTests(unittest.TestCase):
                 self.assertEqual(as_meta.status_code, 200)
                 self.assertTrue(as_meta.json()["token_endpoint"].endswith("/oauth/token"))
 
-                resp = client.post(
-                    "/oauth/authorize",
-                    data={
-                        "client_id": "gemini-client-id",
-                        "redirect_uri": redirect_uri,
-                        "state": "xyz",
-                        "scope": "mcp:tools",
-                        "code_challenge": challenge,
-                        "code_challenge_method": "S256",
-                        "passcode": "my-passcode",
-                    },
-                    follow_redirects=False,
-                )
+                with patch(
+                    "mcp_server.oauth._authenticate_inventory_user",
+                    new=AsyncMock(return_value={"access": "user-django-jwt", "refresh": "user-django-refresh"}),
+                ) as mock_login:
+                    resp = client.post(
+                        "/oauth/authorize",
+                        data={
+                            "client_id": "gemini-client-id",
+                            "redirect_uri": redirect_uri,
+                            "state": "xyz",
+                            "scope": "mcp:tools",
+                            "code_challenge": challenge,
+                            "code_challenge_method": "S256",
+                            "username": "alice",
+                            "password": "alice-password",
+                        },
+                        follow_redirects=False,
+                    )
+                mock_login.assert_awaited_once()
                 self.assertEqual(resp.status_code, 302)
                 qs = parse_qs(urlparse(resp.headers["location"]).query)
                 code = qs["code"][0]
@@ -269,26 +275,34 @@ class MCPServerHTTPTests(unittest.TestCase):
                 self.assertEqual(tok.status_code, 200)
                 access_token = tok.json()["access_token"]
 
-                init_res = client.post(
-                    "/mcp",
-                    json={
-                        "jsonrpc": "2.0",
-                        "id": 1,
-                        "method": "initialize",
-                        "params": {
-                            "protocolVersion": "2025-03-26",
-                            "capabilities": {},
-                            "clientInfo": {"name": "gemini-web", "version": "1.0"},
+                seen_headers = {}
+
+                async def fake_http_request(method, url, params=None, json=None, headers=None):
+                    seen_headers.update(headers or {})
+                    class _Resp:
+                        status_code = 200
+                        content = b'[{"id": 1, "name": "Store A"}]'
+                        def json(self):
+                            return [{"id": 1, "name": "Store A"}]
+                    return _Resp()
+
+                with patch.object(server._client._get_http(), "request", side_effect=fake_http_request):
+                    call_res = client.post(
+                        "/mcp",
+                        json={
+                            "jsonrpc": "2.0",
+                            "id": 2,
+                            "method": "tools/call",
+                            "params": {"name": "call_api", "arguments": {"endpoint": "store-list-create"}},
                         },
-                    },
-                    headers={
-                        "Accept": "application/json, text/event-stream",
-                        "Content-Type": "application/json",
-                        "Authorization": f"Bearer {access_token}",
-                    },
-                )
-                self.assertEqual(init_res.status_code, 200)
-                self.assertEqual(init_res.json()["result"]["serverInfo"]["name"], "inventory-manager")
+                        headers={
+                            "Accept": "application/json, text/event-stream",
+                            "Content-Type": "application/json",
+                            "Authorization": f"Bearer {access_token}",
+                        },
+                    )
+                self.assertEqual(call_res.status_code, 200)
+                self.assertEqual(seen_headers.get("Authorization"), "Bearer user-django-jwt")
 
 
 if __name__ == "__main__":
