@@ -718,7 +718,8 @@ def dispatch_credit_invoice_image(
         groups = list(WABAGroup.objects.filter(pk=waba_group_id, is_active=True))
     else:
         groups = resolve_customer_groups_for_tag(party_customer, get_routing_tags('invoice'))
-        if not groups:
+        inv_type = (getattr(invoice, 'invoice_type', None) or '').strip().lower()
+        if not groups and inv_type != 'credit':
             groups = resolve_customer_groups_for_tag(party_customer, get_routing_tags('mt_group'), flag_field='notify_on_invoice')
 
     if not groups:
@@ -859,7 +860,8 @@ def dispatch_pos_invoice_images(
         groups = list(WABAGroup.objects.filter(pk=waba_group_id, is_active=True))
     else:
         groups = resolve_customer_groups_for_tag(party_customer, get_routing_tags('invoice'))
-        if not groups:
+        inv_type = (getattr(invoice, 'invoice_type', None) or '').strip().lower()
+        if not groups and inv_type != 'credit':
             groups = resolve_customer_groups_for_tag(party_customer, get_routing_tags('mt_group'), flag_field='notify_on_invoice')
     if not groups:
         return [

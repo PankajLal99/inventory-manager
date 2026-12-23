@@ -263,6 +263,7 @@ export default function WhatsAppGroupsModal({
       key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 
     const categories: Array<{
+      key: string;
       name: string;
       tags: Set<string>;
       flagField?: 'notify_on_checkin' | 'notify_on_invoice' | 'notify_on_reminder';
@@ -289,6 +290,7 @@ export default function WhatsAppGroupsModal({
       const name = customPurposeLabel || meta?.name || formatKeyName(key);
 
       categories.push({
+        key,
         name,
         tags: tagSet,
         flagField: meta?.flagField,
@@ -302,16 +304,23 @@ export default function WhatsAppGroupsModal({
       if (!tagLower || tagLower === 'general' || coveredTags.has(tagLower)) continue;
       coveredTags.add(tagLower);
       categories.push({
+        key: tagLower,
         name: tagLabel(lnk.tag),
         tags: new Set([tagLower]),
       });
     }
+
+    const mtGroupTags = new Set(
+      (Array.isArray(rt.mt_group) ? rt.mt_group : ['mt_group']).map((s: any) => String(s).trim().toLowerCase()),
+    );
 
     const warnings: Array<{ category: string; targets: string[]; reason: string }> = [];
     for (const cat of categories) {
       const matchedGroups = new Map<number, { name: string; reasons: string[] }>();
       for (const lnk of activeLinks) {
         const tagLower = String(lnk.tag || '').trim().toLowerCase();
+        // MT Group (pending bills only) does not receive Credit Bills
+        if (cat.key === 'invoice' && mtGroupTags.has(tagLower)) continue;
         const reasons: string[] = [];
         if (cat.tags.has(tagLower)) reasons.push(`tag "${tagLabel(lnk.tag)}"`);
         if (cat.flagField && lnk[cat.flagField]) reasons.push(`${cat.flagLabel} is ON`);
