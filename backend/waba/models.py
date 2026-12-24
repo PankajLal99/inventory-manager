@@ -227,6 +227,11 @@ DEFAULT_MANISH_TRADERS_RULES = {
         'manishtraders',
     ],
     'credit_ledger_sync_start_date': '2026-12-23',
+    'credit_ledger_sync_user_start_dates': {
+        'counter1': '2026-12-24',
+        'counter2': '2026-12-24',
+        'manishtraders': '2026-12-24',
+    },
     'replacement_pos_enabled': True,
     'repair_direct_credit': True,
     'payment_ledger_caption': True,

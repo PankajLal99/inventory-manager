@@ -6,6 +6,7 @@ from django.utils import timezone
 from backend.credit.customer_sync import link_heart_credit_customers
 from backend.credit.ledger_sync import (
     get_credit_ledger_sync_config,
+    get_effective_sync_start_date,
     sync_wholesale_pos_credit_invoice,
     unsync_wholesale_pos_credit_invoice,
 )
@@ -61,26 +62,28 @@ class Command(BaseCommand):
             return
         cfg_start_date = sync_cfg['start_date']
 
-        # Remove any synced entries whose POS invoice is before cfg_start_date
+        # Remove any synced entries whose POS invoice is before its effective start date
         stale_entries = list(
             CreditLedgerEntry.objects.filter(source_pos_invoice__isnull=False)
-            .select_related('source_pos_invoice', 'customer')
+            .select_related('source_pos_invoice', 'source_pos_invoice__created_by', 'customer')
             .order_by('id')
         )
         pruned = 0
         for stale in stale_entries:
             inv = stale.source_pos_invoice
-            if inv and inv.created_at and timezone.localtime(inv.created_at).date() < cfg_start_date:
+            uname = getattr(getattr(inv, 'created_by', None), 'username', '') if inv else ''
+            eff_start = get_effective_sync_start_date(sync_cfg, uname)
+            if inv and inv.created_at and timezone.localtime(inv.created_at).date() < eff_start:
                 if dry_run:
                     self.stdout.write(
-                        f'  WOULD PRUNE pre-{cfg_start_date} entry: '
+                        f'  WOULD PRUNE pre-{eff_start} entry: '
                         f'{inv.invoice_number} ({inv.created_at}) from CreditCustomer #{stale.customer_id} ({stale.customer.name})'
                     )
                 else:
                     unsync_wholesale_pos_credit_invoice(inv.pk)
                     pruned += 1
                     self.stdout.write(
-                        f'  Pruned pre-{cfg_start_date} entry: '
+                        f'  Pruned pre-{eff_start} entry: '
                         f'{inv.invoice_number} from CreditCustomer #{stale.customer_id} ({stale.customer.name})'
                     )
 

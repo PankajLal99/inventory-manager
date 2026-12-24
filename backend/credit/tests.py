@@ -736,3 +736,64 @@ class WholesalePosCreditInvoiceSyncTests(TestCase):
             created_by=counter1,
         )
         self.assertFalse(CreditLedgerEntry.objects.filter(source_pos_invoice=blocked_inv).exists())
+
+    def test_counter_users_sync_from_dec_24_while_wholesale_starts_dec_23(self):
+        from datetime import datetime
+        from django.contrib.auth import get_user_model
+        from backend.pos.models import Invoice
+
+        User = get_user_model()
+        counter1 = User.objects.create_user(username='counter1', password='password')
+        counter2 = User.objects.create_user(username='counter2', password='password')
+        manishtraders = User.objects.create_user(username='manishtraders', password='password')
+
+        dec23_dt = timezone.make_aware(datetime(2026, 12, 23, 18, 0, 0), timezone.get_current_timezone())
+        dec24_dt = timezone.make_aware(datetime(2026, 12, 24, 10, 0, 0), timezone.get_current_timezone())
+
+        ws_dec23 = Invoice.objects.create(
+            invoice_number='WS-DEC23-1',
+            store=self.store,
+            customer=self.party,
+            invoice_type='credit',
+            status='credit',
+            subtotal=Decimal('200.00'),
+            total=Decimal('200.00'),
+            due_amount=Decimal('200.00'),
+            created_by=self.wholesale1,
+            created_at=dec23_dt,
+        )
+        self.assertTrue(CreditLedgerEntry.objects.filter(source_pos_invoice=ws_dec23).exists())
+
+        for idx, usr in enumerate((counter1, counter2, manishtraders), start=1):
+            old_inv = Invoice.objects.create(
+                invoice_number=f'CNT-DEC23-{idx}',
+                store=self.store,
+                customer=self.party,
+                invoice_type='credit',
+                status='credit',
+                subtotal=Decimal('100.00'),
+                total=Decimal('100.00'),
+                due_amount=Decimal('100.00'),
+                created_by=usr,
+                created_at=dec23_dt,
+            )
+            self.assertFalse(
+                CreditLedgerEntry.objects.filter(source_pos_invoice=old_inv).exists(),
+                f'{usr.username} Dec 23 invoice should NOT sync',
+            )
+            new_inv = Invoice.objects.create(
+                invoice_number=f'CNT-DEC24-{idx}',
+                store=self.store,
+                customer=self.party,
+                invoice_type='credit',
+                status='credit',
+                subtotal=Decimal('150.00'),
+                total=Decimal('150.00'),
+                due_amount=Decimal('150.00'),
+                created_by=usr,
+                created_at=dec24_dt,
+            )
+            self.assertTrue(
+                CreditLedgerEntry.objects.filter(source_pos_invoice=new_inv).exists(),
+                f'{usr.username} Dec 24 invoice should sync',
+            )

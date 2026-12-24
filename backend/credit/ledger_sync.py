@@ -259,6 +259,11 @@ WHOLESALE_CREDIT_LEDGER_SYNC_USERNAMES = frozenset({
     'manishtraders',
 })
 WHOLESALE_CREDIT_LEDGER_SYNC_START_DATE = date(2026, 12, 23)
+DEFAULT_CREDIT_LEDGER_SYNC_USER_START_DATES = {
+    'counter1': date(2026, 12, 24),
+    'counter2': date(2026, 12, 24),
+    'manishtraders': date(2026, 12, 24),
+}
 
 
 def get_credit_ledger_sync_config() -> dict:
@@ -270,6 +275,7 @@ def get_credit_ledger_sync_config() -> dict:
     all_users = False
     usernames = set(WHOLESALE_CREDIT_LEDGER_SYNC_USERNAMES)
     start_date = WHOLESALE_CREDIT_LEDGER_SYNC_START_DATE
+    user_start_dates = dict(DEFAULT_CREDIT_LEDGER_SYNC_USER_START_DATES)
 
     try:
         from backend.waba.models import WABAConfig
@@ -291,6 +297,16 @@ def get_credit_ledger_sync_config() -> dict:
                 start_date = date.fromisoformat(raw_date)
             except ValueError:
                 pass
+        raw_user_dates = rules.get('credit_ledger_sync_user_start_dates')
+        if isinstance(raw_user_dates, dict):
+            for raw_uname, raw_udate in raw_user_dates.items():
+                uname = str(raw_uname or '').strip().lower()
+                if not uname:
+                    continue
+                try:
+                    user_start_dates[uname] = date.fromisoformat(str(raw_udate or '').strip())
+                except ValueError:
+                    pass
     except Exception:
         pass
 
@@ -299,7 +315,16 @@ def get_credit_ledger_sync_config() -> dict:
         'all_users': all_users,
         'usernames': frozenset(usernames),
         'start_date': start_date,
+        'user_start_dates': user_start_dates,
     }
+
+
+def get_effective_sync_start_date(cfg: dict, username: str) -> date:
+    """Return the effective sync start date for a POS invoice creator username."""
+    base = cfg['start_date']
+    uname = (username or '').strip().lower()
+    per_user = (cfg.get('user_start_dates') or {}).get(uname)
+    return max(base, per_user) if per_user else base
 
 
 def is_wholesale_pos_credit_invoice(invoice) -> bool:
@@ -317,17 +342,18 @@ def is_wholesale_pos_credit_invoice(invoice) -> bool:
     cfg = get_credit_ledger_sync_config()
     if not cfg['enabled']:
         return False
-    created_at = getattr(invoice, 'created_at', None)
-    if created_at is not None and timezone.localtime(created_at).date() < cfg['start_date']:
-        return False
     total = Decimal(str(getattr(invoice, 'total', None) or 0))
     if total <= Decimal('0.00'):
         return False
-    if cfg['all_users']:
-        return True
     created_by = getattr(invoice, 'created_by', None)
     username = (getattr(created_by, 'username', None) or '').strip().lower()
-    return username in cfg['usernames']
+    if not cfg['all_users'] and username not in cfg['usernames']:
+        return False
+    created_at = getattr(invoice, 'created_at', None)
+    effective_start = get_effective_sync_start_date(cfg, username)
+    if created_at is not None and timezone.localtime(created_at).date() < effective_start:
+        return False
+    return True
 
 
 def unsync_wholesale_pos_credit_invoice(invoice_or_id) -> None:
