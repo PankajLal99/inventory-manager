@@ -9,7 +9,7 @@ from datetime import datetime, time
 import uuid
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Max, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
@@ -20,14 +20,14 @@ from rest_framework.response import Response
 
 from backend.catalog.barcode_cache import invalidate_barcode_cache
 from backend.catalog.barcode_resolution import single_barcode_for_untracked_product
-from backend.catalog.models import DefectiveProductItem
+from backend.catalog.models import Barcode, DefectiveProductItem
 from backend.core.utils import create_audit_log
 from backend.inventory.models import Stock
 from backend.locations.models import Store
 from backend.parties.internal_ledger_utils import create_internal_ledger_entry_if_mtshop
 from backend.parties.models import Customer, LedgerEntry
 
-from .models import Invoice, InvoiceItem, Payment
+from .models import Invoice, InvoiceItem, Payment, ReplacementCart, ReplacementCartItem
 from .serializers import InvoiceSerializer
 from .sold_price_utils import effective_sold_unit_price
 from .views import resolve_invoice_item_barcode, update_invoice_totals, validate_barcode_for_replacement
@@ -108,11 +108,29 @@ def _validate_lookup_eligibility(inv_item):
             return False, (
                 'This line has no resolvable catalog barcode. Restore it on the original invoice line first.'
             )
+        if barcode_obj.tag == 'in-cart':
+            active_rci = (
+                ReplacementCartItem.objects.filter(cart__status='active', barcode=barcode_obj)
+                .select_related('cart', 'cart__created_by')
+                .first()
+            )
+            if active_rci:
+                owner = active_rci.cart.created_by.username if active_rci.cart.created_by else 'another user'
+                return False, f'Barcode is locked in Replacement Cart {active_rci.cart.cart_number} (by {owner}).'
         ok, msg = validate_barcode_for_replacement(barcode_obj)
         return (True, None) if ok else (False, msg or 'Barcode not eligible for return')
 
     pb = single_barcode_for_untracked_product(product)
     if pb:
+        if pb.tag == 'in-cart':
+            active_rci = (
+                ReplacementCartItem.objects.filter(cart__status='active', barcode=pb)
+                .select_related('cart', 'cart__created_by')
+                .first()
+            )
+            if active_rci:
+                owner = active_rci.cart.created_by.username if active_rci.cart.created_by else 'another user'
+                return False, f'Barcode is locked in Replacement Cart {active_rci.cart.cart_number} (by {owner}).'
         ok, msg = validate_barcode_for_replacement(pb)
         return (True, None) if ok else (False, msg or 'Product barcode not eligible for return')
     return True, None
@@ -623,6 +641,31 @@ def _replacement_pos_create_body(request):
     update_invoice_totals(invoice)
     invoice.refresh_from_db()
 
+    replacement_cart_id = request.data.get('replacement_cart_id')
+    replacement_cart = None
+    if replacement_cart_id not in (None, ''):
+        try:
+            rc_id = int(replacement_cart_id)
+        except (TypeError, ValueError):
+            raise ValueError('replacement_cart_id must be an integer.')
+        replacement_cart = (
+            ReplacementCart.objects.select_for_update()
+            .filter(pk=rc_id, status='active')
+            .first()
+        )
+        if not replacement_cart:
+            raise ValueError('Active replacement cart not found.')
+        # Release any 'in-cart' barcode locks belonging to this replacement cart back to 'sold'
+        # inside this atomic transaction so checkout validation/finalization can process them.
+        cart_barcode_ids = list(
+            replacement_cart.items.exclude(barcode_id__isnull=True).values_list('barcode_id', flat=True)
+        )
+        if cart_barcode_ids:
+            for b_obj in Barcode.objects.select_for_update().filter(pk__in=cart_barcode_ids, tag='in-cart'):
+                b_obj.tag = 'sold'
+                b_obj.save(update_fields=['tag'])
+                invalidate_barcode_cache(b_obj)
+
     if mode == 'instant':
         st_use = settlement_type if settlement_type in ('cash', 'upi', 'mixed', 'credit') else 'cash'
         _apply_replacement_pos_checkout(
@@ -631,6 +674,11 @@ def _replacement_pos_create_body(request):
             upi_amount=upi_amt_req,
             replacement_effective_at=replacement_effective_at,
         )
+
+    if replacement_cart is not None:
+        replacement_cart.status = 'completed'
+        replacement_cart.locked = False
+        replacement_cart.save(update_fields=['status', 'locked', 'updated_at'])
 
     create_audit_log(
         request=request,
@@ -819,3 +867,377 @@ def rollback_replacement_invoice_on_delete(invoice, request, *, restore_stock: b
                         'context': 'replacement_invoice_deleted_rollback',
                     },
                 )
+
+
+def _can_access_replacement_cart(request, cart):
+    if cart.created_by_id == request.user.id:
+        return True
+    if getattr(request.user, 'is_superuser', False):
+        return True
+    return request.user.groups.filter(name='Admin').exists()
+
+
+def _get_replacement_cart(request, cart_id, *, lock=False):
+    if lock:
+        qs = ReplacementCart.objects.select_for_update()
+    else:
+        qs = ReplacementCart.objects.select_related('customer', 'created_by')
+    cart = get_object_or_404(qs, pk=cart_id, status='active')
+    if not _can_access_replacement_cart(request, cart):
+        return None
+    return cart
+
+
+def _release_replacement_cart_item_barcode(item, request, context='replacement_cart_release'):
+    barcode_obj = None
+    if item.barcode_id:
+        barcode_obj = Barcode.objects.select_for_update().filter(pk=item.barcode_id).first()
+    if barcode_obj and barcode_obj.tag == 'in-cart':
+        barcode_obj.tag = 'sold'
+        barcode_obj.save(update_fields=['tag'])
+        invalidate_barcode_cache(barcode_obj)
+        create_audit_log(
+            request=request,
+            action='barcode_tag_change',
+            model_name='Barcode',
+            object_id=str(barcode_obj.id),
+            object_name=barcode_obj.product.name if barcode_obj.product else '',
+            object_reference=item.cart.cart_number if item.cart_id else None,
+            barcode=barcode_obj.barcode,
+            changes={
+                'tag': {'old': 'in-cart', 'new': 'sold'},
+                'context': context,
+            },
+        )
+
+
+def _serialize_replacement_cart(cart):
+    items_out = []
+    qs = (
+        cart.items.select_related(
+            'original_invoice_item',
+            'original_invoice_item__invoice',
+            'original_invoice_item__invoice__store',
+            'original_invoice_item__invoice__customer',
+            'original_invoice_item__product',
+            'original_invoice_item__variant',
+            'original_invoice_item__barcode',
+        )
+        .order_by('sort_order', 'id')
+    )
+    for item in qs:
+        line_data = _serialize_lookup_line(item.original_invoice_item)
+        line_data.update({
+            'id': item.id,
+            'lookup_input': item.lookup_input or '',
+            'return_tag': item.return_tag if item.return_tag in RETURN_TAGS else None,
+            'accepted_return_price': item.accepted_return_price or '',
+            'sort_order': item.sort_order,
+        })
+        items_out.append(line_data)
+
+    return {
+        'id': cart.id,
+        'cart_number': cart.cart_number,
+        'customer': cart.customer_id,
+        'customer_name': cart.customer.name if cart.customer_id else None,
+        'customer_phone': cart.customer.phone if cart.customer_id else None,
+        'mode': cart.mode,
+        'replacement_date': cart.replacement_date.isoformat() if cart.replacement_date else timezone.localdate().isoformat(),
+        'settlement_type': cart.settlement_type,
+        'cash_amount': cart.cash_amount or '',
+        'upi_amount': cart.upi_amount or '',
+        'status': cart.status,
+        'locked': bool(cart.locked),
+        'created_at': cart.created_at.isoformat() if cart.created_at else None,
+        'updated_at': cart.updated_at.isoformat() if cart.updated_at else None,
+        'items': items_out,
+    }
+
+
+@api_view(['GET', 'POST'])
+@permission_classes([IsAuthenticated])
+def replacement_pos_carts(request):
+    """List active Replacement POS carts for the current user, or create a new one."""
+    if request.method == 'GET':
+        carts = (
+            ReplacementCart.objects.filter(created_by=request.user, status='active')
+            .select_related('customer', 'created_by')
+            .order_by('created_at', 'id')
+        )
+        return Response([_serialize_replacement_cart(c) for c in carts])
+
+    data = request.data if isinstance(request.data, dict) else {}
+    mode = str(data.get('mode') or 'pending').strip().lower()
+    if mode not in ('instant', 'pending'):
+        mode = 'pending'
+    settlement_type = str(data.get('settlement_type') or 'cash').strip().lower()
+    if settlement_type not in ('cash', 'upi', 'mixed', 'credit'):
+        settlement_type = 'cash'
+    rep_date = _parse_replacement_date(data.get('replacement_date')) if data.get('replacement_date') else timezone.localdate()
+
+    customer_obj = None
+    if data.get('customer') not in (None, ''):
+        customer_obj = Customer.objects.filter(pk=int(data['customer'])).first()
+
+    cart_number = f"RCART-{timezone.now().strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:4].upper()}"
+    while ReplacementCart.objects.filter(cart_number=cart_number).exists():
+        cart_number = f"RCART-{timezone.now().strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:4].upper()}"
+
+    cart = ReplacementCart.objects.create(
+        cart_number=cart_number,
+        customer=customer_obj,
+        mode=mode,
+        replacement_date=rep_date,
+        settlement_type=settlement_type,
+        cash_amount=str(data.get('cash_amount') or '')[:32],
+        upi_amount=str(data.get('upi_amount') or '')[:32],
+        created_by=request.user,
+    )
+    return Response(_serialize_replacement_cart(cart), status=status.HTTP_201_CREATED)
+
+
+@api_view(['GET', 'PATCH', 'DELETE'])
+@permission_classes([IsAuthenticated])
+@transaction.atomic
+def replacement_pos_cart_detail(request, cart_id):
+    """Retrieve, update metadata, or discard (unlocking barcodes) a Replacement POS cart."""
+    cart = _get_replacement_cart(request, cart_id, lock=(request.method != 'GET'))
+    if cart is None:
+        return Response({'error': 'Forbidden'}, status=status.HTTP_403_FORBIDDEN)
+
+    if request.method == 'GET':
+        return Response(_serialize_replacement_cart(cart))
+
+    if request.method == 'DELETE':
+        if cart.locked:
+            return Response(
+                {'error': 'Cart is locked.', 'detail': 'Unlock the cart before closing or discarding it.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        for item in cart.items.all():
+            _release_replacement_cart_item_barcode(item, request, context='replacement_cart_deleted')
+        cart.status = 'cancelled'
+        cart.save(update_fields=['status', 'updated_at'])
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    data = request.data if isinstance(request.data, dict) else {}
+    update_fields = ['updated_at']
+
+    if 'locked' in data:
+        cart.locked = bool(data.get('locked'))
+        update_fields.append('locked')
+
+    if 'customer' in data:
+        cid = data.get('customer')
+        if cid in (None, ''):
+            cart.customer = None
+        else:
+            cart.customer = get_object_or_404(Customer, pk=int(cid))
+        update_fields.append('customer')
+
+    if 'mode' in data:
+        m = str(data.get('mode') or '').strip().lower()
+        if m in ('instant', 'pending'):
+            cart.mode = m
+            update_fields.append('mode')
+
+    if 'replacement_date' in data:
+        raw_d = data.get('replacement_date')
+        cart.replacement_date = _parse_replacement_date(raw_d) if raw_d else timezone.localdate()
+        update_fields.append('replacement_date')
+
+    if 'settlement_type' in data:
+        st = str(data.get('settlement_type') or '').strip().lower()
+        if st in ('cash', 'upi', 'mixed', 'credit'):
+            cart.settlement_type = st
+            update_fields.append('settlement_type')
+
+    if 'cash_amount' in data:
+        cart.cash_amount = str(data.get('cash_amount') or '')[:32]
+        update_fields.append('cash_amount')
+
+    if 'upi_amount' in data:
+        cart.upi_amount = str(data.get('upi_amount') or '')[:32]
+        update_fields.append('upi_amount')
+
+    cart.save(update_fields=update_fields)
+    return Response(_serialize_replacement_cart(cart))
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+@transaction.atomic
+def replacement_pos_cart_add_item(request, cart_id):
+    """Add a sold invoice line to a Replacement POS cart and lock its barcode as in-cart."""
+    cart = _get_replacement_cart(request, cart_id, lock=True)
+    if cart is None:
+        return Response({'error': 'Forbidden'}, status=status.HTTP_403_FORBIDDEN)
+    if cart.locked:
+        return Response(
+            {'error': 'Cart is locked.', 'detail': 'Unlock the cart to add items.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    oid = request.data.get('original_invoice_item_id')
+    if oid in (None, ''):
+        return Response({'error': 'original_invoice_item_id is required.'}, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        oid_int = int(oid)
+    except (TypeError, ValueError):
+        return Response({'error': 'original_invoice_item_id must be an integer.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    orig_item = get_object_or_404(
+        InvoiceItem.objects.select_related('invoice', 'invoice__store', 'invoice__customer', 'product', 'variant', 'barcode'),
+        pk=oid_int,
+    )
+    if not orig_item.invoice or orig_item.invoice.status not in ELIGIBLE_ORIGINAL_INV_STATUSES:
+        return Response({'error': 'Original invoice line is not on a finalized sale.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    if cart.items.filter(original_invoice_item_id=oid_int).exists():
+        return Response({'error': 'Already in this replacement cart.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    other_rci = (
+        ReplacementCartItem.objects.filter(cart__status='active', original_invoice_item_id=oid_int)
+        .exclude(cart_id=cart.id)
+        .select_related('cart', 'cart__created_by')
+        .first()
+    )
+    if other_rci:
+        owner = other_rci.cart.created_by.username if other_rci.cart.created_by else 'another user'
+        return Response(
+            {'error': f'This item is already locked in Replacement Cart {other_rci.cart.cart_number} (by {owner}).'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    if InvoiceItem.objects.filter(
+        original_invoice_item_id=oid_int,
+        invoice__is_replacement_return=True,
+    ).exclude(invoice__status='void').exists():
+        return Response(
+            {'error': 'This line was already processed on another replacement-return invoice.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    barcode_obj = resolve_invoice_item_barcode(orig_item, scanned_override=None, relink=False)
+    if orig_item.product and orig_item.product.track_inventory and not barcode_obj:
+        return Response(
+            {'error': 'This line has no resolvable catalog barcode. Restore it on the original invoice line first.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    if not barcode_obj and orig_item.product:
+        barcode_obj = single_barcode_for_untracked_product(orig_item.product)
+
+    locked_barcode = None
+    if barcode_obj:
+        locked_barcode = Barcode.objects.select_for_update().get(pk=barcode_obj.pk)
+        if locked_barcode.tag == 'in-cart':
+            active_rci = (
+                ReplacementCartItem.objects.filter(cart__status='active', barcode=locked_barcode)
+                .select_related('cart', 'cart__created_by')
+                .first()
+            )
+            if active_rci:
+                owner = active_rci.cart.created_by.username if active_rci.cart.created_by else 'another user'
+                return Response(
+                    {'error': f'Barcode is locked in Replacement Cart {active_rci.cart.cart_number} (by {owner}).'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        ok, msg = validate_barcode_for_replacement(locked_barcode)
+        if not ok:
+            return Response({'error': msg or 'Barcode not eligible for return.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        old_tag = locked_barcode.tag
+        locked_barcode.tag = 'in-cart'
+        locked_barcode.save(update_fields=['tag'])
+        invalidate_barcode_cache(locked_barcode)
+        create_audit_log(
+            request=request,
+            action='barcode_tag_change',
+            model_name='Barcode',
+            object_id=str(locked_barcode.id),
+            object_name=orig_item.product.name if orig_item.product else '',
+            object_reference=cart.cart_number,
+            barcode=locked_barcode.barcode,
+            changes={
+                'tag': {'old': old_tag, 'new': 'in-cart'},
+                'context': 'replacement_cart_add_item',
+            },
+        )
+
+    next_order = (cart.items.aggregate(m=Max('sort_order'))['m'] or 0) + 1
+    lookup_input = str(request.data.get('lookup_input') or '')[:255]
+    ReplacementCartItem.objects.create(
+        cart=cart,
+        original_invoice_item=orig_item,
+        barcode=locked_barcode,
+        lookup_input=lookup_input,
+        sort_order=next_order,
+    )
+
+    if not cart.customer_id and orig_item.invoice and orig_item.invoice.customer_id:
+        cart.customer_id = orig_item.invoice.customer_id
+        cart.save(update_fields=['customer', 'updated_at'])
+
+    return Response(_serialize_replacement_cart(cart), status=status.HTTP_201_CREATED)
+
+
+@api_view(['PATCH', 'DELETE'])
+@permission_classes([IsAuthenticated])
+@transaction.atomic
+def replacement_pos_cart_item_detail(request, cart_id, item_id):
+    """Update return_tag/accepted_return_price or remove an item (unlocking its barcode)."""
+    cart = _get_replacement_cart(request, cart_id, lock=True)
+    if cart is None:
+        return Response({'error': 'Forbidden'}, status=status.HTTP_403_FORBIDDEN)
+    if cart.locked:
+        return Response(
+            {'error': 'Cart is locked.', 'detail': 'Unlock the cart to edit items.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    item = get_object_or_404(ReplacementCartItem, pk=item_id, cart=cart)
+
+    if request.method == 'DELETE':
+        _release_replacement_cart_item_barcode(item, request, context='replacement_cart_remove_item')
+        item.delete()
+        return Response(_serialize_replacement_cart(cart))
+
+    data = request.data if isinstance(request.data, dict) else {}
+    update_fields = ['updated_at']
+    if 'return_tag' in data:
+        rt = data.get('return_tag')
+        if rt in (None, ''):
+            item.return_tag = None
+        else:
+            rt_norm = str(rt).strip().lower()
+            if rt_norm not in RETURN_TAGS:
+                return Response({'error': 'return_tag must be returned, unknown, or defective.'}, status=status.HTTP_400_BAD_REQUEST)
+            item.return_tag = rt_norm
+        update_fields.append('return_tag')
+
+    if 'accepted_return_price' in data:
+        item.accepted_return_price = str(data.get('accepted_return_price') or '')[:32]
+        update_fields.append('accepted_return_price')
+
+    item.save(update_fields=update_fields)
+    return Response(_serialize_replacement_cart(cart))
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+@transaction.atomic
+def replacement_pos_cart_clear(request, cart_id):
+    """Clear all items in a Replacement POS cart and unlock their barcodes."""
+    cart = _get_replacement_cart(request, cart_id, lock=True)
+    if cart is None:
+        return Response({'error': 'Forbidden'}, status=status.HTTP_403_FORBIDDEN)
+    if cart.locked:
+        return Response(
+            {'error': 'Cart is locked.', 'detail': 'Unlock the cart to clear items.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    for item in cart.items.all():
+        _release_replacement_cart_item_barcode(item, request, context='replacement_cart_clear')
+    cart.items.all().delete()
+    return Response(_serialize_replacement_cart(cart))

@@ -331,6 +331,20 @@ export const posApi = {
         data: { settlement_invoice_type: string; replacement_date?: string; cash_amount?: string | null; upi_amount?: string | null }
       ) =>
         api.post(`/pos/replacement-pos/${id}/finalize/`, data),
+      listCarts: () => api.get('/pos/replacement-pos/carts/'),
+      createCart: (data?: any) => api.post('/pos/replacement-pos/carts/', data || {}),
+      updateCart: (cartId: number, data: any) => api.patch(`/pos/replacement-pos/carts/${cartId}/`, data),
+      deleteCart: (cartId: number) => api.delete(`/pos/replacement-pos/carts/${cartId}/`),
+      addCartItem: (cartId: number, data: { original_invoice_item_id: number; lookup_input?: string }) =>
+        api.post(`/pos/replacement-pos/carts/${cartId}/add-item/`, data),
+      updateCartItem: (
+        cartId: number,
+        itemId: number,
+        data: { return_tag?: string | null; accepted_return_price?: string }
+      ) => api.patch(`/pos/replacement-pos/carts/${cartId}/items/${itemId}/`, data),
+      deleteCartItem: (cartId: number, itemId: number) =>
+        api.delete(`/pos/replacement-pos/carts/${cartId}/items/${itemId}/`),
+      clearCart: (cartId: number) => api.post(`/pos/replacement-pos/carts/${cartId}/clear/`),
     },
     reserveBarcode: (data: { barcode_id: number; action?: 'reserve' | 'release'; restore_tag?: 'new' | 'returned' }) =>
       api.post('/pos/replacement/reserve-barcode/', data),

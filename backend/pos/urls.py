@@ -1,5 +1,14 @@
 from django.urls import path
-from .replacement_pos import replacement_pos_create, replacement_pos_finalize, replacement_pos_lookup
+from .replacement_pos import (
+    replacement_pos_cart_add_item,
+    replacement_pos_cart_clear,
+    replacement_pos_cart_detail,
+    replacement_pos_cart_item_detail,
+    replacement_pos_carts,
+    replacement_pos_create,
+    replacement_pos_finalize,
+    replacement_pos_lookup,
+)
 from .views import (
     pos_session_list_create, pos_session_detail, pos_session_close,
     active_carts_overview,
@@ -91,6 +100,11 @@ urlpatterns = [
     path('pos/replacement-pos/lookup/', replacement_pos_lookup, name='replacement-pos-lookup'),
     path('pos/replacement-pos/create/', replacement_pos_create, name='replacement-pos-create'),
     path('pos/replacement-pos/<int:pk>/finalize/', replacement_pos_finalize, name='replacement-pos-finalize'),
+    path('pos/replacement-pos/carts/', replacement_pos_carts, name='replacement-pos-carts'),
+    path('pos/replacement-pos/carts/<int:cart_id>/', replacement_pos_cart_detail, name='replacement-pos-cart-detail'),
+    path('pos/replacement-pos/carts/<int:cart_id>/add-item/', replacement_pos_cart_add_item, name='replacement-pos-cart-add-item'),
+    path('pos/replacement-pos/carts/<int:cart_id>/items/<int:item_id>/', replacement_pos_cart_item_detail, name='replacement-pos-cart-item-detail'),
+    path('pos/replacement-pos/carts/<int:cart_id>/clear/', replacement_pos_cart_clear, name='replacement-pos-cart-clear'),
     
     # Repair endpoints
     path('pos/repair/invoices/', repair_invoices_list, name='repair-invoices-list'),

@@ -36,6 +36,7 @@ import { ShoppingCart, Search, Plus, Minus, Trash2, Barcode, CheckCircle, XCircl
 import html2canvas from 'html2canvas';
 import ProductForm from '../products/ProductForm';
 import RepairModal from './RepairModal';
+import ReplacementPOS from '../replacement/ReplacementPOS';
 import usePosKeyboardShortcuts from './hooks/usePosKeyboardShortcuts';
 import ShortcutsHelpModal from '../../components/ShortcutsHelpModal';
 import PosTradeInCartModal, {
@@ -383,6 +384,8 @@ async function copyPngBlobToClipboard(blob: Blob): Promise<boolean> {
 }
 
 export default function POS() {
+  const [posMode, setPosMode] = useState<'sale' | 'replacement'>('sale');
+  const [replacementCartCount, setReplacementCartCount] = useState<number>(0);
   const exportSplit = useInvoiceExportSplit();
   const snapshotRowsPerPage = exportSplit.rowsPerPage;
   const [username, setUsername] = useState<string | null>(null);
@@ -3595,7 +3598,7 @@ export default function POS() {
         return !prev;
       });
     },
-    isEnabled: !showRepairModal && !showProductForm && !showCreateCustomerModal
+    isEnabled: posMode === 'sale' && !showRepairModal && !showProductForm && !showCreateCustomerModal
   });
 
   // Show loading while creating cart or if no store
@@ -3734,7 +3737,45 @@ export default function POS() {
             <span className="text-sm text-gray-600 tabular-nums whitespace-nowrap" title={formatAppDate(now, { includeTime: true, withSeconds: true, empty: '' })}>
               {formatAppDate(now, { includeTime: true, withSeconds: true, empty: '' })}
             </span>
-            {cartId && (
+            <div className="inline-flex items-center rounded-lg border border-gray-200 bg-gray-100 p-0.5 shrink-0" role="group" aria-label="POS mode switcher">
+              <button
+                type="button"
+                onClick={() => setPosMode('sale')}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs sm:text-sm font-semibold transition-colors ${
+                  posMode === 'sale'
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'text-gray-700 hover:text-blue-700 hover:bg-white'
+                }`}
+                title="Sale POS"
+              >
+                <ShoppingCart className="h-3.5 w-3.5" />
+                <span>Sale POS</span>
+                {cartTabs.length > 0 && (
+                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${posMode === 'sale' ? 'bg-blue-500 text-white' : 'bg-gray-200 text-gray-700'}`}>
+                    {cartTabs.length}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPosMode('replacement')}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs sm:text-sm font-semibold transition-colors ${
+                  posMode === 'replacement'
+                    ? 'bg-indigo-600 text-white shadow-sm'
+                    : 'text-gray-700 hover:text-indigo-700 hover:bg-white'
+                }`}
+                title="Replacement POS (Sale POS carts stay saved)"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>Replacement POS</span>
+                {replacementCartCount > 0 && (
+                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${posMode === 'replacement' ? 'bg-indigo-500 text-white' : 'bg-gray-200 text-gray-700'}`}>
+                    {replacementCartCount}
+                  </span>
+                )}
+              </button>
+            </div>
+            {posMode === 'sale' && cartId && (
               <Button
                 variant="outline"
                 onClick={handleDeleteCurrentCart}
@@ -3747,19 +3788,33 @@ export default function POS() {
                 <span className="sm:hidden">Delete</span>
               </Button>
             )}
-            <Button
-              variant="primary"
-              onClick={handleNewSale}
-              disabled={createCartMutation.isPending}
-              className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm"
-            >
-              <Sparkles className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-              <span className="hidden sm:inline">New Sale</span>
-              <span className="sm:hidden">New</span>
-            </Button>
+            {posMode === 'sale' && (
+              <Button
+                variant="primary"
+                onClick={handleNewSale}
+                disabled={createCartMutation.isPending}
+                className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm"
+              >
+                <Sparkles className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                <span className="hidden sm:inline">New Sale</span>
+                <span className="sm:hidden">New</span>
+              </Button>
+            )}
           </div>
         </div>
       </div>
+
+      {/* Replacement POS mode (kept mounted for instant 0ms switching & separate carts) */}
+      <div className={posMode === 'replacement' ? '' : 'hidden'}>
+        <ReplacementPOS
+          embedded
+          isActive={posMode === 'replacement'}
+          onCartCountChange={setReplacementCartCount}
+        />
+      </div>
+
+      {/* Sale POS workspace */}
+      <div className={posMode === 'sale' ? 'space-y-6' : 'hidden'}>
 
       {/* Cart Tabs — wrap to new rows (max 6 per row) instead of horizontal scroll */}
       {cartTabs.length > 0 && (
@@ -6212,6 +6267,7 @@ export default function POS() {
           </div>
         </div>
       </Modal>
+      </div>
     </div>
   );
 }

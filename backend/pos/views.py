@@ -2398,6 +2398,20 @@ def cart_items(request, pk):
                 other_item = CartItem.objects.filter(
                     scanned_barcodes__contains=[full_barcode]
                 ).exclude(cart=cart).select_related('cart').first()
+                if not other_item:
+                    rci = (
+                        ReplacementCartItem.objects.filter(cart__status='active', barcode=barcode_obj)
+                        .select_related('cart', 'cart__created_by')
+                        .first()
+                    )
+                    if rci:
+                        owner = rci.cart.created_by.username if rci.cart.created_by else 'another user'
+                        return Response({
+                            'error': 'Barcode locked in Replacement POS',
+                            'message': f'Barcode/SKU {scanned_value_str} is locked in Replacement POS cart {rci.cart.cart_number} (by {owner}) and cannot be added to a sale cart.',
+                            'replacement_cart_id': rci.cart_id,
+                            'replacement_cart_number': rci.cart.cart_number,
+                        }, status=status.HTTP_400_BAD_REQUEST)
                 other_cart_id = other_item.cart_id if other_item else None
                 other_cart_number = other_item.cart.cart_number if other_item and other_item.cart else None
                 cart_info = f' (Cart #{other_cart_number or other_cart_id})' if (other_cart_number or other_cart_id) else ''
@@ -2498,6 +2512,21 @@ def cart_items(request, pk):
                 other_item = CartItem.objects.filter(
                     scanned_barcodes__contains=[barcode_obj.barcode]
                 ).exclude(cart=cart).select_related('cart').first()
+                if not other_item:
+                    rci = (
+                        ReplacementCartItem.objects.filter(cart__status='active', barcode=barcode_obj)
+                        .select_related('cart', 'cart__created_by')
+                        .first()
+                    )
+                    if rci:
+                        owner = rci.cart.created_by.username if rci.cart.created_by else 'another user'
+                        return Response({
+                            'error': 'Barcode locked in Replacement POS',
+                            'message': f'Barcode {scanned_value_str} is locked in Replacement POS cart {rci.cart.cart_number} (by {owner}) and cannot be added to a sale cart.',
+                            'current_tag': barcode_obj.tag,
+                            'replacement_cart_id': rci.cart_id,
+                            'replacement_cart_number': rci.cart.cart_number,
+                        }, status=status.HTTP_400_BAD_REQUEST)
                 other_cart_id = other_item.cart_id if other_item else None
                 other_cart_number = other_item.cart.cart_number if other_item and other_item.cart else None
                 cart_info = f' (Cart #{other_cart_number or other_cart_id})' if (other_cart_number or other_cart_id) else ''

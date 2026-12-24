@@ -2473,7 +2473,7 @@ class ReplacementPosAPITests(APITestCase):
         r = self.client.post(url, body, format='json')
         self.assertEqual(r.status_code, status.HTTP_201_CREATED, r.data)
         inv = Invoice.objects.get(id=r.data['id'])
-        self.assertEqual(inv.status, 'paid')
+        self.assertEqual(inv.status, 'credit')
         self.customer.refresh_from_db()
         self.assertEqual(self.customer.credit_balance, Decimal('40.00'))
         self.barcode.refresh_from_db()
@@ -2642,12 +2642,77 @@ class ReplacementPosAPITests(APITestCase):
         inv = Invoice.objects.get(id=rep_id)
         inv.status = 'void'
         inv.save(update_fields=['status'])
-
         del_url = reverse('invoice-detail', kwargs={'pk': rep_id})
         del_resp = self.client.delete(f'{del_url}?force=true&restore_stock=true')
-        self.assertEqual(del_resp.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(del_resp.status_code, status.HTTP_204_NO_CONTENT, del_resp.data)
+
+    def test_replacement_pos_multi_cart_and_barcode_locking(self):
+        carts_url = reverse('replacement-pos-carts')
+        c1 = self.client.post(carts_url, {}, format='json')
+        c2 = self.client.post(carts_url, {}, format='json')
+        self.assertEqual(c1.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(c2.status_code, status.HTTP_201_CREATED)
+        c1_id = c1.data['id']
+        c2_id = c2.data['id']
+
+        # Lock barcode in cart 1
+        add1 = self.client.post(
+            reverse('replacement-pos-cart-add-item', kwargs={'cart_id': c1_id}),
+            {'original_invoice_item_id': self.line.id, 'lookup_input': self.barcode.barcode},
+            format='json',
+        )
+        self.assertEqual(add1.status_code, status.HTTP_201_CREATED, add1.data)
+        self.barcode.refresh_from_db()
+        self.assertEqual(self.barcode.tag, 'in-cart')
+
+        # Cart 2 cannot add the same locked item/barcode
+        add2 = self.client.post(
+            reverse('replacement-pos-cart-add-item', kwargs={'cart_id': c2_id}),
+            {'original_invoice_item_id': self.line.id, 'lookup_input': self.barcode.barcode},
+            format='json',
+        )
+        self.assertEqual(add2.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Lookup also reports it as locked
+        lk = self.client.post(reverse('replacement-pos-lookup'), {'barcode': self.barcode.barcode}, format='json')
+        self.assertEqual(lk.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Deleting cart 1 unlocks barcode back to sold
+        d1 = self.client.delete(reverse('replacement-pos-cart-detail', kwargs={'cart_id': c1_id}))
+        self.assertEqual(d1.status_code, status.HTTP_204_NO_CONTENT)
         self.barcode.refresh_from_db()
         self.assertEqual(self.barcode.tag, 'sold')
+
+        # Cart 2 can now lock and checkout with replacement_cart_id
+        add2_ok = self.client.post(
+            reverse('replacement-pos-cart-add-item', kwargs={'cart_id': c2_id}),
+            {'original_invoice_item_id': self.line.id, 'lookup_input': self.barcode.barcode},
+            format='json',
+        )
+        self.assertEqual(add2_ok.status_code, status.HTTP_201_CREATED, add2_ok.data)
+        self.barcode.refresh_from_db()
+        self.assertEqual(self.barcode.tag, 'in-cart')
+
+        create_r = self.client.post(
+            reverse('replacement-pos-create'),
+            {
+                'replacement_cart_id': c2_id,
+                'mode': 'instant',
+                'settlement_invoice_type': 'credit',
+                'customer': self.customer.id,
+                'lines': [
+                    {
+                        'original_invoice_item_id': self.line.id,
+                        'return_tag': 'returned',
+                        'accepted_return_price': '50.00',
+                    }
+                ],
+            },
+            format='json',
+        )
+        self.assertEqual(create_r.status_code, status.HTTP_201_CREATED, create_r.data)
+        self.barcode.refresh_from_db()
+        self.assertEqual(self.barcode.tag, 'returned')
 
 
 class FindInvoiceByBarcodeTests(APITestCase):

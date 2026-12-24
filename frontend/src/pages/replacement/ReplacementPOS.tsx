@@ -4,8 +4,6 @@ import { useNavigate } from 'react-router-dom';
 import { posApi, customersApi, wabaApi } from '../../lib/api';
 import {
   clearReplacementDraft,
-  loadReplacementDraft,
-  saveReplacementDraft,
 } from '../../lib/replacementDraftStorage';
 import { formatAppDate, formatNumber } from '../../lib/utils';
 import ProductName from '../../components/ProductName';
@@ -15,6 +13,8 @@ import Select from '../../components/ui/Select';
 import BarcodeScanner from '../../components/BarcodeScanner';
 import ToastContainer from '../../components/ui/Toast';
 import type { Toast } from '../../components/ui/Toast';
+import ShortcutsHelpModal from '../../components/ShortcutsHelpModal';
+import usePosKeyboardShortcuts from '../pos/hooks/usePosKeyboardShortcuts';
 import {
   ArrowLeft,
   Camera,
@@ -30,6 +30,10 @@ import {
   ShoppingCart,
   CheckCircle,
   XCircle,
+  Plus,
+  Lock,
+  LockOpen,
+  Trash,
 } from 'lucide-react';
 
 type LookupLine = {
@@ -59,15 +63,36 @@ function isValidReturnTag(t: ReturnTagChoice | null | undefined): t is ReturnTag
 }
 
 type BasketRow = LookupLine & {
+  /** Backend ReplacementCartItem id when persisted in a replacement cart. */
+  id?: number;
   /** Normalized value used for the successful lookup (typed or scanned), e.g. short code `FOL-29713`. */
   lookup_input?: string | null;
   /** `null` until the user picks a traffic-light tag (never auto-filled). */
   return_tag: ReturnTagChoice | null;
   /** Per-line accepted credit; server requires &gt; 0 for every line (draft and instant); must not exceed sold unit price. */
   accepted_return_price: string;
+  sort_order?: number;
 };
 
 type SelectedCustomer = { id: number; name: string; phone?: string | null };
+
+type ReplacementCartData = {
+  id: number;
+  cart_number: string;
+  customer: number | null;
+  customer_name: string | null;
+  customer_phone?: string | null;
+  mode: 'instant' | 'pending';
+  replacement_date: string;
+  settlement_type: 'cash' | 'upi' | 'mixed' | 'credit';
+  cash_amount: string;
+  upi_amount: string;
+  status: string;
+  locked: boolean;
+  created_at?: string | null;
+  updated_at?: string | null;
+  items: BasketRow[];
+};
 
 function todayYmd(): string {
   return new Date().toISOString().slice(0, 10);
@@ -93,49 +118,35 @@ function acceptedUnitForLine(row: BasketRow): number {
 
 const REPLACEMENT_POS_DRAFT_KEY = 'replacement_pos_draft_v1';
 
-type ReplacementPosDraft = {
-  selectedCustomer?: SelectedCustomer | null;
-  mode?: 'instant' | 'pending';
-  replacementDate?: string;
-  settlementType?: 'cash' | 'upi' | 'mixed' | 'credit';
-  cashAmount?: string;
-  upiAmount?: string;
-  basket?: BasketRow[];
+type ReplacementPOSProps = {
+  embedded?: boolean;
+  isActive?: boolean;
+  onCartCountChange?: (count: number) => void;
 };
 
-export default function ReplacementPOS() {
+export default function ReplacementPOS({ embedded = false, isActive = true, onCartCountChange }: ReplacementPOSProps = {}) {
   const navigate = useNavigate();
-  const initialDraft = useMemo(
-    () => loadReplacementDraft<ReplacementPosDraft>(REPLACEMENT_POS_DRAFT_KEY),
-    []
-  );
-  const [selectedCustomer, setSelectedCustomer] = useState<SelectedCustomer | null>(
-    () => initialDraft?.selectedCustomer ?? null
-  );
+  const [carts, setCarts] = useState<ReplacementCartData[]>([]);
+  const [activeCartId, setActiveCartId] = useState<number | null>(null);
+  const [cartsLoading, setCartsLoading] = useState(true);
+  const [isCreatingCart, setIsCreatingCart] = useState(false);
+  const [isDeletingCart, setIsDeletingCart] = useState(false);
+
+  const [selectedCustomer, setSelectedCustomer] = useState<SelectedCustomer | null>(null);
   const [customerSearch, setCustomerSearch] = useState('');
   const [customerSearchSelectedIndex, setCustomerSearchSelectedIndex] = useState(-1);
-  const [mode, setMode] = useState<'instant' | 'pending'>(
-    () => (initialDraft?.mode === 'instant' || initialDraft?.mode === 'pending' ? initialDraft.mode : 'pending')
-  );
-  const [replacementDate, setReplacementDate] = useState<string>(
-    () => initialDraft?.replacementDate || todayYmd()
-  );
-  const [settlementType, setSettlementType] = useState<'cash' | 'upi' | 'mixed' | 'credit'>(
-    () =>
-      initialDraft?.settlementType && ['cash', 'upi', 'mixed', 'credit'].includes(initialDraft.settlementType)
-        ? initialDraft.settlementType
-        : 'cash'
-  );
-  const [cashAmount, setCashAmount] = useState(() => initialDraft?.cashAmount ?? '');
-  const [upiAmount, setUpiAmount] = useState(() => initialDraft?.upiAmount ?? '');
+  const [mode, setMode] = useState<'instant' | 'pending'>('pending');
+  const [replacementDate, setReplacementDate] = useState<string>(() => todayYmd());
+  const [settlementType, setSettlementType] = useState<'cash' | 'upi' | 'mixed' | 'credit'>('cash');
+  const [cashAmount, setCashAmount] = useState('');
+  const [upiAmount, setUpiAmount] = useState('');
   const [barcodeInput, setBarcodeInput] = useState('');
   const [barcodeStatus, setBarcodeStatus] = useState<'idle' | 'success' | 'error'>('idle');
   const [barcodeMessage, setBarcodeMessage] = useState('');
   const [strictStickerMode, setStrictStickerMode] = useState(true);
   const [showScanner, setShowScanner] = useState(false);
-  const [basket, setBasket] = useState<BasketRow[]>(
-    () => (Array.isArray(initialDraft?.basket) ? initialDraft.basket : [])
-  );
+  const [showShortcutsHelp, setShowShortcutsHelp] = useState(false);
+  const [basket, setBasket] = useState<BasketRow[]>([]);
   const [ambiguousMatches, setAmbiguousMatches] = useState<LookupLine[] | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [now, setNow] = useState(() => new Date());
@@ -144,6 +155,55 @@ export default function ReplacementPOS() {
   const customerManuallyChosenRef = useRef(false);
   /** Last barcode / short code sent to lookup (used when resolving ambiguous matches). */
   const lastLookupInputRef = useRef<string>('');
+  const priceTimersRef = useRef<Record<number, ReturnType<typeof setTimeout>>>({});
+  const amountTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hydratingRef = useRef(false);
+
+  const activeCart = useMemo(
+    () => carts.find((c) => c.id === activeCartId) ?? null,
+    [carts, activeCartId]
+  );
+  const isCartLocked = Boolean(activeCart?.locked);
+
+  const applyCartToState = useCallback((cart: ReplacementCartData | null) => {
+    hydratingRef.current = true;
+    if (!cart) {
+      setSelectedCustomer(null);
+      setMode('pending');
+      setReplacementDate(todayYmd());
+      setSettlementType('cash');
+      setCashAmount('');
+      setUpiAmount('');
+      setBasket([]);
+    } else {
+      setSelectedCustomer(
+        cart.customer
+          ? { id: cart.customer, name: cart.customer_name || `Customer #${cart.customer}`, phone: cart.customer_phone }
+          : null
+      );
+      setMode(cart.mode === 'instant' ? 'instant' : 'pending');
+      setReplacementDate(cart.replacement_date || todayYmd());
+      setSettlementType(
+        ['cash', 'upi', 'mixed', 'credit'].includes(cart.settlement_type) ? cart.settlement_type : 'cash'
+      );
+      setCashAmount(cart.cash_amount || '');
+      setUpiAmount(cart.upi_amount || '');
+      setBasket(Array.isArray(cart.items) ? cart.items : []);
+    }
+    setAmbiguousMatches(null);
+    setBarcodeStatus('idle');
+    setBarcodeMessage('');
+    setTimeout(() => {
+      hydratingRef.current = false;
+    }, 0);
+  }, []);
+
+  const upsertCartInList = useCallback((updated: ReplacementCartData) => {
+    setCarts((prev) => {
+      const exists = prev.some((c) => c.id === updated.id);
+      return exists ? prev.map((c) => (c.id === updated.id ? updated : c)) : [...prev, updated];
+    });
+  }, []);
 
   const showToast = useCallback((message: string, type: 'success' | 'error' | 'info' = 'success') => {
     const id = Math.random().toString(36).substring(7);
@@ -160,21 +220,153 @@ export default function ReplacementPOS() {
     barcodeInputRef.current?.focus();
   }, []);
 
-  useEffect(() => {
-    if (basket.length === 0 && !selectedCustomer) {
+  const loadReplacementCarts = useCallback(async (preferredCartId?: number | null) => {
+    setCartsLoading(true);
+    try {
+      const res = await posApi.replacement.replacementPos.listCarts();
+      let list: ReplacementCartData[] = Array.isArray(res.data) ? res.data : [];
+      if (list.length === 0) {
+        const created = (await posApi.replacement.replacementPos.createCart({})).data as ReplacementCartData;
+        list = [created];
+      }
+      setCarts(list);
+      const target =
+        (preferredCartId ? list.find((c) => c.id === preferredCartId) : null) ||
+        list[0];
+      setActiveCartId(target.id);
+      applyCartToState(target);
       clearReplacementDraft(REPLACEMENT_POS_DRAFT_KEY);
+    } catch (err: any) {
+      showToast(err?.response?.data?.error || 'Failed to load replacement carts', 'error');
+    } finally {
+      setCartsLoading(false);
+    }
+  }, [applyCartToState, showToast]);
+
+  useEffect(() => {
+    loadReplacementCarts();
+  }, [loadReplacementCarts]);
+
+  useEffect(() => {
+    onCartCountChange?.(carts.length);
+  }, [carts.length, onCartCountChange]);
+
+  const syncCartMeta = useCallback(
+    (patch: Record<string, any>) => {
+      if (!activeCartId || hydratingRef.current) return;
+      posApi.replacement.replacementPos
+        .updateCart(activeCartId, patch)
+        .then((res) => {
+          upsertCartInList(res.data);
+        })
+        .catch(() => {});
+    },
+    [activeCartId, upsertCartInList]
+  );
+
+  useEffect(() => {
+    if (!activeCartId || hydratingRef.current) return;
+    syncCartMeta({ customer: selectedCustomer?.id ?? null });
+  }, [selectedCustomer, activeCartId, syncCartMeta]);
+
+  useEffect(() => {
+    if (!activeCartId || hydratingRef.current) return;
+    syncCartMeta({ mode });
+  }, [mode, activeCartId, syncCartMeta]);
+
+  useEffect(() => {
+    if (!activeCartId || hydratingRef.current) return;
+    syncCartMeta({ replacement_date: replacementDate });
+  }, [replacementDate, activeCartId, syncCartMeta]);
+
+  useEffect(() => {
+    if (!activeCartId || hydratingRef.current) return;
+    syncCartMeta({ settlement_type: settlementType });
+  }, [settlementType, activeCartId, syncCartMeta]);
+
+  useEffect(() => {
+    if (!activeCartId || hydratingRef.current) return;
+    if (amountTimerRef.current) clearTimeout(amountTimerRef.current);
+    amountTimerRef.current = setTimeout(() => {
+      syncCartMeta({ cash_amount: cashAmount, upi_amount: upiAmount });
+    }, 350);
+    return () => {
+      if (amountTimerRef.current) clearTimeout(amountTimerRef.current);
+    };
+  }, [cashAmount, upiAmount, activeCartId, syncCartMeta]);
+
+  const handleSelectCart = (cartId: number) => {
+    if (cartId === activeCartId) return;
+    const target = carts.find((c) => c.id === cartId) || null;
+    setActiveCartId(cartId);
+    applyCartToState(target);
+    setTimeout(() => barcodeInputRef.current?.focus(), 0);
+  };
+
+  const handleNewCart = async () => {
+    setIsCreatingCart(true);
+    try {
+      const created = (await posApi.replacement.replacementPos.createCart({})).data as ReplacementCartData;
+      upsertCartInList(created);
+      setActiveCartId(created.id);
+      applyCartToState(created);
+      setTimeout(() => barcodeInputRef.current?.focus(), 0);
+    } catch (err: any) {
+      showToast(err?.response?.data?.error || 'Failed to create replacement cart', 'error');
+    } finally {
+      setIsCreatingCart(false);
+    }
+  };
+
+  const handleDeleteCart = async (targetId?: number) => {
+    const idToDelete = targetId ?? activeCartId;
+    if (!idToDelete) return;
+    const target = carts.find((c) => c.id === idToDelete);
+    if (target?.locked) {
+      showToast('Unlock the cart before deleting it.', 'info');
       return;
     }
-    saveReplacementDraft<ReplacementPosDraft>(REPLACEMENT_POS_DRAFT_KEY, {
-      selectedCustomer,
-      mode,
-      replacementDate,
-      settlementType,
-      cashAmount,
-      upiAmount,
-      basket,
-    });
-  }, [basket, selectedCustomer, mode, replacementDate, settlementType, cashAmount, upiAmount]);
+    if (carts.length <= 1) {
+      showToast('At least one replacement cart must remain open.', 'info');
+      return;
+    }
+    if (
+      target &&
+      target.items.length > 0 &&
+      !window.confirm(`Delete ${target.cart_number} and unlock its ${target.items.length} barcode(s) back to sold?`)
+    ) {
+      return;
+    }
+    setIsDeletingCart(true);
+    try {
+      await posApi.replacement.replacementPos.deleteCart(idToDelete);
+      const remaining = carts.filter((c) => c.id !== idToDelete);
+      setCarts(remaining);
+      if (idToDelete === activeCartId) {
+        const next = remaining[0] ?? null;
+        setActiveCartId(next?.id ?? null);
+        applyCartToState(next);
+      }
+      showToast('Replacement cart deleted & barcodes unlocked', 'info');
+    } catch (err: any) {
+      showToast(err?.response?.data?.error || 'Failed to delete replacement cart', 'error');
+    } finally {
+      setIsDeletingCart(false);
+    }
+  };
+
+  const handleToggleLock = async () => {
+    if (!activeCartId) return;
+    try {
+      const updated = (
+        await posApi.replacement.replacementPos.updateCart(activeCartId, { locked: !isCartLocked })
+      ).data as ReplacementCartData;
+      upsertCartInList(updated);
+      showToast(updated.locked ? 'Cart locked' : 'Cart unlocked', 'info');
+    } catch (err: any) {
+      showToast(err?.response?.data?.error || 'Failed to update cart lock', 'error');
+    }
+  };
 
   const { data: customersResults } = useQuery({
     queryKey: ['customers-search', customerSearch],
@@ -208,6 +400,17 @@ export default function ReplacementPOS() {
 
   const allLinesHaveReturnTag = useMemo(
     () => basket.length > 0 && basket.every((r) => isValidReturnTag(r.return_tag)),
+    [basket]
+  );
+
+  const allLinesHaveValidAcceptedPrice = useMemo(
+    () =>
+      basket.length > 0 &&
+      basket.every((r) => {
+        const acc = parseFloat(String(r.accepted_return_price ?? '').trim());
+        const sold = parseFloat(r.sold_unit_price || '0');
+        return Number.isFinite(acc) && acc > 0 && (sold <= 0 || acc <= sold);
+      }),
     [basket]
   );
 
@@ -269,29 +472,21 @@ export default function ReplacementPOS() {
     );
   }, [basket, selectedCustomer]);
 
-  const addLineFromLookup = useCallback((line: LookupLine, lookupInput?: string | null) => {
+  const addLineFromLookup = useCallback(async (line: LookupLine, lookupInput?: string | null) => {
     if (!line?.original_invoice_item_id) {
       showToast('Unexpected lookup response', 'error');
       return;
     }
+    if (!activeCartId) {
+      showToast('No active replacement cart', 'error');
+      return;
+    }
+    if (isCartLocked) {
+      showToast('Cart is locked. Unlock the cart to add items.', 'info');
+      return;
+    }
     const trimmedLookup = lookupInput?.trim() || '';
-    let isDuplicate = false;
-    setBasket((prev) => {
-      if (prev.some((b) => b.original_invoice_item_id === line.original_invoice_item_id)) {
-        isDuplicate = true;
-        return prev;
-      }
-      return [
-        ...prev,
-        {
-          ...line,
-          lookup_input: trimmedLookup || null,
-          return_tag: null,
-          accepted_return_price: '',
-        },
-      ];
-    });
-    if (isDuplicate) {
+    if (basket.some((b) => b.original_invoice_item_id === line.original_invoice_item_id)) {
       setBarcodeStatus('success');
       setBarcodeMessage('Item already in cart');
       setTimeout(() => {
@@ -300,15 +495,37 @@ export default function ReplacementPOS() {
       }, 1500);
       return;
     }
-    setAmbiguousMatches(null);
-    setBarcodeInput('');
-    setBarcodeStatus('success');
-    setBarcodeMessage('Added to cart');
-    setTimeout(() => {
-      setBarcodeStatus('idle');
-      setBarcodeMessage('');
-    }, 1500);
-  }, [showToast]);
+    try {
+      const updated = (
+        await posApi.replacement.replacementPos.addCartItem(activeCartId, {
+          original_invoice_item_id: line.original_invoice_item_id,
+          lookup_input: trimmedLookup,
+        })
+      ).data as ReplacementCartData;
+      upsertCartInList(updated);
+      setBasket(Array.isArray(updated.items) ? updated.items : []);
+      if (!selectedCustomer && updated.customer) {
+        setSelectedCustomer({
+          id: updated.customer,
+          name: updated.customer_name || `Customer #${updated.customer}`,
+          phone: updated.customer_phone,
+        });
+      }
+      setAmbiguousMatches(null);
+      setBarcodeInput('');
+      setBarcodeStatus('success');
+      setBarcodeMessage('Locked & added to cart');
+      setTimeout(() => {
+        setBarcodeStatus('idle');
+        setBarcodeMessage('');
+      }, 1500);
+    } catch (err: any) {
+      const msg = err?.response?.data?.error || err?.message || 'Could not lock barcode in cart';
+      setBarcodeStatus('error');
+      setBarcodeMessage(String(msg));
+      showToast(String(msg), 'error');
+    }
+  }, [activeCartId, basket, isCartLocked, selectedCustomer, showToast, upsertCartInList]);
 
   const lookupMutation = useMutation({
     mutationFn: async (barcode: string) => {
@@ -355,6 +572,69 @@ export default function ReplacementPOS() {
     },
   });
 
+  const handleUpdateItemTag = (row: BasketRow, nextTag: ReturnTagChoice) => {
+    if (isCartLocked) {
+      showToast('Unlock the cart to edit items.', 'info');
+      return;
+    }
+    setBasket((prev) =>
+      prev.map((b) =>
+        b.original_invoice_item_id === row.original_invoice_item_id ? { ...b, return_tag: nextTag } : b
+      )
+    );
+    if (activeCartId && row.id) {
+      posApi.replacement.replacementPos
+        .updateCartItem(activeCartId, row.id, { return_tag: nextTag })
+        .then((res) => upsertCartInList(res.data))
+        .catch((err: any) => showToast(err?.response?.data?.error || 'Failed to save tag', 'error'));
+    }
+  };
+
+  const handleUpdateItemPrice = (row: BasketRow, nextPrice: string) => {
+    if (isCartLocked) {
+      showToast('Unlock the cart to edit items.', 'info');
+      return;
+    }
+    setBasket((prev) =>
+      prev.map((b) =>
+        b.original_invoice_item_id === row.original_invoice_item_id
+          ? { ...b, accepted_return_price: nextPrice }
+          : b
+      )
+    );
+    if (activeCartId && row.id) {
+      const itemId = row.id;
+      if (priceTimersRef.current[itemId]) clearTimeout(priceTimersRef.current[itemId]);
+      priceTimersRef.current[itemId] = setTimeout(() => {
+        posApi.replacement.replacementPos
+          .updateCartItem(activeCartId, itemId, { accepted_return_price: nextPrice })
+          .then((res) => upsertCartInList(res.data))
+          .catch(() => {});
+      }, 300);
+    }
+  };
+
+  const handleRemoveItem = async (row: BasketRow) => {
+    if (isCartLocked) {
+      showToast('Unlock the cart to remove items.', 'info');
+      return;
+    }
+    if (activeCartId && row.id) {
+      try {
+        const updated = (
+          await posApi.replacement.replacementPos.deleteCartItem(activeCartId, row.id)
+        ).data as ReplacementCartData;
+        upsertCartInList(updated);
+        setBasket(Array.isArray(updated.items) ? updated.items : []);
+        showToast('Item removed & barcode unlocked back to sold', 'info');
+      } catch (err: any) {
+        showToast(err?.response?.data?.error || 'Failed to remove item', 'error');
+      }
+    } else {
+      setBasket((prev) => prev.filter((b) => b.original_invoice_item_id !== row.original_invoice_item_id));
+    }
+  };
+
   const runLookup = useCallback(() => {
     const el = barcodeInputRef.current;
     const raw = (el?.value ?? barcodeInput).trim();
@@ -371,17 +651,26 @@ export default function ReplacementPOS() {
   };
 
   const submitCreate = () => {
+    if (isCartLocked) {
+      showToast('Cart is locked. Unlock the cart before submitting.', 'info');
+      return;
+    }
     if (storeWarning) {
       showToast('All lines must be from the same store. Remove lines from a different sale.', 'error');
       return;
     }
     if (!basket.length) {
       showToast('Add at least one line item', 'error');
+      barcodeInputRef.current?.focus();
       return;
     }
     if (!selectedCustomer?.id) {
       showToast('Please select a customer in "Brought By / Ledger to Reduce" before continuing.', 'error');
       customerInputRef.current?.focus();
+      return;
+    }
+    if (!replacementDate || !/^\d{4}-\d{2}-\d{2}$/.test(replacementDate)) {
+      showToast('Please select a valid Replacement Date.', 'error');
       return;
     }
     for (const row of basket) {
@@ -424,7 +713,23 @@ export default function ReplacementPOS() {
         return;
       }
     }
+    if (mode === 'instant' && settlementType === 'mixed') {
+      const cash = parseFloat(cashAmount || '');
+      const upi = parseFloat(upiAmount || '');
+      if (!Number.isFinite(cash) || cash < 0 || !Number.isFinite(upi) || upi < 0) {
+        showToast('Enter valid Cash and UPI split amounts for mixed settlement.', 'error');
+        return;
+      }
+      if (Math.abs(cash + upi - totalAcceptedCredit) > 0.01) {
+        showToast(
+          `Cash + UPI (₹${formatNumber(cash + upi)}) must equal Accepted Credit Total (₹${formatNumber(totalAcceptedCredit)}).`,
+          'error',
+        );
+        return;
+      }
+    }
     createMutation.mutate({
+      replacement_cart_id: activeCartId ?? undefined,
       customer: selectedCustomer?.id,
       mode,
       replacement_date: replacementDate,
@@ -443,46 +748,289 @@ export default function ReplacementPOS() {
     });
   };
 
-  const clearBasket = () => {
-    if (!basket.length) return;
-    if (window.confirm('Clear all return line items from this list?')) {
-      setBasket([]);
-      setSelectedCustomer(null);
-      clearReplacementDraft(REPLACEMENT_POS_DRAFT_KEY);
+  const clearBasket = async () => {
+    if (!basket.length || !activeCartId) return;
+    if (isCartLocked) {
+      showToast('Unlock the cart before clearing items.', 'info');
+      return;
+    }
+    if (window.confirm('Clear all return line items from this cart and unlock their barcodes?')) {
+      try {
+        const updated = (
+          await posApi.replacement.replacementPos.clearCart(activeCartId)
+        ).data as ReplacementCartData;
+        upsertCartInList(updated);
+        setBasket([]);
+        setSelectedCustomer(null);
+        showToast('Cart cleared & barcodes unlocked', 'info');
+      } catch (err: any) {
+        showToast(err?.response?.data?.error || 'Failed to clear cart', 'error');
+      }
     }
   };
+
+  const submitCreateRef = useRef<() => void>(() => {});
+  submitCreateRef.current = submitCreate;
+
+  const handleToggleReplacementSettlement = useCallback(() => {
+    if (mode === 'pending') {
+      setMode('instant');
+      showToast('Mode: INSTANT · Settlement: ' + settlementType.toUpperCase(), 'info');
+      return;
+    }
+    const order: Array<'cash' | 'upi' | 'mixed' | 'credit'> = ['cash', 'upi', 'mixed', 'credit'];
+    const next = order[(order.indexOf(settlementType) + 1) % order.length];
+    setSettlementType(next);
+    showToast(`Settlement: ${next.toUpperCase()}`, 'info');
+  }, [mode, settlementType, showToast]);
+
+  usePosKeyboardShortcuts({
+    onShowHelp: () => setShowShortcutsHelp((curr) => !curr),
+    onFocusSearch: () => {
+      if (barcodeInputRef.current) {
+        barcodeInputRef.current.focus();
+        barcodeInputRef.current.select();
+      }
+    },
+    onNewSale: handleNewCart,
+    onTogglePaymentMode: handleToggleReplacementSettlement,
+    onCheckout: () => {
+      if (!createMutation.isPending) submitCreateRef.current();
+    },
+    onCompleteSale: () => {
+      if (!createMutation.isPending) submitCreateRef.current();
+    },
+    onDeleteCart: () => handleDeleteCart(),
+    onCancel: () => {
+      if (document.activeElement === barcodeInputRef.current && barcodeInput) {
+        setBarcodeInput('');
+        return;
+      }
+      if (showScanner) setShowScanner(false);
+      if (ambiguousMatches) setAmbiguousMatches(null);
+      if (showShortcutsHelp) setShowShortcutsHelp(false);
+    },
+    onToggleStrictBarcode: () => {
+      setStrictStickerMode((prev) => {
+        showToast(`Strict Sticker Mode: ${!prev ? 'ON' : 'OFF'}`, 'info');
+        return !prev;
+      });
+    },
+    isEnabled: isActive && !showScanner,
+  });
 
   return (
     <div className="space-y-6">
       <ToastContainer toasts={toasts} onRemove={removeToast} />
+      <ShortcutsHelpModal
+        isOpen={showShortcutsHelp}
+        onClose={() => setShowShortcutsHelp(false)}
+      />
 
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 sm:gap-4 flex-1 w-full sm:w-auto">
-          <Button variant="outline" size="sm" onClick={() => navigate('/replacement')} className="shrink-0">
-            <ArrowLeft className="h-4 w-4 mr-1" />
-            Back
-          </Button>
-          <div className="flex items-center gap-2 min-w-0">
-            <ScanLine className="h-7 w-7 sm:h-8 sm:w-8 text-blue-600 shrink-0" />
-            <div>
-              <h1 className="text-xl sm:text-2xl font-bold text-gray-900">Replacement POS</h1>
-              <p className="text-sm text-gray-600">
-                Store comes from the original sale for each scanned barcode. Choose a return tag (traffic lights) for every
-                line. Draft (pending) and instant both require an accepted unit price greater than 0 per line — not above
-                that line&apos;s sold unit price.
-              </p>
+      {!embedded ? (
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 sm:gap-4 flex-1 w-full sm:w-auto">
+            <Button variant="outline" size="sm" onClick={() => navigate('/replacement')} className="shrink-0">
+              <ArrowLeft className="h-4 w-4 mr-1" />
+              Back
+            </Button>
+            <div className="flex items-center gap-2 min-w-0">
+              <ScanLine className="h-7 w-7 sm:h-8 sm:w-8 text-blue-600 shrink-0" />
+              <div>
+                <h1 className="text-xl sm:text-2xl font-bold text-gray-900">Replacement POS</h1>
+                <p className="text-sm text-gray-600">
+                  Store comes from the original sale for each scanned barcode. Choose a return tag (traffic lights) for every
+                  line. Draft (pending) and instant both require an accepted unit price greater than 0 per line — not above
+                  that line&apos;s sold unit price.
+                </p>
+              </div>
             </div>
           </div>
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+            <span
+              className="text-sm text-gray-600 tabular-nums whitespace-nowrap"
+              title={formatAppDate(now, { includeTime: true, withSeconds: true, empty: '' })}
+            >
+              {formatAppDate(now, { includeTime: true, withSeconds: true, empty: '' })}
+            </span>
+            <div className="inline-flex items-center rounded-lg border border-gray-200 bg-gray-100 p-0.5 shrink-0" role="group" aria-label="POS mode switcher">
+              <button
+                type="button"
+                onClick={() => navigate('/pos')}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs sm:text-sm font-semibold text-gray-700 hover:text-blue-700 hover:bg-white transition-colors"
+                title="Switch to Sale POS (replacement carts stay locked & saved)"
+              >
+                <ShoppingCart className="h-3.5 w-3.5" />
+                <span>Sale POS</span>
+              </button>
+              <button
+                type="button"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs sm:text-sm font-semibold bg-indigo-600 text-white shadow-sm"
+                title="Replacement POS (current)"
+              >
+                <ScanLine className="h-3.5 w-3.5" />
+                <span>Replacement POS</span>
+              </button>
+            </div>
+            {activeCartId && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleToggleLock}
+                className={`flex items-center gap-1.5 text-xs sm:text-sm ${
+                  isCartLocked ? 'border-amber-400 bg-amber-50 text-amber-800' : ''
+                }`}
+                title={isCartLocked ? 'Unlock replacement cart' : 'Lock replacement cart'}
+              >
+                {isCartLocked ? <Lock className="h-3.5 w-3.5 sm:h-4 sm:w-4" /> : <LockOpen className="h-3.5 w-3.5 sm:h-4 sm:w-4" />}
+                <span className="hidden sm:inline">{isCartLocked ? 'Locked' : 'Lock'}</span>
+              </Button>
+            )}
+            {activeCartId && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => handleDeleteCart()}
+                disabled={isDeletingCart || carts.length <= 1 || isCartLocked}
+                className="flex items-center gap-1.5 text-red-600 border-red-300 hover:bg-red-50 text-xs sm:text-sm"
+                title={
+                  isCartLocked
+                    ? 'Unlock the cart to delete it.'
+                    : carts.length <= 1
+                    ? 'At least one replacement cart must remain.'
+                    : 'Delete current replacement cart'
+                }
+              >
+                <Trash className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                <span className="hidden sm:inline">Delete Cart</span>
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setShowShortcutsHelp(true)}
+              className="flex items-center gap-1.5 text-xs sm:text-sm"
+              title="Keyboard Shortcuts (F1)"
+            >
+              <span>? F1</span>
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={handleNewCart}
+              disabled={isCreatingCart || cartsLoading}
+              className="flex items-center gap-1.5 text-xs sm:text-sm"
+            >
+              <Plus className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+              <span>New Cart</span>
+            </Button>
+          </div>
         </div>
-        <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
-          <span
-            className="text-sm text-gray-600 tabular-nums whitespace-nowrap"
-            title={formatAppDate(now, { includeTime: true, withSeconds: true, empty: '' })}
-          >
-            {formatAppDate(now, { includeTime: true, withSeconds: true, empty: '' })}
-          </span>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-indigo-50/70 border border-indigo-200 rounded-xl px-3 py-2">
+          <p className="text-xs text-indigo-900">
+            <strong>Replacement POS:</strong> Scan sold barcodes to lock them into this return cart. Sale POS carts stay untouched.
+          </p>
+          <div className="flex items-center gap-2 shrink-0">
+            {activeCartId && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleToggleLock}
+                className={`flex items-center gap-1.5 text-xs ${
+                  isCartLocked ? 'border-amber-400 bg-amber-50 text-amber-800' : 'bg-white'
+                }`}
+              >
+                {isCartLocked ? <Lock className="h-3.5 w-3.5" /> : <LockOpen className="h-3.5 w-3.5" />}
+                <span>{isCartLocked ? 'Locked' : 'Lock'}</span>
+              </Button>
+            )}
+            {activeCartId && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => handleDeleteCart()}
+                disabled={isDeletingCart || carts.length <= 1 || isCartLocked}
+                className="flex items-center gap-1.5 text-red-600 border-red-300 bg-white hover:bg-red-50 text-xs"
+              >
+                <Trash className="h-3.5 w-3.5" />
+                <span>Delete Cart</span>
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setShowShortcutsHelp(true)}
+              className="flex items-center gap-1.5 text-xs bg-white"
+              title="Keyboard Shortcuts (F1)"
+            >
+              <span>? F1</span>
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={handleNewCart}
+              disabled={isCreatingCart || cartsLoading}
+              className="flex items-center gap-1.5 text-xs"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>New Return Cart</span>
+            </Button>
+          </div>
         </div>
-      </div>
+      )}
+
+      {/* Multi-cart tabs for Replacement POS */}
+      {carts.length > 0 && (
+        <div className="bg-white rounded-lg shadow border border-gray-200 flex items-start gap-2 p-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-1.5 flex-1">
+            {carts.map((c, idx) => {
+              const isActive = c.id === activeCartId;
+              const itemCount = isActive ? basket.length : c.items?.length || 0;
+              const label = c.customer_name?.trim()
+                ? c.customer_name.trim()
+                : `Return ${idx + 1}`;
+              return (
+                <div
+                  key={c.id}
+                  onClick={() => handleSelectCart(c.id)}
+                  className={`flex items-center gap-1.5 px-2.5 py-2 rounded-md cursor-pointer transition-all w-full min-w-0 h-10 ${
+                    isActive
+                      ? 'bg-blue-600 text-white shadow-md ring-2 ring-blue-400'
+                      : 'bg-gray-100 text-gray-800 hover:bg-gray-200'
+                  }`}
+                  title={`${c.cart_number}${c.customer_name ? ` · ${c.customer_name}` : ''} (${itemCount} item${itemCount === 1 ? '' : 's'})`}
+                >
+                  {c.locked && <Lock className="h-3.5 w-3.5 shrink-0" />}
+                  <span className="truncate text-xs font-semibold flex-1">{label}</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                      isActive ? 'bg-blue-500 text-white' : 'bg-gray-200 text-gray-700'
+                    }`}
+                  >
+                    {itemCount}
+                  </span>
+                  {carts.length > 1 && !c.locked && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteCart(c.id);
+                      }}
+                      className={`p-0.5 rounded hover:bg-black/10 shrink-0 ${
+                        isActive ? 'text-white/90 hover:text-white' : 'text-gray-500 hover:text-red-600'
+                      }`}
+                      title="Close cart & unlock barcodes"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {customerWarning && (
         <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-900 text-sm shadow-sm">
@@ -684,7 +1232,7 @@ export default function ReplacementPOS() {
                 </div>
                 <div>
                 <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-1.5">
-                  Replacement Date (When is replacement of?)
+                  Replacement Date (When is replacement of?) <span className="text-red-500">*</span>
                 </label>
                 <Input
                   type="date"
@@ -1041,15 +1589,7 @@ export default function ReplacementPOS() {
                             <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
-                                onClick={() =>
-                                  setBasket((prev) =>
-                                    prev.map((b) =>
-                                      b.original_invoice_item_id === row.original_invoice_item_id
-                                        ? { ...b, return_tag: 'returned' }
-                                        : b
-                                    )
-                                  )
-                                }
+                                onClick={() => handleUpdateItemTag(row, 'returned')}
                                 className={`w-5 h-5 rounded-full bg-green-500 border-2 transition-all hover:scale-110 ${
                                   row.return_tag === 'returned'
                                     ? 'border-gray-900 scale-110 shadow-sm ring-1 ring-green-200'
@@ -1059,15 +1599,7 @@ export default function ReplacementPOS() {
                               />
                               <button
                                 type="button"
-                                onClick={() =>
-                                  setBasket((prev) =>
-                                    prev.map((b) =>
-                                      b.original_invoice_item_id === row.original_invoice_item_id
-                                        ? { ...b, return_tag: 'defective' }
-                                        : b
-                                    )
-                                  )
-                                }
+                                onClick={() => handleUpdateItemTag(row, 'defective')}
                                 className={`w-5 h-5 rounded-full bg-red-500 border-2 transition-all hover:scale-110 ${
                                   row.return_tag === 'defective'
                                     ? 'border-gray-900 scale-110 shadow-sm ring-1 ring-red-200'
@@ -1077,15 +1609,7 @@ export default function ReplacementPOS() {
                               />
                               <button
                                 type="button"
-                                onClick={() =>
-                                  setBasket((prev) =>
-                                    prev.map((b) =>
-                                      b.original_invoice_item_id === row.original_invoice_item_id
-                                        ? { ...b, return_tag: 'unknown' }
-                                        : b
-                                    )
-                                  )
-                                }
+                                onClick={() => handleUpdateItemTag(row, 'unknown')}
                                 className={`w-5 h-5 rounded-full bg-yellow-400 border-2 transition-all hover:scale-110 ${
                                   row.return_tag === 'unknown'
                                     ? 'border-gray-900 scale-110 shadow-sm ring-1 ring-yellow-200'
@@ -1129,16 +1653,7 @@ export default function ReplacementPOS() {
                                       : 'bg-amber-50/40 border-amber-300'
                                 }`}
                                 value={row.accepted_return_price}
-                                onChange={(e) => {
-                                  const v = e.target.value;
-                                  setBasket((prev) =>
-                                    prev.map((b) =>
-                                      b.original_invoice_item_id === row.original_invoice_item_id
-                                        ? { ...b, accepted_return_price: v }
-                                        : b
-                                    )
-                                  );
-                                }}
+                                onChange={(e) => handleUpdateItemPrice(row, e.target.value)}
                               />
                             </div>
                             {acceptedTooHigh ? (
@@ -1158,9 +1673,7 @@ export default function ReplacementPOS() {
 
                           <button
                             type="button"
-                            onClick={() =>
-                              setBasket((prev) => prev.filter((b) => b.original_invoice_item_id !== row.original_invoice_item_id))
-                            }
+                            onClick={() => handleRemoveItem(row)}
                             className="px-2.5 rounded-lg text-red-600 bg-red-50 border border-red-200 hover:bg-red-100 transition-all flex items-center justify-center"
                             title="Remove line"
                           >
@@ -1283,14 +1796,29 @@ export default function ReplacementPOS() {
                   Choose a return tag for each line (green, red, or yellow) before you can complete this return.
                 </p>
               )}
+
+              {basket.length > 0 && allLinesHaveReturnTag && !allLinesHaveValidAcceptedPrice && (
+                <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                  Enter an accepted price (&gt; ₹0 and &le; sold price) for every line before submitting.
+                </p>
+              )}
             </div>
             <Button
               variant="primary"
               className="w-full h-11 text-sm font-semibold"
               onClick={submitCreate}
-              disabled={createMutation.isPending || !basket.length || !selectedCustomer || storeWarning || !allLinesHaveReturnTag}
+              disabled={
+                createMutation.isPending ||
+                isCartLocked ||
+                !basket.length ||
+                !selectedCustomer ||
+                !replacementDate ||
+                storeWarning ||
+                !allLinesHaveReturnTag ||
+                !allLinesHaveValidAcceptedPrice
+              }
             >
-              {createMutation.isPending ? 'Working…' : mode === 'instant' ? 'Create & finalize' : 'Create draft'}
+              {createMutation.isPending ? 'Working…' : mode === 'instant' ? 'Create & finalize (F9)' : 'Create draft (F9)'}
             </Button>
             {mode === 'instant' && settlementType === 'mixed' && totalAcceptedCredit > 0 && (
               <p className="mt-2 text-xs text-gray-500 text-center">

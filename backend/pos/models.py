@@ -105,6 +105,70 @@ class CartItem(models.Model):
         ]
 
 
+class ReplacementCart(models.Model):
+    """Multi-cart persistence and barcode locking for Replacement POS."""
+    STATUS_CHOICES = [
+        ('active', 'Active'),
+        ('completed', 'Completed'),
+        ('cancelled', 'Cancelled'),
+    ]
+    MODE_CHOICES = [
+        ('instant', 'Instant'),
+        ('pending', 'Pending'),
+    ]
+    SETTLEMENT_CHOICES = [
+        ('cash', 'Cash'),
+        ('upi', 'UPI'),
+        ('mixed', 'Mixed'),
+        ('credit', 'Credit'),
+    ]
+
+    cart_number = models.CharField(max_length=100, unique=True)
+    customer = models.ForeignKey(
+        Customer, on_delete=models.SET_NULL, null=True, blank=True, related_name='replacement_carts'
+    )
+    mode = models.CharField(max_length=20, choices=MODE_CHOICES, default='pending')
+    replacement_date = models.DateField(null=True, blank=True)
+    settlement_type = models.CharField(max_length=20, choices=SETTLEMENT_CHOICES, default='cash')
+    cash_amount = models.CharField(max_length=32, blank=True, default='')
+    upi_amount = models.CharField(max_length=32, blank=True, default='')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='active', db_index=True)
+    locked = models.BooleanField(default=False)
+    created_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, related_name='replacement_carts'
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return self.cart_number
+
+    class Meta:
+        db_table = 'replacement_carts'
+        ordering = ['created_at', 'id']
+
+
+class ReplacementCartItem(models.Model):
+    """Line item in a Replacement POS cart; locks the returned barcode while active."""
+    cart = models.ForeignKey(ReplacementCart, on_delete=models.CASCADE, related_name='items')
+    original_invoice_item = models.ForeignKey(
+        'InvoiceItem', on_delete=models.CASCADE, related_name='replacement_cart_items'
+    )
+    barcode = models.ForeignKey(
+        'catalog.Barcode', on_delete=models.SET_NULL, null=True, blank=True, related_name='replacement_cart_items'
+    )
+    lookup_input = models.CharField(max_length=255, blank=True, default='')
+    return_tag = models.CharField(max_length=20, null=True, blank=True)
+    accepted_return_price = models.CharField(max_length=32, blank=True, default='')
+    sort_order = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'replacement_cart_items'
+        ordering = ['sort_order', 'id']
+
+
 class Invoice(models.Model):
     """Invoices"""
     STATUS_CHOICES = [

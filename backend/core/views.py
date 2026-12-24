@@ -722,7 +722,7 @@ def global_search(request):
         if search_type == 'barcode_status':
             # Also search by tag (exact match, e.g. "sold", "new", "defective", "returned")
             barcode_q |= Q(tag__iexact=query_clean.lower())
-        barcodes = (
+        barcodes = list(
             Barcode.objects
             .filter(barcode_q)
             .select_related('product', 'purchase__supplier', 'purchase_item__purchase__supplier')
@@ -730,9 +730,103 @@ def global_search(request):
                 'invoice_items__invoice',
                 'invoice_items__invoice__customer',
                 'defective_move_outs__move_out',
-            )
-        )[:20]
+            )[:20]
+        )
         add_to_results('barcodes', barcodes, BarcodeSerializer)
+        if results.get('barcodes'):
+            from backend.pos.models import CartItem as PosCartItem, ReplacementCartItem
+
+            bc_ids = [b.id for b in barcodes]
+            by_bc_id = {b.id: b for b in barcodes}
+
+            # Map active ReplacementCart locks
+            rep_locks = {}
+            for rci in (
+                ReplacementCartItem.objects.filter(cart__status='active', barcode_id__in=bc_ids)
+                .select_related('cart', 'cart__created_by')
+            ):
+                rep_locks[rci.barcode_id] = {
+                    'type': 'replacement',
+                    'cart_number': rci.cart.cart_number,
+                    'username': rci.cart.created_by.username if rci.cart.created_by else None,
+                }
+
+            for entry in results['barcodes']:
+                b = by_bc_id.get(entry.get('id'))
+                if not b:
+                    continue
+                entry['product_name'] = b.product.name if b.product else None
+                entry['product_sku'] = b.product.sku if b.product else None
+
+                sale_items = []
+                repl_items = []
+                for ii in b.invoice_items.all():
+                    inv = getattr(ii, 'invoice', None)
+                    if not inv or inv.status == 'void':
+                        continue
+                    if getattr(inv, 'is_replacement_return', False):
+                        repl_items.append((inv, ii))
+                    else:
+                        sale_items.append((inv, ii))
+
+                sale_items.sort(key=lambda pair: (pair[0].created_at, pair[1].id), reverse=True)
+                repl_items.sort(key=lambda pair: (pair[0].created_at, pair[1].id), reverse=True)
+
+                if sale_items:
+                    s_inv, s_ii = sale_items[0]
+                    u_price = s_ii.manual_unit_price if s_ii.manual_unit_price is not None else s_ii.unit_price
+                    entry['sale_summary'] = {
+                        'invoice_id': s_inv.id,
+                        'invoice_number': s_inv.invoice_number,
+                        'sold_date': s_inv.created_at.isoformat() if s_inv.created_at else None,
+                        'customer_name': s_inv.customer.name if s_inv.customer else None,
+                        'invoice_type_display': s_inv.get_invoice_type_display(),
+                        'sold_price': str(u_price) if u_price is not None else None,
+                    }
+                else:
+                    entry['sale_summary'] = None
+
+                if repl_items:
+                    r_inv, r_ii = repl_items[0]
+                    r_date = r_inv.replacement_date.isoformat() if r_inv.replacement_date else (
+                        r_inv.created_at.isoformat() if r_inv.created_at else None
+                    )
+                    entry['replacement_summary'] = {
+                        'invoice_id': r_inv.id,
+                        'invoice_number': r_inv.invoice_number,
+                        'replacement_date': r_date,
+                        'customer_name': r_inv.customer.name if r_inv.customer else None,
+                        'original_customer_name': r_ii.original_customer_name or None,
+                        'return_tag': r_ii.replacement_return_tag or None,
+                        'accepted_return_price': str(r_ii.accepted_return_price) if r_ii.accepted_return_price is not None else None,
+                        'replacement_mode': r_inv.replacement_mode or None,
+                        'status': r_inv.status,
+                    }
+                else:
+                    entry['replacement_summary'] = None
+
+                if b.tag == 'in-cart':
+                    if b.id in rep_locks:
+                        entry['in_cart_info'] = rep_locks[b.id]
+                    else:
+                        ci = (
+                            PosCartItem.objects.filter(
+                                cart__status__in=['active', 'held'],
+                                scanned_barcodes__contains=[b.barcode],
+                            )
+                            .select_related('cart', 'cart__created_by')
+                            .first()
+                        )
+                        if ci and ci.cart:
+                            entry['in_cart_info'] = {
+                                'type': 'pos',
+                                'cart_number': ci.cart.cart_number,
+                                'username': ci.cart.created_by.username if ci.cart.created_by else None,
+                            }
+                        else:
+                            entry['in_cart_info'] = None
+                else:
+                    entry['in_cart_info'] = None
     
     # Search Customers
     if search_type in ['all', 'customer']:

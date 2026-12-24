@@ -101,6 +101,15 @@ def get_barcode_status_message(barcode_obj, sold_invoice=None):
             tag_display = barcode_obj.get_tag_display() if hasattr(barcode_obj, 'get_tag_display') and barcode_obj else 'Defective'
             return f'This item cannot be added as it is already {tag_display.lower()}.', 'defective'
         elif tag == 'in-cart':
+            from backend.pos.models import ReplacementCartItem
+            rci = (
+                ReplacementCartItem.objects.filter(cart__status='active', barcode=barcode_obj)
+                .select_related('cart', 'cart__created_by')
+                .first()
+            )
+            if rci:
+                owner = rci.cart.created_by.username if rci.cart.created_by else 'another user'
+                return f'Locked in Replacement POS cart ({rci.cart.cart_number} by {owner})', 'in_cart'
             return 'In cart', 'in_cart'
         else:
             return 'This item cannot be added due to unknown status.', 'unknown'
@@ -2118,6 +2127,19 @@ def update_barcode_tag(request, barcode_id):
     
     old_tag = barcode_obj.tag
 
+    if old_tag == 'in-cart':
+        from backend.pos.models import ReplacementCartItem
+        rci = (
+            ReplacementCartItem.objects.filter(cart__status='active', barcode=barcode_obj)
+            .select_related('cart', 'cart__created_by')
+            .first()
+        )
+        if rci:
+            owner = rci.cart.created_by.username if rci.cart.created_by else 'another user'
+            return Response({
+                'error': f'Barcode is locked in Replacement POS cart {rci.cart.cart_number} (by {owner}). Remove or delete it from Replacement POS to restore to sold.'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
     if new_tag == 'sold':
         return Response({
             'error': 'Cannot set barcode tag to "sold" manually. Complete a sale in POS instead.'
@@ -2254,6 +2276,18 @@ def bulk_update_barcode_tags(request):
         for barcode_id in barcode_ids:
             try:
                 barcode_obj = Barcode.objects.select_for_update().get(pk=barcode_id)
+                if barcode_obj.tag == 'in-cart':
+                    from backend.pos.models import ReplacementCartItem
+                    rci = (
+                        ReplacementCartItem.objects.filter(cart__status='active', barcode=barcode_obj)
+                        .select_related('cart')
+                        .first()
+                    )
+                    if rci:
+                        errors.append(
+                            f'{barcode_obj.barcode}: locked in Replacement POS cart {rci.cart.cart_number}; remove from Replacement POS instead.'
+                        )
+                        continue
                 old_tag = barcode_obj.tag
                 
                 # Validate transitions (same rules as single update)
