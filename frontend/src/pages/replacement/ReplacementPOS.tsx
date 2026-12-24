@@ -251,9 +251,22 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
     onCartCountChange?.(carts.length);
   }, [carts.length, onCartCountChange]);
 
+  const cartsRef = useRef<ReplacementCartData[]>([]);
+  useEffect(() => {
+    cartsRef.current = carts;
+  }, [carts]);
+
   const syncCartMeta = useCallback(
     (patch: Record<string, any>) => {
       if (!activeCartId || hydratingRef.current) return;
+      const cur = cartsRef.current.find((c) => c.id === activeCartId);
+      if (cur) {
+        const unchanged = Object.entries(patch).every(([k, v]) => {
+          const curVal = (cur as any)[k];
+          return (curVal ?? null) === (v ?? null) || String(curVal ?? '') === String(v ?? '');
+        });
+        if (unchanged) return;
+      }
       posApi.replacement.replacementPos
         .updateCart(activeCartId, patch)
         .then((res) => {
@@ -264,7 +277,7 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
           if (msg) {
             showToast(String(msg), 'error');
             if ('customer' in patch) {
-              const prevCart = carts.find((c) => c.id === activeCartId);
+              const prevCart = cartsRef.current.find((c) => c.id === activeCartId);
               hydratingRef.current = true;
               setSelectedCustomer(
                 prevCart?.customer
@@ -278,7 +291,7 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
           }
         });
     },
-    [activeCartId, carts, showToast, upsertCartInList]
+    [activeCartId, showToast, upsertCartInList]
   );
 
   useEffect(() => {
@@ -385,16 +398,17 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
     }
   };
 
+  const [customerDropdownOpen, setCustomerDropdownOpen] = useState(false);
+
   const { data: customersResults } = useQuery({
-    queryKey: ['customers-search', customerSearch],
+    queryKey: ['customers-search', customerSearch.trim()],
     queryFn: async () => {
       const q = customerSearch.trim();
-      if (q.length < 2) return [];
-      const res = await customersApi.list({ search: q });
+      const res = await customersApi.list(q ? { search: q } : undefined);
       const d = res.data;
       return Array.isArray(d) ? d : d?.results || [];
     },
-    enabled: customerSearch.trim().length >= 2,
+    enabled: customerDropdownOpen || customerSearch.trim().length >= 1,
   });
 
   const customersList = useMemo(() => (Array.isArray(customersResults) ? customersResults : []), [customersResults]);
@@ -1167,7 +1181,10 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                         : 'Type customer name (e.g. PANKAJ) whose ledger to reduce...'
                     }
                     value={customerSearch}
+                    onFocus={() => setCustomerDropdownOpen(true)}
+                    onBlur={() => setTimeout(() => setCustomerDropdownOpen(false), 180)}
                     onChange={(e) => {
+                      setCustomerDropdownOpen(true);
                       setCustomerSearch(e.target.value);
                       setCustomerSearchSelectedIndex(-1);
                       if (e.target.value.trim() && selectedCustomer) {
@@ -1205,8 +1222,8 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                       selectedCustomer && !customerSearch ? 'pl-[185px] sm:pl-[270px]' : ''
                     }`}
                   />
-                  {customerSearch && customersList.length > 0 && (
-                    <div className="absolute z-10 w-full mt-1 bg-white border border-gray-200 rounded-lg shadow-lg max-h-48 overflow-y-auto">
+                  {(customerDropdownOpen || customerSearch.trim().length >= 1) && customersList.length > 0 && (
+                    <div className="absolute z-20 w-full mt-1 bg-white border border-gray-200 rounded-lg shadow-lg max-h-48 overflow-y-auto">
                       {customersList.map((customer: { id: number; name: string; phone?: string; customer_group_name?: string }, index: number) => {
                         const isSelected = index === customerSearchSelectedIndex;
                         return (

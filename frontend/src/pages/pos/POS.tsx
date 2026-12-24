@@ -405,6 +405,7 @@ export default function POS() {
   const [upiAmount, setUpiAmount] = useState<string>('');
   const [selectedCustomer, setSelectedCustomer] = useState<any>(null);
   const [customerSearch, setCustomerSearch] = useState('');
+  const [customerDropdownOpen, setCustomerDropdownOpen] = useState(false);
   const [isSearchTyped, setIsSearchTyped] = useState(false);
   const [showCreateCustomerModal, setShowCreateCustomerModal] = useState(false);
   const [newCustomerName, setNewCustomerName] = useState('');
@@ -1130,14 +1131,17 @@ export default function POS() {
   const { data: customersResponse } = useQuery({
     queryKey: ['customers', customerSearch.trim(), repairGroupId],
     queryFn: async () => {
-      const params: any = { search: customerSearch.trim() };
+      const params: any = {};
+      if (customerSearch.trim()) {
+        params.search = customerSearch.trim();
+      }
       if (repairGroupId) {
         params.exclude_group = repairGroupId;
       }
       const response = await customersApi.list(params);
       return response.data;
     },
-    enabled: customerSearch.trim().length > 0,
+    enabled: customerDropdownOpen || customerSearch.trim().length > 0,
     retry: false,
   });
 
@@ -3944,8 +3948,13 @@ export default function POS() {
                     placeholder={selectedCustomer && !customerSearch ? "" : "Search customer by name or phone..."}
                     value={customerSearch}
                     disabled={isCartLocked}
+                    onFocus={() => {
+                      if (!isCartLocked) setCustomerDropdownOpen(true);
+                    }}
+                    onBlur={() => setTimeout(() => setCustomerDropdownOpen(false), 180)}
                     onChange={(e) => {
                       if (isCartLocked) return;
+                      setCustomerDropdownOpen(true);
                       setCustomerSearch(e.target.value);
                       setCustomerSearchSelectedIndex(-1);
                       // Clear selected customer when user starts typing
@@ -4002,7 +4011,7 @@ export default function POS() {
                       : ''
                       }`}
                   />
-                  {customerSearch && customersResponse && (() => {
+                  {(customerDropdownOpen || customerSearch.trim().length > 0) && customersResponse && (() => {
                     const customers = (() => {
                       if (Array.isArray(customersResponse.results)) return customersResponse.results;
                       if (Array.isArray(customersResponse.data)) return customersResponse.data;
