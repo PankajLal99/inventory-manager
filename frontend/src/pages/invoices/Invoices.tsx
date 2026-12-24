@@ -542,10 +542,10 @@ export default function Invoices() {
   const exchangeProfitTotal = parseAmount(replacementProfitSummary?.exchange_profit_total);
   const exchangeItemsCount = Number(replacementProfitSummary?.exchange_items_count || 0);
   const replacementCostTotal = showReplacement
-    ? filteredInvoices.reduce((s, inv) => s + invoiceDisplayTotal(inv), 0)
+    ? -filteredInvoices.reduce((s, inv) => s + invoiceDisplayTotal(inv), 0)
     : 0;
   const replacementPaidTotal = showReplacement
-    ? filteredInvoices.reduce((s, inv) => s + invoiceDisplayPaid(inv), 0)
+    ? -filteredInvoices.reduce((s, inv) => s + invoiceDisplayPaid(inv), 0)
     : 0;
   const replacementMarginTotal = replacementPaidTotal - replacementCostTotal;
   const combinedProfit = paidDifference + creditDifference + replacementNonOverlappingProfit;
@@ -989,8 +989,8 @@ export default function Invoices() {
                     </TableCell>
                     {canSeeTotalColumn && (
                       <TableCell align="right">
-                        <span className="font-semibold text-gray-900">
-                          ₹{formatNumber(invoiceDisplayTotal(invoice))}
+                        <span className={`font-semibold ${invoice.is_replacement_return ? 'text-red-600' : 'text-gray-900'}`}>
+                          {formatSignedINR(invoice.is_replacement_return ? -invoiceDisplayTotal(invoice) : invoiceDisplayTotal(invoice))}
                         </span>
                         {invoice.replacement_summary && parseAmount(invoice.replacement_summary.total_cost_credit) > 0 && (
                           <div className="text-[11px] text-indigo-700 font-normal">
@@ -1000,8 +1000,8 @@ export default function Invoices() {
                       </TableCell>
                     )}
                     <TableCell align="right">
-                      <span className="text-green-600 font-medium">
-                        ₹{formatNumber(invoiceDisplayPaid(invoice))}
+                      <span className={`font-medium ${invoice.is_replacement_return ? 'text-red-600' : 'text-green-600'}`}>
+                        {formatSignedINR(invoice.is_replacement_return ? -invoiceDisplayPaid(invoice) : invoiceDisplayPaid(invoice))}
                       </span>
                       {invoice.replacement_summary && parseAmount(invoice.replacement_summary.total_credit) > 0 && (
                         <div className="text-[11px] text-indigo-700 font-normal">
@@ -1096,18 +1096,32 @@ export default function Invoices() {
                     <TableCell>{' '}</TableCell>
                   </TableRow>
                   {showReplacement && (
-                    <TableRow className="bg-indigo-50/80 border-t border-indigo-200 font-medium">
-                      <TableCell colSpan={5}>
-                        <span>Replacement Margin (Paid − Cost)</span>
-                        <span className="ml-2 text-xs text-indigo-700 font-normal">
-                          (Paid {formatSignedINR(replacementPaidTotal)} − Cost {formatSignedINR(replacementCostTotal)})
-                        </span>
-                      </TableCell>
-                      <TableCell align="right" className={`font-semibold ${replacementMarginTotal < 0 ? 'text-red-600' : 'text-indigo-800'}`}>
-                        {formatSignedINR(replacementMarginTotal)}
-                      </TableCell>
-                      <TableCell>{' '}</TableCell>
-                    </TableRow>
+                    <>
+                      <TableRow className="bg-red-50/70 border-t border-red-200 font-medium">
+                        <TableCell colSpan={5}>
+                          <span>Total Replacement (Refunded)</span>
+                          <span className="ml-2 text-xs text-red-700/80 font-normal">
+                            — Total credited/refunded on replacement bills (Cost recovered: {formatSignedINR(replacementCostTotal)})
+                          </span>
+                        </TableCell>
+                        <TableCell align="right" className={replacementPaidTotal < 0 ? 'text-red-600 font-semibold' : 'text-gray-900'}>
+                          {formatSignedINR(replacementPaidTotal)}
+                        </TableCell>
+                        <TableCell>{' '}</TableCell>
+                      </TableRow>
+                      <TableRow className="bg-indigo-50/80 border-t border-indigo-200 font-medium">
+                        <TableCell colSpan={5}>
+                          <span>Replacement Margin Impact (Paid − Cost)</span>
+                          <span className="ml-2 text-xs text-indigo-700 font-normal">
+                            (Refunded {formatSignedINR(replacementPaidTotal)} − Cost {formatSignedINR(replacementCostTotal)})
+                          </span>
+                        </TableCell>
+                        <TableCell align="right" className={`font-semibold ${replacementMarginTotal < 0 ? 'text-red-600' : 'text-indigo-800'}`}>
+                          {formatSignedINR(replacementMarginTotal)}
+                        </TableCell>
+                        <TableCell>{' '}</TableCell>
+                      </TableRow>
+                    </>
                   )}
                   <TableRow className="bg-purple-50/80 border-t border-gray-200 font-medium">
                     <TableCell colSpan={5}>
