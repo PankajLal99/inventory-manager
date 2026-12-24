@@ -1963,6 +1963,20 @@ export default function InvoiceDetail() {
     if (!isRepairInvoice && (isReplInvoice || String(inv?.invoice_type || '').toLowerCase() === 'credit')) {
       const replType = String(inv?.invoice_type || 'credit').trim();
       const replTypeLabel = replType ? replType.charAt(0).toUpperCase() + replType.slice(1).toLowerCase() : 'Credit';
+      const tradeInsList = Array.isArray(inv?.pos_trade_ins) ? inv.pos_trade_ins : [];
+      const tradeInPrintItems =
+        showTotals && tradeInsList.length > 0
+          ? tradeInsList.map((ti: any) => {
+              const credit = parseFloat(String(ti?.credit ?? '0')) || 0;
+              return {
+                product_name: `${ti?.product_name || 'Replacement Item'} (Replacement)`,
+                quantity: -1,
+                unit_price: credit,
+                line_total: -credit,
+              };
+            })
+          : [];
+      const netTotalQty = totalPcs - tradeInsList.length;
       return buildCreditInvoiceHtml({
         variant: isReplInvoice ? 'replacement' : 'invoice',
         paymentLabel: isReplInvoice ? `Replacement (${replTypeLabel})` : undefined,
@@ -1970,22 +1984,25 @@ export default function InvoiceDetail() {
         customer_name: customerName,
         store_name: storeName,
         created_at: inv.created_at,
-        subtotal: subtotalBeforeTradeIn,
+        subtotal: tradeInsList.length > 0 ? totalAmount : subtotalBeforeTradeIn,
         total: totalAmount,
         notes: inv.notes || '',
         status: inv.status,
-        items: pageGroups.map((group) => {
-          const avgUnitPrice = group.totalQuantity > 0 ? group.totalAmount / group.totalQuantity : 0;
-          const productDisplay = group.brand ? `${group.name} (${group.brand})` : group.name;
-          return {
-            product_name: productDisplay,
-            quantity: group.totalQuantity,
-            unit_price: avgUnitPrice,
-            line_total: group.totalAmount,
-          };
-        }),
-        totalQty: totalPcs,
-        totalItems: lineCount,
+        items: [
+          ...pageGroups.map((group) => {
+            const avgUnitPrice = group.totalQuantity > 0 ? group.totalAmount / group.totalQuantity : 0;
+            const productDisplay = group.brand ? `${group.name} (${group.brand})` : group.name;
+            return {
+              product_name: productDisplay,
+              quantity: group.totalQuantity,
+              unit_price: avgUnitPrice,
+              line_total: group.totalAmount,
+            };
+          }),
+          ...tradeInPrintItems,
+        ],
+        totalQty: netTotalQty,
+        totalItems: lineCount + tradeInsList.length,
         partIndex,
         partCount,
         showTotals,

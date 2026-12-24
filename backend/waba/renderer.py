@@ -187,7 +187,7 @@ def _render_pos_credit_invoice_docs(
         payment_label = 'On Credit'
         terms_text = 'Credit sale — payable as per account ledger. Goods once sold will not be taken back without prior approval.'
     dated_str = created.strftime('%d/%m/%Y %-I:%M %p') if created else ''
-    subtotal_amt = Decimal(str(getattr(invoice, 'subtotal', None) or total_amt))
+    subtotal_amt = total_amt if getattr(invoice, 'pos_trade_ins', None) else Decimal(str(getattr(invoice, 'subtotal', None) or total_amt))
     total_lines = len(grouped)
     color_rules = _load_product_name_color_rules()
     chunks = _chunk(grouped, 20)
@@ -200,10 +200,10 @@ def _render_pos_credit_invoice_docs(
         rows_html = []
         for i, g in enumerate(page_rows):
             bg = row_alt if i % 2 == 1 else '#ffffff'
-            avg_price = (g['total'] / g['qty']) if g['qty'] > 0 else g['unit_price']
+            avg_price = (g['total'] / g['qty']) if g['qty'] != 0 else g['unit_price']
             name_html = _format_product_name_html(g['name'], color_rules)
-            qty_str = f"-{_fmt_qty(g['qty'])}" if is_replacement else _fmt_qty(g['qty'])
-            amt_str = f"-{_fmt_num_compact(g['total'])}" if is_replacement else _fmt_num_compact(g['total'])
+            qty_str = f"-{_fmt_qty(abs(g['qty']))}" if (is_replacement or g['qty'] < 0) else _fmt_qty(g['qty'])
+            amt_str = f"-{_fmt_num_compact(abs(g['total']))}" if (is_replacement or g['total'] < 0) else _fmt_num_compact(g['total'])
             rows_html.append(
                 f'<tr style="background:{bg};">'
                 f'<td style="border:1px solid {primary_border};padding:7px 8px;text-align:center;width:42px;color:{muted};font-weight:600;">{line_offset + i + 1}</td>'
@@ -396,6 +396,20 @@ def render_pos_invoice_pngs(invoice, *, quantity_only: bool = False) -> list[byt
             grouped.append(row)
         by_key[key]['qty'] += qty
         by_key[key]['total'] += line_total
+
+    trade_ins = getattr(invoice, 'pos_trade_ins', None)
+    if isinstance(trade_ins, list) and trade_ins:
+        for ti in trade_ins:
+            if not isinstance(ti, dict):
+                continue
+            ti_name = (ti.get('product_name') or 'Replacement Item').strip()
+            ti_credit = Decimal(str(ti.get('credit') or '0'))
+            grouped.append({
+                'name': f'{ti_name} (Replacement)',
+                'qty': Decimal('-1'),
+                'total': -ti_credit,
+                'unit_price': ti_credit,
+            })
 
     store_name = invoice.store.name if getattr(invoice, 'store', None) else ''
     is_repair = (hasattr(invoice, 'repair') and invoice.repair is not None) or (

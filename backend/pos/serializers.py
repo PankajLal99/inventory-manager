@@ -484,6 +484,30 @@ class RepairSerializer(serializers.ModelSerializer):
         read_only_fields = ['barcode', 'created_at', 'updated_at']
 
 
+def _trade_in_cost_for_invoice(obj):
+    """Sum purchase cost of returned items in obj.pos_trade_ins (if any)."""
+    trade_ins = getattr(obj, 'pos_trade_ins', None)
+    if not isinstance(trade_ins, list) or not trade_ins:
+        return Decimal('0.00')
+    item_ids = []
+    for entry in trade_ins:
+        if isinstance(entry, dict) and entry.get('invoice_item_id'):
+            try:
+                item_ids.append(int(entry['invoice_item_id']))
+            except (TypeError, ValueError):
+                pass
+    if not item_ids:
+        return Decimal('0.00')
+    total_cost = Decimal('0.00')
+    for ii in InvoiceItem.objects.filter(pk__in=item_ids).select_related('barcode__purchase_item'):
+        cost = ii.purchase_price
+        if (cost is None or cost <= 0) and ii.barcode and ii.barcode.purchase_item:
+            cost = ii.barcode.purchase_item.unit_price
+        if cost and cost > 0:
+            total_cost += Decimal(str(cost))
+    return total_cost
+
+
 class InvoiceSerializer(serializers.ModelSerializer):
     items = InvoiceItemSerializer(many=True, read_only=True)
     payments = PaymentSerializer(many=True, read_only=True)
@@ -571,7 +595,8 @@ class InvoiceSerializer(serializers.ModelSerializer):
         """
         item_count = getattr(obj, '_items_count', None)
         if item_count is not None and int(item_count) > 0:
-            return float(getattr(obj, '_items_total_agg', Decimal('0.00')) or Decimal('0.00'))
+            raw_cost = Decimal(str(getattr(obj, '_items_total_agg', Decimal('0.00')) or Decimal('0.00')))
+            return float(max(raw_cost - _trade_in_cost_for_invoice(obj), Decimal('0.00')))
 
         amount_profile = self.context.get('amount_profile')
         if amount_profile == 'repair_list':
@@ -586,7 +611,9 @@ class InvoiceSerializer(serializers.ModelSerializer):
         """
         item_count = getattr(obj, '_items_count', None)
         if item_count is not None and int(item_count) > 0:
-            return float(getattr(obj, '_items_paid_agg', Decimal('0.00')) or Decimal('0.00'))
+            raw_paid = Decimal(str(getattr(obj, '_items_paid_agg', Decimal('0.00')) or Decimal('0.00')))
+            trade_in = Decimal(str(getattr(obj, 'trade_in_credit', Decimal('0.00')) or Decimal('0.00')))
+            return float(max(raw_paid - trade_in, Decimal('0.00')))
 
         amount_profile = self.context.get('amount_profile')
         if amount_profile == 'repair_list':
@@ -784,13 +811,16 @@ class InvoiceListSerializer(serializers.ModelSerializer):
     def get_computed_total(self, obj):
         item_count = getattr(obj, '_items_count', None)
         if item_count is not None and int(item_count) > 0:
-            return float(getattr(obj, '_items_total_agg', Decimal('0.00')) or Decimal('0.00'))
+            raw_cost = Decimal(str(getattr(obj, '_items_total_agg', Decimal('0.00')) or Decimal('0.00')))
+            return float(max(raw_cost - _trade_in_cost_for_invoice(obj), Decimal('0.00')))
         return 0.0
 
     def get_computed_paid(self, obj):
         item_count = getattr(obj, '_items_count', None)
         if item_count is not None and int(item_count) > 0:
-            return float(getattr(obj, '_items_paid_agg', Decimal('0.00')) or Decimal('0.00'))
+            raw_paid = Decimal(str(getattr(obj, '_items_paid_agg', Decimal('0.00')) or Decimal('0.00')))
+            trade_in = Decimal(str(getattr(obj, 'trade_in_credit', Decimal('0.00')) or Decimal('0.00')))
+            return float(max(raw_paid - trade_in, Decimal('0.00')))
         return float(obj.total or Decimal('0.00'))
 
     def get_replacement_summary(self, obj):

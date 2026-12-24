@@ -275,6 +275,51 @@ def _compute_replacement_profit_summary(
                 except Exception:
                     pass
 
+    # Also aggregate in-POS trade-in returns (pos_trade_ins) profit in the same scope
+    ti_qs = (
+        Invoice.objects
+        .filter(trade_in_credit__gt=0, pos_trade_ins__isnull=False)
+        .exclude(status__in=['void', 'draft'])
+        .exclude(invoice_type='pending')
+        .annotate(_effective_date=TruncDate('created_at'))
+    )
+    if store:
+        ti_qs = ti_qs.filter(store_id=store)
+    if customer:
+        ti_qs = ti_qs.filter(customer_id=customer)
+    if search:
+        ti_qs = ti_qs.filter(
+            Q(invoice_number__icontains=search)
+            | Q(customer__name__icontains=search)
+        )
+    if page_date is not None:
+        ti_qs = ti_qs.filter(_effective_date=page_date)
+    elif date:
+        ti_qs = ti_qs.filter(_effective_date=date)
+    else:
+        if date_from:
+            ti_qs = ti_qs.filter(_effective_date__gte=date_from)
+        if date_to:
+            ti_qs = ti_qs.filter(_effective_date__lte=date_to)
+
+    for ti_list in ti_qs.values_list('pos_trade_ins', flat=True):
+        if not isinstance(ti_list, list):
+            continue
+        for entry in ti_list:
+            if not isinstance(entry, dict):
+                continue
+            try:
+                orig_c = Decimal(str(entry.get('original_line_credit') or entry.get('credit') or '0'))
+                acc_c = Decimal(str(entry.get('credit') or '0'))
+                original_sold_total += orig_c
+                refunded_total += acc_c
+                ti_prof = orig_c - acc_c
+                replacement_profit += ti_prof
+                non_overlapping_profit += ti_prof
+                items_count += 1
+            except Exception:
+                pass
+
     return {
         'original_sold_total': str(original_sold_total),
         'refunded_total': str(refunded_total),

@@ -143,7 +143,7 @@ export function buildCreditInvoiceHtml(input: CreditInvoiceHtmlInput): string {
 
   const rows = items.map((item, idx) => {
     const rawQty = Math.round(parseFloat(String(item.quantity ?? 0)) || 0);
-    const qty = Math.abs(rawQty);
+    const qty = isReturn ? Math.abs(rawQty) : rawQty;
     const price = Math.abs(parseFloat(String(item.unit_price ?? 0)) || 0);
     const rawAmount =
       parseFloat(String(item.line_total ?? qty * price)) || qty * price;
@@ -195,7 +195,7 @@ export function buildCreditInvoiceHtml(input: CreditInvoiceHtmlInput): string {
         ? `${fmtReturnQty(qty)} ${RETURN_UNIT}`
         : `${fmtQty(qty)} Pcs.`;
   const fmtReplAmount = (amt: number) =>
-    isReplacement ? `-${formatAmountINR(Math.abs(amt))}` : formatAmountINR(amt);
+    isReplacement || amt < 0 ? `-${formatAmountINR(Math.abs(amt))}` : formatAmountINR(amt);
   const fmtReplMoney = (amt: number) =>
     isReplacement ? `-₹ ${formatAmountINR(Math.abs(amt))}` : fmtMoney(amt);
   const replAmountWords = isReplacement
