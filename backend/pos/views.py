@@ -315,7 +315,9 @@ def _compute_replacement_profit_summary(
                 refunded_total += acc_c
                 ti_prof = orig_c - acc_c
                 replacement_profit += ti_prof
-                non_overlapping_profit += ti_prof
+                # Do NOT add ti_prof to non_overlapping_profit: the invoice's own
+                # (computed_paid - computed_total) already subtracts accepted credit
+                # and returned purchase cost, so adding ti_prof again would double-count.
                 items_count += 1
             except Exception:
                 pass
