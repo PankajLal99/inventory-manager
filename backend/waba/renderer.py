@@ -109,12 +109,16 @@ def _render_pos_credit_invoice_docs(
         secondary, text, muted, row_alt, table_head = '#312e81', '#1e1b4b', '#4f46e5', '#f5f7ff', '#e0e7ff'
         inv_type_raw = (getattr(invoice, 'invoice_type', None) or 'credit').strip().upper()
         header_subtitle = 'REPLACEMENT RETURN INVOICE'
+        number_label = 'Return No.'
+        summary_title = 'Return Summary'
         payment_label = f'Replacement ({inv_type_raw.title()})'
         terms_text = 'Replacement return — accepted return settled against customer account / payment.'
     else:
         primary, primary_pale, primary_border = PRIMARY, PRIMARY_PALE, PRIMARY_BORDER
         secondary, text, muted, row_alt, table_head = SECONDARY, TEXT, MUTED, ROW_ALT, TABLE_HEAD
         header_subtitle = 'CREDIT SALE INVOICE'
+        number_label = 'Invoice No.'
+        summary_title = 'Invoice Summary'
         payment_label = 'On Credit'
         terms_text = 'Credit sale — payable as per account ledger. Goods once sold will not be taken back without prior approval.'
     dated_str = created.strftime('%d/%m/%Y %-I:%M %p') if created else ''
@@ -168,7 +172,7 @@ def _render_pos_credit_invoice_docs(
             f'  <div style="position:absolute;bottom:-20px;right:24px;width:64px;height:64px;border-radius:50%;background:{primary_border};opacity:0.35;"></div>'
             f'  <div style="position:absolute;top:16px;left:-12px;width:40px;height:40px;border-radius:10px;background:{primary};opacity:0.12;transform:rotate(20deg);"></div>'
             f'  <table style="position:relative;width:100%;border-collapse:collapse;border:2px solid {primary};font-size:12px;background:#fff;">'
-            f'    <tr><td colspan="2" style="padding:9px 14px;background:{primary};color:#fff;font-weight:700;letter-spacing:0.5px;text-transform:uppercase;">Invoice Summary</td></tr>'
+            f'    <tr><td colspan="2" style="padding:9px 14px;background:{primary};color:#fff;font-weight:700;letter-spacing:0.5px;text-transform:uppercase;">{_esc(summary_title)}</td></tr>'
             f'    <tr><td style="padding:8px 14px;color:{muted};font-weight:600;border-bottom:1px solid {primary_border};">Total Items</td><td style="padding:8px 14px;text-align:right;font-weight:700;border-bottom:1px solid {primary_border};">{total_lines} {"Line" if total_lines == 1 else "Lines"} · {_esc(_fmt_qty(total_pcs))} Pcs.</td></tr>'
             f'    <tr><td style="padding:8px 14px;color:{muted};font-weight:600;border-bottom:1px solid {primary_border};">Sub Total</td><td style="padding:8px 14px;text-align:right;font-weight:700;border-bottom:1px solid {primary_border};">₹ {_esc(_fmt_num_compact(subtotal_amt))}</td></tr>'
             f'    <tr><td style="padding:9px 14px;background:{primary};color:#fff;font-weight:700;">Total</td><td style="padding:9px 14px;background:{primary};color:#fff;font-weight:800;text-align:right;">₹ {_esc(_fmt_num_compact(total_amt))}</td></tr>'
@@ -210,7 +214,7 @@ def _render_pos_credit_invoice_docs(
             <div style="font-size:11px;font-weight:600;margin-top:4px;letter-spacing:0.5px;text-transform:uppercase;">{_esc(header_subtitle)}</div>
           </td>
           <td style="vertical-align:middle;text-align:right;width:240px;">
-            <div style="font-size:11px;font-weight:700;text-transform:uppercase;">Invoice No.</div>
+            <div style="font-size:11px;font-weight:700;text-transform:uppercase;">{_esc(number_label)}</div>
             <div style="font-size:17px;font-weight:800;margin-top:4px;">{_esc(invoice_no)}</div>
           </td>
         </tr>
@@ -225,7 +229,7 @@ def _render_pos_credit_invoice_docs(
         </td>
         <td style="width:42%;vertical-align:top;padding:14px 20px;">
           <table style="width:100%;border-collapse:collapse;font-size:12px;">
-            <tr><td style="color:{muted};font-weight:600;padding:2px 0;">Invoice No.</td><td style="text-align:right;font-weight:700;padding:2px 0;">{_esc(invoice_no)}</td></tr>
+            <tr><td style="color:{muted};font-weight:600;padding:2px 0;">{_esc(number_label)}</td><td style="text-align:right;font-weight:700;padding:2px 0;">{_esc(invoice_no)}</td></tr>
             <tr><td style="color:{muted};font-weight:600;padding:2px 0;">Dated</td><td style="text-align:right;font-weight:700;padding:2px 0;">{_esc(dated_str)}</td></tr>
             <tr><td style="color:{muted};font-weight:600;padding:2px 0;">Payment</td><td style="text-align:right;font-weight:700;color:{primary};padding:2px 0;">{_esc(payment_label)}</td></tr>
           </table>
@@ -424,7 +428,7 @@ def render_pos_invoice_pngs(invoice, *, quantity_only: bool = False) -> list[byt
             <div style="font-size:11px;margin-top:6px;color:rgba(255,255,255,0.9);">{_esc(SHOP_ADDRESS)}</div>
           </td>
           <td style="vertical-align:middle;text-align:right;width:230px;">
-            <div style="font-size:11px;font-weight:700;text-transform:uppercase;">Invoice No.</div>
+            <div style="font-size:11px;font-weight:700;text-transform:uppercase;">{_esc(number_label)}</div>
             <div style="font-size:15px;font-weight:800;margin-top:4px;">{_esc(invoice_no)}</div>
           </td>
         </tr>
