@@ -259,9 +259,26 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
         .then((res) => {
           upsertCartInList(res.data);
         })
-        .catch(() => {});
+        .catch((err: any) => {
+          const msg = err?.response?.data?.error;
+          if (msg) {
+            showToast(String(msg), 'error');
+            if ('customer' in patch) {
+              const prevCart = carts.find((c) => c.id === activeCartId);
+              hydratingRef.current = true;
+              setSelectedCustomer(
+                prevCart?.customer
+                  ? { id: prevCart.customer, name: prevCart.customer_name || `Customer #${prevCart.customer}`, phone: prevCart.customer_phone }
+                  : null
+              );
+              setTimeout(() => {
+                hydratingRef.current = false;
+              }, 0);
+            }
+          }
+        });
     },
-    [activeCartId, upsertCartInList]
+    [activeCartId, carts, showToast, upsertCartInList]
   );
 
   useEffect(() => {

@@ -955,6 +955,15 @@ def _serialize_replacement_cart(cart):
     }
 
 
+def _find_other_active_cart_for_customer(customer_id, exclude_cart_id=None):
+    if not customer_id:
+        return None
+    qs = ReplacementCart.objects.filter(status='active', customer_id=customer_id).select_related('customer', 'created_by')
+    if exclude_cart_id is not None:
+        qs = qs.exclude(pk=exclude_cart_id)
+    return qs.first()
+
+
 @api_view(['GET', 'POST'])
 @permission_classes([IsAuthenticated])
 def replacement_pos_carts(request):
@@ -979,6 +988,14 @@ def replacement_pos_carts(request):
     customer_obj = None
     if data.get('customer') not in (None, ''):
         customer_obj = Customer.objects.filter(pk=int(data['customer'])).first()
+        if customer_obj:
+            other_cart = _find_other_active_cart_for_customer(customer_obj.id)
+            if other_cart:
+                owner = other_cart.created_by.username if other_cart.created_by else 'another user'
+                return Response(
+                    {'error': f'Customer {customer_obj.name} already has an active Replacement Cart ({other_cart.cart_number} by {owner}).'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
     cart_number = f"RCART-{timezone.now().strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:4].upper()}"
     while ReplacementCart.objects.filter(cart_number=cart_number).exists():
@@ -1033,7 +1050,15 @@ def replacement_pos_cart_detail(request, cart_id):
         if cid in (None, ''):
             cart.customer = None
         else:
-            cart.customer = get_object_or_404(Customer, pk=int(cid))
+            cust_obj = get_object_or_404(Customer, pk=int(cid))
+            other_cart = _find_other_active_cart_for_customer(cust_obj.id, exclude_cart_id=cart.id)
+            if other_cart:
+                owner = other_cart.created_by.username if other_cart.created_by else 'another user'
+                return Response(
+                    {'error': f'Customer {cust_obj.name} already has an active Replacement Cart ({other_cart.cart_number} by {owner}).'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            cart.customer = cust_obj
         update_fields.append('customer')
 
     if 'mode' in data:
@@ -1118,6 +1143,18 @@ def replacement_pos_cart_add_item(request, cart_id):
             {'error': 'This line was already processed on another replacement-return invoice.'},
             status=status.HTTP_400_BAD_REQUEST,
         )
+
+    if not cart.customer_id and orig_item.invoice and orig_item.invoice.customer_id:
+        other_cart = _find_other_active_cart_for_customer(
+            orig_item.invoice.customer_id, exclude_cart_id=cart.id
+        )
+        if other_cart:
+            cust_name = orig_item.invoice.customer.name if orig_item.invoice.customer else f'Customer #{orig_item.invoice.customer_id}'
+            owner = other_cart.created_by.username if other_cart.created_by else 'another user'
+            return Response(
+                {'error': f'Customer {cust_name} already has an active Replacement Cart ({other_cart.cart_number} by {owner}). Use that cart instead.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
     barcode_obj = resolve_invoice_item_barcode(orig_item, scanned_override=None, relink=False)
     if orig_item.product and orig_item.product.track_inventory and not barcode_obj:

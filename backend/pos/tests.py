@@ -2714,6 +2714,36 @@ class ReplacementPosAPITests(APITestCase):
         self.barcode.refresh_from_db()
         self.assertEqual(self.barcode.tag, 'returned')
 
+    def test_replacement_pos_duplicate_customer_cart_blocked(self):
+        carts_url = reverse('replacement-pos-carts')
+        c1 = self.client.post(carts_url, {'customer': self.customer.id}, format='json')
+        self.assertEqual(c1.status_code, status.HTTP_201_CREATED)
+
+        # Creating a second cart for the same customer is blocked
+        c2_dup = self.client.post(carts_url, {'customer': self.customer.id}, format='json')
+        self.assertEqual(c2_dup.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Creating an empty cart 2 then setting the same customer via PATCH is blocked
+        c2 = self.client.post(carts_url, {}, format='json')
+        self.assertEqual(c2.status_code, status.HTTP_201_CREATED)
+        c2_id = c2.data['id']
+        p2 = self.client.patch(
+            reverse('replacement-pos-cart-detail', kwargs={'cart_id': c2_id}),
+            {'customer': self.customer.id},
+            format='json',
+        )
+        self.assertEqual(p2.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Scanning an item belonging to self.customer into empty cart 2 is also blocked
+        add2 = self.client.post(
+            reverse('replacement-pos-cart-add-item', kwargs={'cart_id': c2_id}),
+            {'original_invoice_item_id': self.line.id, 'lookup_input': self.barcode.barcode},
+            format='json',
+        )
+        self.assertEqual(add2.status_code, status.HTTP_400_BAD_REQUEST)
+        self.barcode.refresh_from_db()
+        self.assertEqual(self.barcode.tag, 'sold')
+
 
 class FindInvoiceByBarcodeTests(APITestCase):
     """find-invoice must ignore replacement-return lines and report invoice numbers when ambiguous."""
