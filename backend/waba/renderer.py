@@ -137,23 +137,30 @@ def _render_pos_credit_invoice_docs(
             avg_price = (g['total'] / g['qty']) if g['qty'] > 0 else g['unit_price']
             name_upper = (g['name'] or '').upper()
             name_color = '#15803d' if ('FOLDER' in name_upper or 'CROWN' in name_upper) else text
+            qty_str = f"-{_fmt_qty(g['qty'])}" if is_replacement else _fmt_qty(g['qty'])
+            amt_str = f"-{_fmt_num_compact(g['total'])}" if is_replacement else _fmt_num_compact(g['total'])
             rows_html.append(
                 f'<tr style="background:{bg};">'
                 f'<td style="border:1px solid {primary_border};padding:7px 8px;text-align:center;width:42px;color:{muted};font-weight:600;">{line_offset + i + 1}</td>'
                 f'<td style="border:1px solid {primary_border};padding:7px 8px;text-align:left;font-weight:600;color:{name_color};">{_esc(g["name"])}</td>'
-                f'<td style="border:1px solid {primary_border};padding:7px 8px;text-align:right;width:64px;font-weight:700;">{_esc(_fmt_qty(g["qty"]))}</td>'
+                f'<td style="border:1px solid {primary_border};padding:7px 8px;text-align:right;width:64px;font-weight:700;">{_esc(qty_str)}</td>'
                 f'<td style="border:1px solid {primary_border};padding:7px 8px;text-align:center;width:52px;color:{muted};">Pcs.</td>'
                 f'<td style="border:1px solid {primary_border};padding:7px 8px;text-align:right;width:82px;font-weight:600;">{_esc(_fmt_num_compact(avg_price))}</td>'
-                f'<td style="border:1px solid {primary_border};padding:7px 8px;text-align:right;width:96px;font-weight:700;color:{secondary};">{_esc(_fmt_num_compact(g["total"]))}</td>'
+                f'<td style="border:1px solid {primary_border};padding:7px 8px;text-align:right;width:96px;font-weight:700;color:{secondary};">{_esc(amt_str)}</td>'
                 f'</tr>'
             )
         line_offset += len(page_rows)
+
+        total_pcs_str = f"-{_fmt_qty(total_pcs)}" if is_replacement else _fmt_qty(total_pcs)
+        subtotal_str = f"-₹ {_fmt_num_compact(subtotal_amt)}" if is_replacement else f"₹ {_fmt_num_compact(subtotal_amt)}"
+        total_str = f"-₹ {_fmt_num_compact(total_amt)}" if is_replacement else f"₹ {_fmt_num_compact(total_amt)}"
+        words_str = f"Minus {_indian_amount_in_words(total_amt)}" if is_replacement else _indian_amount_in_words(total_amt)
 
         qty_footer_row = (
             f'<tr>'
             f'<td style="border:1px solid {secondary};padding:7px 8px;background:{table_head};"></td>'
             f'<td style="border:1px solid {secondary};padding:7px 8px;background:{table_head};font-size:12px;font-weight:700;color:{secondary};">Total Quantity</td>'
-            f'<td colspan="2" style="border:1px solid {secondary};padding:7px 8px;background:{table_head};text-align:right;font-size:12px;font-weight:700;color:{secondary};">{_esc(_fmt_qty(total_pcs))} Pcs.</td>'
+            f'<td colspan="2" style="border:1px solid {secondary};padding:7px 8px;background:{table_head};text-align:right;font-size:12px;font-weight:700;color:{secondary};">{_esc(total_pcs_str)} Pcs.</td>'
             f'<td style="border:1px solid {secondary};padding:7px 8px;background:{table_head};"></td>'
             f'<td style="border:1px solid {secondary};padding:7px 8px;background:{table_head};"></td>'
             f'</tr>'
@@ -173,13 +180,13 @@ def _render_pos_credit_invoice_docs(
             f'  <div style="position:absolute;top:16px;left:-12px;width:40px;height:40px;border-radius:10px;background:{primary};opacity:0.12;transform:rotate(20deg);"></div>'
             f'  <table style="position:relative;width:100%;border-collapse:collapse;border:2px solid {primary};font-size:12px;background:#fff;">'
             f'    <tr><td colspan="2" style="padding:9px 14px;background:{primary};color:#fff;font-weight:700;letter-spacing:0.5px;text-transform:uppercase;">{_esc(summary_title)}</td></tr>'
-            f'    <tr><td style="padding:8px 14px;color:{muted};font-weight:600;border-bottom:1px solid {primary_border};">Total Items</td><td style="padding:8px 14px;text-align:right;font-weight:700;border-bottom:1px solid {primary_border};">{total_lines} {"Line" if total_lines == 1 else "Lines"} · {_esc(_fmt_qty(total_pcs))} Pcs.</td></tr>'
-            f'    <tr><td style="padding:8px 14px;color:{muted};font-weight:600;border-bottom:1px solid {primary_border};">Sub Total</td><td style="padding:8px 14px;text-align:right;font-weight:700;border-bottom:1px solid {primary_border};">₹ {_esc(_fmt_num_compact(subtotal_amt))}</td></tr>'
-            f'    <tr><td style="padding:9px 14px;background:{primary};color:#fff;font-weight:700;">Total</td><td style="padding:9px 14px;background:{primary};color:#fff;font-weight:800;text-align:right;">₹ {_esc(_fmt_num_compact(total_amt))}</td></tr>'
+            f'    <tr><td style="padding:8px 14px;color:{muted};font-weight:600;border-bottom:1px solid {primary_border};">Total Items</td><td style="padding:8px 14px;text-align:right;font-weight:700;border-bottom:1px solid {primary_border};">{total_lines} {"Line" if total_lines == 1 else "Lines"} · {_esc(total_pcs_str)} Pcs.</td></tr>'
+            f'    <tr><td style="padding:8px 14px;color:{muted};font-weight:600;border-bottom:1px solid {primary_border};">Sub Total</td><td style="padding:8px 14px;text-align:right;font-weight:700;border-bottom:1px solid {primary_border};">{_esc(subtotal_str)}</td></tr>'
+            f'    <tr><td style="padding:9px 14px;background:{primary};color:#fff;font-weight:700;">Total</td><td style="padding:9px 14px;background:{primary};color:#fff;font-weight:800;text-align:right;">{_esc(total_str)}</td></tr>'
             f'  </table>'
             f'  <div style="position:relative;margin-top:12px;padding:10px 14px;background:#fff;border:1px solid {primary_border};border-left:4px solid {primary};font-size:12px;line-height:1.5;">'
             f'    <span style="color:{secondary};font-weight:700;">Amount in Words: </span>'
-            f'    <span style="color:{text};font-weight:600;">{_esc(_indian_amount_in_words(total_amt))}</span>'
+            f'    <span style="color:{text};font-weight:600;">{_esc(words_str)}</span>'
             f'  </div>'
             f'  <table style="position:relative;width:100%;border-collapse:collapse;font-size:12px;margin-top:18px;">'
             f'    <tr>'

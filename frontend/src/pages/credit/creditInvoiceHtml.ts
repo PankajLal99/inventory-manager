@@ -186,12 +186,21 @@ export function buildCreditInvoiceHtml(input: CreditInvoiceHtmlInput): string {
       : '';
 
   const qtyDisplay = (qty: number) =>
-    isReturn ? fmtReturnQty(qty) : fmtQty(qty);
-  const unitDisplay = isReturn ? RETURN_UNIT : 'Pcs.';
+    isReplacement ? `-${fmtQty(Math.abs(qty))}` : isReturn ? fmtReturnQty(qty) : fmtQty(qty);
+  const unitDisplay = isReplacement ? 'Pcs.' : isReturn ? RETURN_UNIT : 'Pcs.';
   const qtyWithUnit = (qty: number) =>
-    isReturn
-      ? `${fmtReturnQty(qty)} ${RETURN_UNIT}`
-      : `${fmtQty(qty)} Pcs.`;
+    isReplacement
+      ? `-${fmtQty(Math.abs(qty))} Pcs.`
+      : isReturn
+        ? `${fmtReturnQty(qty)} ${RETURN_UNIT}`
+        : `${fmtQty(qty)} Pcs.`;
+  const fmtReplAmount = (amt: number) =>
+    isReplacement ? `-${formatAmountINR(Math.abs(amt))}` : formatAmountINR(amt);
+  const fmtReplMoney = (amt: number) =>
+    isReplacement ? `-₹ ${formatAmountINR(Math.abs(amt))}` : fmtMoney(amt);
+  const replAmountWords = isReplacement
+    ? `Minus ${creditAmountInWords(totalAmt)}`
+    : creditAmountInWords(totalAmt);
 
   const cellPad = '7px 8px';
   const itemFont = docRowFontPx(theme);
@@ -206,7 +215,7 @@ export function buildCreditInvoiceHtml(input: CreditInvoiceHtmlInput): string {
       <td style="border:1px solid ${theme.primaryBorder};padding:${cellPad};text-align:right;width:${isReturn ? '78' : '64'}px;font-size:${itemFont};font-weight:${itemWeight};">${escapeHtml(qtyDisplay(r.qty))}</td>
       <td style="border:1px solid ${theme.primaryBorder};padding:${cellPad};text-align:center;width:${isReturn ? '64' : '52'}px;font-size:${itemFont};font-weight:${itemWeight};color:${theme.textMuted};">${escapeHtml(unitDisplay)}</td>
       <td style="border:1px solid ${theme.primaryBorder};padding:${cellPad};text-align:right;width:80px;font-size:${itemFont};font-weight:${itemWeight};">${escapeHtml(formatAmountINR(r.price))}</td>
-      <td style="border:1px solid ${theme.primaryBorder};padding:${cellPad};text-align:right;width:96px;font-size:${itemFont};font-weight:${theme.rowFontBold ? '800' : '700'};color:${theme.secondary};">${escapeHtml(formatAmountINR(r.amount))}</td>
+      <td style="border:1px solid ${theme.primaryBorder};padding:${cellPad};text-align:right;width:96px;font-size:${itemFont};font-weight:${theme.rowFontBold ? '800' : '700'};color:${theme.secondary};">${escapeHtml(fmtReplAmount(r.amount))}</td>
     </tr>`
     )
     .join('');
@@ -237,11 +246,11 @@ export function buildCreditInvoiceHtml(input: CreditInvoiceHtmlInput): string {
       </tr>
       <tr>
         <td style="${summaryRowStyle}${summaryLabel}">Sub Total</td>
-        <td style="${summaryRowStyle}${summaryValue}">${escapeHtml(fmtMoney(subtotalAmt))}</td>
+        <td style="${summaryRowStyle}${summaryValue}">${escapeHtml(fmtReplMoney(subtotalAmt))}</td>
       </tr>
       <tr>
         <td style="padding:9px 14px;font-size:${footerFont};color:${theme.white};font-weight:700;background:${theme.primary};border-bottom:1px solid ${theme.secondaryMuted};">Total</td>
-        <td style="padding:9px 14px;font-size:${footerFont};text-align:right;font-weight:800;color:${theme.white};background:${theme.primary};border-bottom:1px solid ${theme.secondaryMuted};">${escapeHtml(fmtMoney(totalAmt))}</td>
+        <td style="padding:9px 14px;font-size:${footerFont};text-align:right;font-weight:800;color:${theme.white};background:${theme.primary};border-bottom:1px solid ${theme.secondaryMuted};">${escapeHtml(fmtReplMoney(totalAmt))}</td>
       </tr>`
     : '';
 
@@ -254,7 +263,7 @@ export function buildCreditInvoiceHtml(input: CreditInvoiceHtmlInput): string {
       </table>
       <div style="margin-top:12px;padding:10px 14px;background:${pageBg};border:1px solid ${theme.primaryBorder};border-left:4px solid ${theme.primary};font-size:${footerFont};line-height:1.5;">
         <span style="color:${theme.secondary};font-weight:${footerWeight};">Amount in Words: </span>
-        <span style="color:${theme.text};font-weight:${theme.footerFontBold ? '700' : '600'};">${escapeHtml(creditAmountInWords(totalAmt))}</span>
+        <span style="color:${theme.text};font-weight:${theme.footerFontBold ? '700' : '600'};">${escapeHtml(replAmountWords)}</span>
       </div>`
     : '';
 
