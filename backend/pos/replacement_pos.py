@@ -26,7 +26,7 @@ from backend.locations.models import Store
 from backend.parties.internal_ledger_utils import create_internal_ledger_entry_if_mtshop
 from backend.parties.models import Customer, LedgerEntry
 
-from .models import Invoice, InvoiceItem, Payment
+from .models import DefectiveProductMoveOutItem, Invoice, InvoiceItem, Payment
 from .serializers import InvoiceSerializer
 from .sold_price_utils import effective_sold_unit_price
 from .views import resolve_invoice_item_barcode, update_invoice_totals, validate_barcode_for_replacement
@@ -708,3 +708,108 @@ def replacement_pos_finalize(request, pk):
 
     invoice.refresh_from_db()
     return Response(InvoiceSerializer(invoice).data, status=status.HTTP_200_OK)
+
+
+def rollback_replacement_invoice_on_delete(invoice, request, *, restore_stock: bool = True):
+    """
+    Validate and roll back a replacement-return invoice before deletion.
+    - Draft replacements had no stock/barcode/ledger impact, so nothing to roll back.
+    - Finalized replacements verify that no returned barcode was resold, put in-cart,
+      or moved out as defective; then subtract added stock (for non-defective lines)
+      and restore barcode.tag back to 'sold'.
+    """
+    if invoice.status == 'draft':
+        return
+
+    items = list(
+        invoice.items.select_related(
+            'product', 'variant', 'barcode', 'original_invoice_item'
+        ).all()
+    )
+    resolved: list[tuple] = []
+
+    for item in items:
+        barcode_obj = item.barcode
+        if not barcode_obj and item.original_invoice_item:
+            barcode_obj = resolve_invoice_item_barcode(
+                item.original_invoice_item, scanned_override=None, relink=False
+            )
+        if not barcode_obj and item.product and not item.product.track_inventory:
+            barcode_obj = single_barcode_for_untracked_product(item.product)
+
+        if barcode_obj:
+            pname = item.product.name if item.product else 'item'
+            if item.product and item.product.track_inventory:
+                resold_item = (
+                    InvoiceItem.objects.filter(
+                        barcode=barcode_obj,
+                        invoice__is_replacement_return=False,
+                    )
+                    .exclude(invoice__status='void')
+                    .exclude(invoice_id=item.original_invoice_id or 0)
+                    .filter(invoice_id__gt=invoice.id)
+                    .select_related('invoice')
+                    .first()
+                )
+                if resold_item:
+                    raise ValueError(
+                        f'Cannot delete replacement invoice: barcode {barcode_obj.barcode} ({pname}) '
+                        f'was already sold on invoice {resold_item.invoice.invoice_number}.'
+                    )
+                if barcode_obj.tag == 'sold':
+                    raise ValueError(
+                        f'Cannot delete replacement invoice: barcode {barcode_obj.barcode} ({pname}) '
+                        f'is already marked as sold.'
+                    )
+                if barcode_obj.tag == 'in-cart':
+                    raise ValueError(
+                        f'Cannot delete replacement invoice: barcode {barcode_obj.barcode} ({pname}) '
+                        f'is currently in an active POS cart.'
+                    )
+                if DefectiveProductMoveOutItem.objects.filter(
+                    barcode=barcode_obj,
+                    move_out__created_at__gte=invoice.created_at,
+                ).exists():
+                    raise ValueError(
+                        f'Cannot delete replacement invoice: barcode {barcode_obj.barcode} ({pname}) '
+                        f'has already been moved out as defective.'
+                    )
+
+        resolved.append((item, barcode_obj))
+
+    for item, barcode_obj in resolved:
+        tag = (item.replacement_return_tag or '').strip().lower()
+        if restore_stock and invoice.store and tag != 'defective' and item.product:
+            stock, _ = Stock.objects.select_for_update().get_or_create(
+                product=item.product,
+                variant=item.variant,
+                store=invoice.store,
+                defaults={'quantity': Decimal('0.000')},
+            )
+            stock.quantity = max(Decimal('0.000'), stock.quantity - item.quantity)
+            stock.save()
+
+        if restore_stock and barcode_obj:
+            old_tag = barcode_obj.tag
+            if old_tag != 'sold':
+                barcode_obj.tag = 'sold'
+                barcode_obj.save(update_fields=['tag'])
+                invalidate_barcode_cache(barcode_obj)
+                create_audit_log(
+                    request=request,
+                    action='barcode_tag_change',
+                    model_name='Barcode',
+                    object_id=str(barcode_obj.id),
+                    object_name=item.product.name if item.product else '',
+                    object_reference=invoice.invoice_number,
+                    barcode=barcode_obj.barcode,
+                    changes={
+                        'tag': {'old': old_tag, 'new': 'sold'},
+                        'barcode': barcode_obj.barcode,
+                        'product_id': item.product_id,
+                        'product_name': item.product.name if item.product else '',
+                        'invoice_id': invoice.id,
+                        'invoice_number': invoice.invoice_number,
+                        'context': 'replacement_invoice_deleted_rollback',
+                    },
+                )

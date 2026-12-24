@@ -207,11 +207,6 @@ async function copyPngBlobToClipboard(blob: Blob): Promise<boolean> {
 }
 
 function getInvoiceAdjustedTotalValue(invoice: any): number {
-  const adjusted = invoice?.replacement_summary?.adjusted_total;
-  if (adjusted !== undefined && adjusted !== null && adjusted !== '') {
-    const n = parseFloat(String(adjusted));
-    if (Number.isFinite(n)) return n;
-  }
   const base = parseFloat(String(invoice?.total ?? '0'));
   return Number.isFinite(base) ? base : 0;
 }
@@ -412,9 +407,41 @@ export default function InvoiceDetail() {
   }, [inv?.id, inv?.is_replacement_return, inv?.replacement_date]);
 
   const visibleInvoiceItems = useMemo(
-    () => (Array.isArray(inv?.items) ? inv.items.filter((item: any) => !item?.replacement_ref) : []),
+    () => (Array.isArray(inv?.items) ? inv.items : []),
     [inv?.items]
   );
+
+  const renderReplacementLinks = (items: any[]) => {
+    const seen = new Set<number>();
+    const refs: Array<{ invoice_id: number; invoice_number?: string; status?: string }> = [];
+    for (const it of items) {
+      const ref = it?.replacement_ref;
+      if (ref?.invoice_id && !seen.has(Number(ref.invoice_id))) {
+        seen.add(Number(ref.invoice_id));
+        refs.push(ref);
+      }
+    }
+    if (refs.length === 0) return null;
+    return (
+      <div className="mt-1 flex flex-wrap gap-1.5 no-print">
+        {refs.map((ref) => (
+          <button
+            key={ref.invoice_id}
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              navigate(`/invoices/${ref.invoice_id}`);
+            }}
+            className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700 hover:bg-blue-100"
+            title="Open replacement invoice"
+          >
+            Replaced → {ref.invoice_number || `#${ref.invoice_id}`}
+            {ref.status === 'draft' ? ' (Draft)' : ''}
+          </button>
+        ))}
+      </div>
+    );
+  };
 
   const invoicePrintGroups = useMemo(
     () => buildInvoicePrintGroups(visibleInvoiceItems),
@@ -1997,7 +2024,7 @@ export default function InvoiceDetail() {
 
     // Temporarily hide Old Balance / Total Outstanding on A4 invoice
     const showLedgerBalances = false;
-    const totalLabel = `${tradeInCreditAmount > 0 ? 'Net Total' : 'Total'}${inv.replacement_summary ? ' (Adj.)' : ''}`;
+    const totalLabel = tradeInCreditAmount > 0 ? 'Net Total' : 'Total';
 
     const summaryBlock = `
       <table style="width:100%;border-collapse:collapse;margin-top:14px;border:2px solid ${T.primary};font-size:12px;">
@@ -2009,11 +2036,6 @@ export default function InvoiceDetail() {
         ${
           tradeInCreditAmount > 0
             ? summaryRow('Trade-in Credit', `− ₹ ${escapeHtml(formatAmountINR(tradeInCreditAmount))}`)
-            : ''
-        }
-        ${
-          inv.replacement_summary
-            ? summaryRow('Original Invoice Total', `₹ ${escapeHtml(formatAmountINR(parseFloat(String(inv.total ?? 0)) || 0))}`)
             : ''
         }
         <tr>
@@ -2463,7 +2485,7 @@ export default function InvoiceDetail() {
   const generateThermalInvoiceHTML = (invoice: any) => {
     const thermalSettings = loadThermalPrintSettings();
     const printableItems = Array.isArray(invoice?.items)
-      ? invoice.items.filter((item: any) => !item?.replacement_ref)
+      ? invoice.items
       : [];
 
     const formatDate = (dateString: string) =>
@@ -3206,26 +3228,24 @@ export default function InvoiceDetail() {
                 <div className="border-t border-gray-200 pt-3 mt-3 flex justify-between items-center">
                   <span className="text-base font-semibold text-gray-900">Total</span>
                   <span className="text-lg font-bold text-gray-900">
-                    ₹{formatNumber(inv.replacement_summary?.adjusted_total ?? inv.total ?? '0')}
+                    ₹{formatNumber(inv.total ?? '0')}
                   </span>
                 </div>
                 {inv.replacement_summary && (
-                  <div className="mt-2 rounded-md border border-emerald-200 bg-emerald-50/70 px-3 py-2 space-y-1">
-                    <div className="flex justify-between items-center">
-                      <span className="text-sm font-medium text-emerald-900">Replacement credit impact</span>
-                      <span className="text-sm font-semibold text-emerald-900">
-                        -₹{formatNumber(inv.replacement_summary.total_credit || '0')}
+                  <div className="mt-2 rounded-md border border-blue-200 bg-blue-50/60 px-3 py-2 space-y-1.5 no-print">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-blue-950">Replacement Invoice</span>
+                      {renderReplacementLinks(Array.isArray(inv?.items) ? inv.items : [])}
+                    </div>
+                    <div className="flex justify-between items-center text-xs">
+                      <span className="text-blue-900/80">Replacement Credit</span>
+                      <span className="font-semibold text-blue-950">
+                        ₹{formatNumber(inv.replacement_summary.total_credit || '0')}
                       </span>
                     </div>
-                    <div className="flex justify-between items-center">
-                      <span className="text-xs text-emerald-900/80">Original invoice total</span>
-                      <span className="text-sm font-semibold text-emerald-900">
-                        ₹{formatNumber(inv.total || '0')}
-                      </span>
-                    </div>
-                    <div className="flex justify-between items-center">
-                      <span className="text-xs text-emerald-900/80">Adjusted total (for reshare)</span>
-                      <span className="text-sm font-bold text-emerald-900">
+                    <div className="flex justify-between items-center text-xs">
+                      <span className="text-blue-900/80">Net after Replacement</span>
+                      <span className="font-semibold text-blue-950">
                         ₹{formatNumber(inv.replacement_summary.adjusted_total || '0')}
                       </span>
                     </div>
@@ -3491,6 +3511,7 @@ export default function InvoiceDetail() {
                           <TableRow key={groupKey}>
                             <TableCell>
                               <ProductName as="span" className="font-medium text-gray-900"  name={group.productName} />
+                              {renderReplacementLinks(group.items)}
                             </TableCell>
                             <TableCell>
                               <button
@@ -3552,6 +3573,7 @@ export default function InvoiceDetail() {
                           <TableRow key={groupKey}>
                             <TableCell>
                               <ProductName as="span" className="font-medium text-gray-900"  name={group.productName} />
+                              {renderReplacementLinks(group.items)}
                             </TableCell>
                             <TableCell>
                               <button
@@ -3610,6 +3632,7 @@ export default function InvoiceDetail() {
                                 <TableCell className="pl-12">
                                   <div>
                                     <span className="text-xs text-gray-500">↳ <ProductName name={group.productName} /></span>
+                                    {renderReplacementLinks([item])}
                                     {exNote ? (
                                       <div className="mt-1 text-[10px] text-gray-600 leading-snug max-w-xl">
                                         {exNote}
@@ -3697,6 +3720,7 @@ export default function InvoiceDetail() {
                       <div className="flex justify-between items-start">
                         <div className="flex-1 min-w-0 pr-3">
                           <ProductName as="h4" className="font-semibold text-gray-900 text-base mb-1"  name={group.productName} />
+                          {renderReplacementLinks(group.items)}
                           <button
                             onClick={() => setExpandedInvoiceItems({ ...expandedInvoiceItems, [groupKey]: !isExpanded })}
                             className="flex items-center gap-2 text-xs text-gray-600 hover:text-gray-900 font-mono mt-1"
@@ -3770,6 +3794,7 @@ export default function InvoiceDetail() {
                                   <div>
                                     <div className="text-xs font-mono text-gray-600">{barcodeItem.barcode}</div>
                                     <CartLineScannedTime item={item} variant="row" />
+                                    {renderReplacementLinks([item])}
                                   </div>
                                   <div className="flex items-center gap-2">
                                     <div className="text-xs text-gray-500">Qty: {item.quantity}</div>
