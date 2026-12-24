@@ -94,9 +94,12 @@ def _indian_amount_in_words(val: Decimal | float | int | None) -> str:
 
 def _load_product_name_color_rules() -> list[dict]:
     try:
+        import json
         from backend.core.models import Setting
         from backend.core.views import normalize_product_name_color_rules
         raw = Setting.objects.filter(key='product_name_color_rules').values_list('value', flat=True).first()
+        if isinstance(raw, str):
+            raw = json.loads(raw)
         if raw:
             return normalize_product_name_color_rules(raw)
     except Exception:
