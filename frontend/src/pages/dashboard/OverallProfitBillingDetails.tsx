@@ -18,7 +18,7 @@ type InvoiceRow = {
   profit: number;
   cash_amount: number;
   online_amount: number;
-  source: 'counter' | 'repair';
+  source: 'counter' | 'repair' | 'wholesale';
 };
 
 type StoreGroup = {
@@ -105,6 +105,7 @@ export default function OverallProfitBillingDetails() {
         billing_window: { from: string; to: string };
         summary: {
           counter_profit: number;
+          wholesale_profit?: number;
           repair_profit: number;
           overall_profit: number;
           cash_total: number;
@@ -127,7 +128,7 @@ export default function OverallProfitBillingDetails() {
     const stores = data?.stores ?? [];
     const rangeFrom = data?.billing_window?.from;
     const rangeTo = data?.billing_window?.to;
-    const byDate = new Map<string, { date: string; repairProfit: number; retailProfit: number; isHoliday: boolean; holidayLabel: string | null }>();
+    const byDate = new Map<string, { date: string; repairProfit: number; retailProfit: number; wholesaleProfit: number; isHoliday: boolean; holidayLabel: string | null }>();
     stores.forEach((store) => {
       (store.invoices ?? []).forEach((inv) => {
         const bucketDate = inv.activity_date || inv.created_at;
@@ -135,9 +136,11 @@ export default function OverallProfitBillingDetails() {
         const date = toIsoDateString(bucketDate);
         if (!date) return;
         if (!isDateWithinRange(date, rangeFrom, rangeTo)) return;
-        const existing = byDate.get(date) ?? { date, repairProfit: 0, retailProfit: 0, isHoliday: false, holidayLabel: null };
+        const existing = byDate.get(date) ?? { date, repairProfit: 0, retailProfit: 0, wholesaleProfit: 0, isHoliday: false, holidayLabel: null };
         if (inv.source === 'repair') {
           existing.repairProfit += Number(inv.profit || 0);
+        } else if (inv.source === 'wholesale') {
+          existing.wholesaleProfit += Number(inv.profit || 0);
         } else {
           existing.retailProfit += Number(inv.profit || 0);
         }
@@ -166,6 +169,7 @@ export default function OverallProfitBillingDetails() {
           date: dayIso,
           repairProfit: 0,
           retailProfit: 0,
+          wholesaleProfit: 0,
           // Mark only past/today zero-activity days as holiday.
           // Future dates in the current billing window are not holidays yet.
           isHoliday: !isFuture,
@@ -184,9 +188,10 @@ export default function OverallProfitBillingDetails() {
         (acc, row) => {
           acc.repairProfit += row.repairProfit;
           acc.retailProfit += row.retailProfit;
+          acc.wholesaleProfit += row.wholesaleProfit;
           return acc;
         },
-        { repairProfit: 0, retailProfit: 0 },
+        { repairProfit: 0, retailProfit: 0, wholesaleProfit: 0 },
       ),
     [dayWiseProfitRows],
   );
@@ -235,7 +240,7 @@ export default function OverallProfitBillingDetails() {
           <>
             <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
               <div className="px-4 py-3 border-b border-gray-100 bg-gray-50">
-                <h2 className="text-sm font-semibold text-gray-900">Day-wise Profit (Repair vs Retail)</h2>
+                <h2 className="text-sm font-semibold text-gray-900">Day-wise Profit (Repair vs Retail vs Wholesale)</h2>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-sm text-left">
@@ -244,12 +249,13 @@ export default function OverallProfitBillingDetails() {
                       <th className="px-4 py-2.5 font-medium text-gray-700">Date</th>
                       <th className="px-4 py-2.5 font-medium text-gray-700 text-right">Repair Profit</th>
                       <th className="px-4 py-2.5 font-medium text-gray-700 text-right">Retail Profit</th>
+                      <th className="px-4 py-2.5 font-medium text-gray-700 text-right">Wholesale Profit</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
                     {dayWiseProfitRows.length === 0 ? (
                       <tr>
-                        <td className="px-4 py-3 text-gray-500" colSpan={3}>No day-wise profit data available.</td>
+                        <td className="px-4 py-3 text-gray-500" colSpan={4}>No day-wise profit data available.</td>
                       </tr>
                     ) : (
                       dayWiseProfitRows.map((row) => (
@@ -279,6 +285,7 @@ export default function OverallProfitBillingDetails() {
                           </td>
                           <td className="px-4 py-2.5 text-right tabular-nums">₹{formatNumber(row.repairProfit, 2)}</td>
                           <td className="px-4 py-2.5 text-right tabular-nums">₹{formatNumber(row.retailProfit, 2)}</td>
+                          <td className="px-4 py-2.5 text-right tabular-nums">₹{formatNumber(row.wholesaleProfit, 2)}</td>
                         </tr>
                           );
                         })()
@@ -295,6 +302,9 @@ export default function OverallProfitBillingDetails() {
                         <td className="px-4 py-2.5 text-right tabular-nums text-gray-900">
                           ₹{formatNumber(dayWiseProfitTotals.retailProfit, 2)}
                         </td>
+                        <td className="px-4 py-2.5 text-right tabular-nums text-gray-900">
+                          ₹{formatNumber(dayWiseProfitTotals.wholesaleProfit, 2)}
+                        </td>
                       </tr>
                     </tfoot>
                   )}
@@ -309,7 +319,7 @@ export default function OverallProfitBillingDetails() {
                   ? `${formatDateDDMMYYYY(data.billing_window.from)} – ${formatDateDDMMYYYY(data.billing_window.to)}`
                   : '—'}
               </p>
-              <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8 gap-3 text-sm">
+              <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3 text-sm">
                 <div className="rounded-xl border border-emerald-200 bg-gradient-to-br from-emerald-50 to-emerald-100 p-4">
                   <div className="flex items-center justify-between mb-1">
                     <p className="text-emerald-800">Overall profit</p>
@@ -323,6 +333,13 @@ export default function OverallProfitBillingDetails() {
                     <Coins className="h-4 w-4 text-teal-800" />
                   </div>
                   <p className="font-bold text-xl text-gray-900">₹{formatNumber(Number(data?.summary.counter_profit ?? 0), 2)}</p>
+                </div>
+                <div className="rounded-xl border border-amber-200 bg-gradient-to-br from-amber-50 to-amber-100 p-4">
+                  <div className="flex items-center justify-between mb-1">
+                    <p className="text-amber-800">Wholesale profit</p>
+                    <Coins className="h-4 w-4 text-amber-800" />
+                  </div>
+                  <p className="font-bold text-xl text-gray-900">₹{formatNumber(Number(data?.summary.wholesale_profit ?? 0), 2)}</p>
                 </div>
                 <div className="rounded-xl border border-violet-200 bg-gradient-to-br from-violet-50 to-violet-100 p-4">
                   <div className="flex items-center justify-between mb-1">

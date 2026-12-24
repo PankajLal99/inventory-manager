@@ -1356,6 +1356,17 @@ def overall_profit_billing_period_details(request):
         'store', 'customer'
     )
 
+    wholesale_inv = Invoice.objects.filter(
+        created_at__date__gte=date_from,
+        created_at__date__lte=date_to,
+        repair__isnull=True,
+        store__shop_type='wholesale',
+        invoice_type__in=['cash', 'upi', 'mixed', 'credit'],
+    ).exclude(status__in=['void', 'draft']).exclude(invoice_type='defective')
+    wholesale_qs = annotate_invoice_list_profit(wholesale_inv, profile='invoice_list').select_related(
+        'store', 'customer'
+    )
+
     repair_inv = Invoice.objects.filter(
         store__in=repair_stores_all,
         repair__isnull=False,
@@ -1366,7 +1377,11 @@ def overall_profit_billing_period_details(request):
         'store', 'customer', 'repair'
     )
 
-    invoice_ids = list(counter_qs.values_list('id', flat=True)) + list(repair_qs.values_list('id', flat=True))
+    invoice_ids = (
+        list(counter_qs.values_list('id', flat=True))
+        + list(wholesale_qs.values_list('id', flat=True))
+        + list(repair_qs.values_list('id', flat=True))
+    )
     mixed_ids = list(
         Invoice.objects.filter(id__in=invoice_ids, invoice_type='mixed').values_list('id', flat=True)
     )
@@ -1449,11 +1464,14 @@ def overall_profit_billing_period_details(request):
 
     for inv in counter_qs:
         _push_invoice(inv, 'counter')
+    for inv in wholesale_qs:
+        _push_invoice(inv, 'wholesale')
     for inv in repair_qs:
         _push_invoice(inv, 'repair')
 
     stores = []
     counter_profit = Decimal('0.00')
+    wholesale_profit = Decimal('0.00')
     repair_profit = Decimal('0.00')
     for rec in by_store.values():
         rec['invoices'].sort(
@@ -1467,8 +1485,9 @@ def overall_profit_billing_period_details(request):
     stores.sort(key=lambda r: (-r['profit_total'], r['store_name']))
 
     counter_profit = _sum_list_profit(counter_qs, money)
+    wholesale_profit = _sum_list_profit(wholesale_qs, money)
     repair_profit = _sum_list_profit(repair_qs, money)
-    overall_profit = counter_profit + repair_profit
+    overall_profit = counter_profit + wholesale_profit + repair_profit
     expenses_total = _decimal_or_zero(
         Expenses.objects.filter(
             expense_date__gte=date_from,
@@ -1485,6 +1504,7 @@ def overall_profit_billing_period_details(request):
         },
         'summary': {
             'counter_profit': float(counter_profit),
+            'wholesale_profit': float(wholesale_profit),
             'repair_profit': float(repair_profit),
             'overall_profit': float(overall_profit),
             'cash_total': float(cash_total),
