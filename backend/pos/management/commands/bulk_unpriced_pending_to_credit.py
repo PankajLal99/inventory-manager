@@ -97,6 +97,11 @@ class Command(BaseCommand):
             action='store_true',
             help='Keep existing line price or PurchaseItem.selling_price when > 0; otherwise cost + profit.',
         )
+        parser.add_argument(
+            '--include-paid-pending',
+            action='store_true',
+            help='Also include invoice_type=pending invoices with status=paid that have 0 payments.',
+        )
 
     def handle(self, *args, **options):
         dry_run: bool = options['dry_run']
@@ -104,6 +109,7 @@ class Command(BaseCommand):
         limit: int = options['limit'] or 0
         include_repair: bool = options['include_repair']
         use_purchase_selling_price: bool = options['use_purchase_selling_price']
+        include_paid_pending: bool = options['include_paid_pending']
 
         try:
             profit = Decimal(str(options['profit']))
@@ -132,14 +138,17 @@ class Command(BaseCommand):
                 except ValueError:
                     raise CommandError(f'Invalid invoice id: {part}')
 
+        allowed_statuses = ['draft', 'paid'] if include_paid_pending else ['draft']
         qs = (
-            Invoice.objects.filter(status='draft', invoice_type='pending', is_replacement_return=False)
+            Invoice.objects.filter(status__in=allowed_statuses, invoice_type='pending', is_replacement_return=False)
             .exclude(status='void')
             .exclude(Q(cart__isnull=False) & ~Q(cart__status='completed'))
             .select_related('store', 'customer')
             .prefetch_related('items__product', 'items__barcode__purchase_item')
             .order_by('id')
         )
+        if include_paid_pending:
+            qs = qs.filter(payments__isnull=True)
         if not include_repair:
             qs = qs.filter(repair__isnull=True).exclude(store__shop_type='repair')
         if id_list:
@@ -225,14 +234,18 @@ class Command(BaseCommand):
                     # Do not combine select_related/prefetch with select_for_update on Postgres:
                     # nullable FK joins become outer joins and FOR UPDATE is rejected on them.
                     locked = Invoice.objects.select_for_update().get(pk=inv.pk)
-                    if locked.status != 'draft' or locked.invoice_type != 'pending':
+                    allowed_lock_statuses = ('draft', 'paid') if include_paid_pending else ('draft',)
+                    if locked.status not in allowed_lock_statuses or locked.invoice_type != 'pending':
                         self.stdout.write(
                             self.style.ERROR(
-                                '  skipped: no longer draft+pending under lock '
+                                '  skipped: no longer eligible pending under lock '
                                 f'(status={locked.status!r}, invoice_type={locked.invoice_type!r}). '
                                 'Another user/process may have finalized it, or the row changed after the scan.'
                             )
                         )
+                        continue
+                    if include_paid_pending and locked.payments.exists():
+                        self.stdout.write(self.style.ERROR('  skipped: invoice has payments'))
                         continue
                     locked_items = list(locked.items.select_related('product', 'barcode__purchase_item').all())
                     if use_purchase_selling_price:
