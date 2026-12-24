@@ -136,14 +136,10 @@ const parseAmount = (value: unknown) => {
 };
 
 const invoiceDisplayPaid = (invoice: Invoice) =>
-  invoice?.replacement_summary?.adjusted_total != null
-    ? parseAmount(invoice.replacement_summary.adjusted_total)
-    : parseAmount(invoice.computed_paid);
+  parseAmount(invoice.computed_paid);
 
 const invoiceDisplayTotal = (invoice: Invoice) =>
-  invoice?.replacement_summary?.adjusted_cost_total != null
-    ? parseAmount(invoice.replacement_summary.adjusted_cost_total)
-    : parseAmount(invoice.computed_total);
+  parseAmount(invoice.computed_total);
 
 const invoiceTypeLabel: Record<string, string> = {
   cash: 'Cash',
