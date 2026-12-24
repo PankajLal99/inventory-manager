@@ -135,6 +135,9 @@ const parseAmount = (value: unknown) => {
   return Number.isFinite(parsed) ? parsed : 0;
 };
 
+const formatSignedINR = (value: number) =>
+  value < 0 ? `-₹${formatNumber(Math.abs(value))}` : `₹${formatNumber(value)}`;
+
 const invoiceDisplayPaid = (invoice: Invoice) =>
   parseAmount(invoice.computed_paid);
 
@@ -1035,30 +1038,50 @@ export default function Invoices() {
               {canSeeTotalColumn && filteredInvoices.length > 0 && (
                 <>
                   <TableRow className="bg-green-50/80 border-t border-gray-200 font-medium">
-                    <TableCell colSpan={5}>Sales</TableCell>
-                    <TableCell align="right" className="text-green-700">
-                      ₹{formatNumber(paidSales)}
+                    <TableCell colSpan={5}>
+                      <span>Sales</span>
+                      <span className="ml-2 text-xs text-gray-500 font-normal">
+                        — Cash / UPI / Mixed collected on paid bills
+                      </span>
+                    </TableCell>
+                    <TableCell align="right" className={paidSales < 0 ? 'text-red-600' : 'text-green-700'}>
+                      {formatSignedINR(paidSales)}
                     </TableCell>
                     <TableCell>{' '}</TableCell>
                   </TableRow>
                   <TableRow className="bg-gray-50 border-t border-gray-200 font-medium">
-                    <TableCell colSpan={5}>Paid Profit (Paid − Total)</TableCell>
-                    <TableCell align="right" className="text-green-700">
-                      ₹{formatNumber(paidDifference)}
+                    <TableCell colSpan={5}>
+                      <span>Paid Profit (Paid − Total)</span>
+                      <span className="ml-2 text-xs text-gray-500 font-normal">
+                        — Net margin left with you from paid bills
+                      </span>
+                    </TableCell>
+                    <TableCell align="right" className={paidDifference < 0 ? 'text-red-600' : 'text-green-700'}>
+                      {formatSignedINR(paidDifference)}
                     </TableCell>
                     <TableCell>{' '}</TableCell>
                   </TableRow>
                   <TableRow className="bg-amber-50/80 border-t border-gray-200 font-medium">
-                    <TableCell colSpan={5}>Credit (Paid − Total)</TableCell>
-                    <TableCell align="right" className="text-amber-800">
-                      ₹{formatNumber(creditDifference)}
+                    <TableCell colSpan={5}>
+                      <span>Credit (Paid − Total)</span>
+                      <span className="ml-2 text-xs text-amber-800/80 font-normal">
+                        — Net margin left with you on credit bills (after trade-in cost &amp; credit)
+                      </span>
+                    </TableCell>
+                    <TableCell align="right" className={creditDifference < 0 ? 'text-red-600' : 'text-amber-800'}>
+                      {formatSignedINR(creditDifference)}
                     </TableCell>
                     <TableCell>{' '}</TableCell>
                   </TableRow>
                   <TableRow className="bg-yellow-50/80 border-t border-gray-200 font-medium">
-                    <TableCell colSpan={5}>Pending</TableCell>
-                    <TableCell align="right" className="text-yellow-800">
-                      ₹{formatNumber(pendingAmount)}
+                    <TableCell colSpan={5}>
+                      <span>Pending</span>
+                      <span className="ml-2 text-xs text-yellow-800/80 font-normal">
+                        — Unsettled draft bills (not included in profit)
+                      </span>
+                    </TableCell>
+                    <TableCell align="right" className={pendingAmount < 0 ? 'text-red-600' : 'text-yellow-800'}>
+                      {formatSignedINR(pendingAmount)}
                     </TableCell>
                     <TableCell>{' '}</TableCell>
                   </TableRow>
@@ -1067,11 +1090,11 @@ export default function Invoices() {
                       <TableCell colSpan={5}>
                         <span>Replacement Margin (Paid − Cost)</span>
                         <span className="ml-2 text-xs text-indigo-700 font-normal">
-                          (Paid ₹{formatNumber(replacementPaidTotal)} − Cost ₹{formatNumber(replacementCostTotal)})
+                          (Paid {formatSignedINR(replacementPaidTotal)} − Cost {formatSignedINR(replacementCostTotal)})
                         </span>
                       </TableCell>
-                      <TableCell align="right" className="text-indigo-800 font-semibold">
-                        ₹{formatNumber(replacementMarginTotal)}
+                      <TableCell align="right" className={`font-semibold ${replacementMarginTotal < 0 ? 'text-red-600' : 'text-indigo-800'}`}>
+                        {formatSignedINR(replacementMarginTotal)}
                       </TableCell>
                       <TableCell>{' '}</TableCell>
                     </TableRow>
@@ -1079,26 +1102,31 @@ export default function Invoices() {
                   <TableRow className="bg-purple-50/80 border-t border-gray-200 font-medium">
                     <TableCell colSpan={5}>
                       <span>Replacement Profit (Sold − Refunded)</span>
-                      {replacementItemsCount > 0 && (
-                        <span className="ml-2 text-xs text-purple-700 font-normal">
-                          (Sold ₹{formatNumber(replacementOrigSold)} − Refunded ₹{formatNumber(replacementRefunded)})
-                        </span>
-                      )}
+                      <span className="ml-2 text-xs text-purple-700 font-normal">
+                        {replacementItemsCount > 0
+                          ? `(Sold ₹${formatNumber(replacementOrigSold)} − Refunded ₹${formatNumber(replacementRefunded)}) — Extra kept on returns`
+                          : '— Extra kept on returns (original sold − refunded)'}
+                      </span>
                       {exchangeItemsCount > 0 && (
                         <span className="ml-2 text-xs text-indigo-700 font-normal">
-                          · Swap Profit ({exchangeItemsCount}): ₹{formatNumber(exchangeProfitTotal)}
+                          · Swap Profit ({exchangeItemsCount}): {formatSignedINR(exchangeProfitTotal)}
                         </span>
                       )}
                     </TableCell>
-                    <TableCell align="right" className="text-purple-800">
-                      ₹{formatNumber(replacementProfit)}
+                    <TableCell align="right" className={replacementProfit < 0 ? 'text-red-600' : 'text-purple-800'}>
+                      {formatSignedINR(replacementProfit)}
                     </TableCell>
                     <TableCell>{' '}</TableCell>
                   </TableRow>
                   <TableRow className="bg-gray-100 border-t-2 border-gray-300 font-semibold">
-                    <TableCell colSpan={5}>Profit (Paid + Credit + Replacement)</TableCell>
-                    <TableCell align="right" className="text-emerald-700">
-                      ₹{formatNumber(combinedProfit)}
+                    <TableCell colSpan={5}>
+                      <span>Profit (Paid + Credit + Replacement)</span>
+                      <span className="ml-2 text-xs text-gray-600 font-normal">
+                        — Total net profit left with you
+                      </span>
+                    </TableCell>
+                    <TableCell align="right" className={combinedProfit < 0 ? 'text-red-600' : 'text-emerald-700'}>
+                      {formatSignedINR(combinedProfit)}
                     </TableCell>
                     <TableCell>{' '}</TableCell>
                   </TableRow>
@@ -1202,19 +1230,19 @@ export default function Invoices() {
               <div className="rounded-lg border border-gray-200 bg-gray-50 space-y-2 px-4 py-3 text-sm font-medium">
                 <div className="flex justify-between items-center">
                   <span className="text-gray-700">Paid (non-credit) / Sales</span>
-                  <span className="text-green-700">₹{formatNumber(paidSales)}</span>
+                  <span className={paidSales < 0 ? 'text-red-600' : 'text-green-700'}>{formatSignedINR(paidSales)}</span>
                 </div>
                 <div className="flex justify-between items-center">
                   <span className="text-gray-700">Paid (Paid − Total)</span>
-                  <span className="text-green-700">₹{formatNumber(paidDifference)}</span>
+                  <span className={paidDifference < 0 ? 'text-red-600' : 'text-green-700'}>{formatSignedINR(paidDifference)}</span>
                 </div>
                 <div className="flex justify-between items-center">
                   <span className="text-gray-700">Credit (Paid − Total)</span>
-                  <span className="text-amber-800">₹{formatNumber(creditDifference)}</span>
+                  <span className={creditDifference < 0 ? 'text-red-600' : 'text-amber-800'}>{formatSignedINR(creditDifference)}</span>
                 </div>
                 <div className="flex justify-between items-center">
                   <span className="text-gray-700">Pending</span>
-                  <span className="text-yellow-800">₹{formatNumber(pendingAmount)}</span>
+                  <span className={pendingAmount < 0 ? 'text-red-600' : 'text-yellow-800'}>{formatSignedINR(pendingAmount)}</span>
                 </div>
                 <div className="flex justify-between items-center">
                   <span className="text-gray-700">
@@ -1225,11 +1253,14 @@ export default function Invoices() {
                       </span>
                     )}
                   </span>
-                  <span className="text-purple-800">₹{formatNumber(replacementProfit)}</span>
+                  <span className={replacementProfit < 0 ? 'text-red-600' : 'text-purple-800'}>{formatSignedINR(replacementProfit)}</span>
                 </div>
                 <div className="flex justify-between items-center pt-2 border-t border-gray-200 font-semibold">
-                  <span className="text-gray-700">Profit (Paid + Credit + Replacement)</span>
-                  <span className="text-emerald-700">₹{formatNumber(combinedProfit)}</span>
+                  <span className="text-gray-700">
+                    Profit (Paid + Credit + Replacement)
+                    <span className="block text-[11px] text-gray-500 font-normal">Total net profit left with you</span>
+                  </span>
+                  <span className={combinedProfit < 0 ? 'text-red-600' : 'text-emerald-700'}>{formatSignedINR(combinedProfit)}</span>
                 </div>
               </div>
             )}
