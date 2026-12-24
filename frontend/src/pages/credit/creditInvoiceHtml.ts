@@ -32,7 +32,8 @@ export type CreditInvoiceHtmlItem = {
 };
 
 export type CreditInvoiceHtmlInput = {
-  variant?: 'invoice' | 'return';
+  variant?: 'invoice' | 'return' | 'replacement';
+  paymentLabel?: string;
   invoice_number?: string | null;
   customer_name?: string | null;
   customer_phone?: string | null;
@@ -105,15 +106,28 @@ function footerAbstractShapes(theme: CreditDocTheme): string {
 export function buildCreditInvoiceHtml(input: CreditInvoiceHtmlInput): string {
   const items = input.items || [];
   const variant = input.variant ?? 'invoice';
-  const isReturn = variant === 'return';
-  const documentTitle = isReturn ? 'Credit Return' : 'Credit Sale Invoice';
+  const isReturn = variant === 'return' || variant === 'replacement';
+  const isReplacement = variant === 'replacement';
+  const documentTitle = isReplacement
+    ? 'Replacement Return Invoice'
+    : isReturn
+      ? 'Credit Return'
+      : 'Credit Sale Invoice';
   const numberLabel = isReturn ? 'Return No.' : 'Invoice No.';
   const summaryTitle = isReturn ? 'Return Summary' : 'Invoice Summary';
-  const paymentLabel = isReturn ? 'Credit to Ledger' : 'On Credit';
-  const termsText = isReturn
-    ? 'Return credit posted to customer ledger. Quantities and amounts are as recorded at return.'
-    : 'Credit sale — payable as per account ledger. Goods once sold will not be taken back without prior approval.';
-  const pageTitle = isReturn ? 'Credit Return' : 'Credit Invoice';
+  const paymentLabel =
+    input.paymentLabel ||
+    (isReplacement ? 'Replacement' : isReturn ? 'Credit to Ledger' : 'On Credit');
+  const termsText = isReplacement
+    ? 'Replacement return — accepted return settled against customer account / payment.'
+    : isReturn
+      ? 'Return credit posted to customer ledger. Quantities and amounts are as recorded at return.'
+      : 'Credit sale — payable as per account ledger. Goods once sold will not be taken back without prior approval.';
+  const pageTitle = isReplacement
+    ? 'Replacement Return Invoice'
+    : isReturn
+      ? 'Credit Return'
+      : 'Credit Invoice';
   const partIndex = input.partIndex ?? 1;
   const partCount = input.partCount ?? 1;
   const showTotals = input.showTotals !== false;

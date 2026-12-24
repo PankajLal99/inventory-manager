@@ -1928,7 +1928,12 @@ export default function InvoiceDetail() {
   }) => {
     const T = INV_THEME;
     const isRepairInvoice = !!inv?.repair;
-    const printableInvoiceTitle = isRepairInvoice ? 'Repair Invoice' : 'Sale Invoice';
+    const isReplInvoice = !!inv?.is_replacement_return;
+    const printableInvoiceTitle = isRepairInvoice
+      ? 'Repair Invoice'
+      : isReplInvoice
+        ? 'Replacement Return Invoice'
+        : 'Sale Invoice';
     const printableItems = visibleInvoiceItems;
 
     const totalPcs = printableItems.reduce((sum: number, item: any) => sum + (parseInt(item.quantity || '0') || 0), 0);
@@ -1952,9 +1957,12 @@ export default function InvoiceDetail() {
     const lineCount = groupedList.length;
     const subtotalBeforeTradeIn = groupedList.reduce((s, g) => s + g.totalAmount, 0);
 
-    if (!isRepairInvoice && String(inv?.invoice_type || '').toLowerCase() === 'credit') {
+    if (!isRepairInvoice && (isReplInvoice || String(inv?.invoice_type || '').toLowerCase() === 'credit')) {
+      const replType = String(inv?.invoice_type || 'credit').trim();
+      const replTypeLabel = replType ? replType.charAt(0).toUpperCase() + replType.slice(1).toLowerCase() : 'Credit';
       return buildCreditInvoiceHtml({
-        variant: 'invoice',
+        variant: isReplInvoice ? 'replacement' : 'invoice',
+        paymentLabel: isReplInvoice ? `Replacement (${replTypeLabel})` : undefined,
         invoice_number: invoiceNo,
         customer_name: customerName,
         store_name: storeName,
