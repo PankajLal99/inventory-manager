@@ -2513,6 +2513,142 @@ class ReplacementPosAPITests(APITestCase):
         r2 = self.client.post(url, {'mode': 'pending', 'lines': line_payload}, format='json')
         self.assertEqual(r2.status_code, status.HTTP_400_BAD_REQUEST)
 
+    def test_replacement_pos_delete_instant_credit_rolls_back_all(self):
+        url = reverse('replacement-pos-create')
+        r = self.client.post(
+            url,
+            {
+                'mode': 'instant',
+                'settlement_invoice_type': 'credit',
+                'customer': self.customer.id,
+                'lines': [
+                    {
+                        'original_invoice_item_id': self.line.id,
+                        'return_tag': 'returned',
+                        'accepted_return_price': '75.00',
+                    }
+                ],
+            },
+            format='json',
+        )
+        self.assertEqual(r.status_code, status.HTTP_201_CREATED, r.data)
+        rep_id = r.data['id']
+
+        self.barcode.refresh_from_db()
+        self.assertEqual(self.barcode.tag, 'returned')
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.credit_balance, Decimal('75.00'))
+        stock = Stock.objects.get(product=self.product, store=self.store)
+        self.assertEqual(stock.quantity, Decimal('1.000'))
+
+        del_url = reverse('invoice-detail', kwargs={'pk': rep_id})
+        del_resp = self.client.delete(f'{del_url}?force=true&restore_stock=true')
+        self.assertEqual(del_resp.status_code, status.HTTP_204_NO_CONTENT, del_resp.data)
+
+        self.assertFalse(Invoice.objects.filter(id=rep_id).exists())
+        self.barcode.refresh_from_db()
+        self.assertEqual(self.barcode.tag, 'sold')
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.credit_balance, Decimal('0.00'))
+        stock.refresh_from_db()
+        self.assertEqual(stock.quantity, Decimal('0.000'))
+
+        # Original line can be replaced again after rollback
+        r_again = self.client.post(
+            url,
+            {
+                'mode': 'pending',
+                'lines': [
+                    {
+                        'original_invoice_item_id': self.line.id,
+                        'return_tag': 'returned',
+                        'accepted_return_price': '75.00',
+                    }
+                ],
+            },
+            format='json',
+        )
+        self.assertEqual(r_again.status_code, status.HTTP_201_CREATED, r_again.data)
+
+    def test_replacement_pos_delete_blocked_when_barcode_resold(self):
+        url = reverse('replacement-pos-create')
+        r = self.client.post(
+            url,
+            {
+                'mode': 'instant',
+                'settlement_invoice_type': 'credit',
+                'customer': self.customer.id,
+                'lines': [
+                    {
+                        'original_invoice_item_id': self.line.id,
+                        'return_tag': 'returned',
+                        'accepted_return_price': '60.00',
+                    }
+                ],
+            },
+            format='json',
+        )
+        self.assertEqual(r.status_code, status.HTTP_201_CREATED, r.data)
+        rep_id = r.data['id']
+
+        # Resell the returned barcode on another sale invoice
+        other_inv = Invoice.objects.create(
+            invoice_number=f'RESALE-{uuid.uuid4().hex[:6]}',
+            store=self.store,
+            customer=self.customer,
+            status='paid',
+            invoice_type='cash',
+            subtotal=Decimal('100.00'),
+            total=Decimal('100.00'),
+            created_by=self.user,
+        )
+        InvoiceItem.objects.create(
+            invoice=other_inv,
+            product=self.product,
+            barcode=self.barcode,
+            quantity=Decimal('1.000'),
+            unit_price=Decimal('100.00'),
+            line_total=Decimal('100.00'),
+        )
+        self.barcode.tag = 'sold'
+        self.barcode.save(update_fields=['tag'])
+
+        del_url = reverse('invoice-detail', kwargs={'pk': rep_id})
+        del_resp = self.client.delete(f'{del_url}?force=true&restore_stock=true')
+        self.assertEqual(del_resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('already sold', del_resp.data['error'])
+        self.assertTrue(Invoice.objects.filter(id=rep_id).exists())
+
+    def test_replacement_pos_delete_pending_and_voided_draft(self):
+        url = reverse('replacement-pos-create')
+        r = self.client.post(
+            url,
+            {
+                'mode': 'pending',
+                'lines': [
+                    {
+                        'original_invoice_item_id': self.line.id,
+                        'return_tag': 'returned',
+                        'accepted_return_price': '50.00',
+                    }
+                ],
+            },
+            format='json',
+        )
+        self.assertEqual(r.status_code, status.HTTP_201_CREATED, r.data)
+        rep_id = r.data['id']
+
+        # Void the draft (as user might do) then delete it
+        inv = Invoice.objects.get(id=rep_id)
+        inv.status = 'void'
+        inv.save(update_fields=['status'])
+
+        del_url = reverse('invoice-detail', kwargs={'pk': rep_id})
+        del_resp = self.client.delete(f'{del_url}?force=true&restore_stock=true')
+        self.assertEqual(del_resp.status_code, status.HTTP_204_NO_CONTENT)
+        self.barcode.refresh_from_db()
+        self.assertEqual(self.barcode.tag, 'sold')
+
 
 class FindInvoiceByBarcodeTests(APITestCase):
     """find-invoice must ignore replacement-return lines and report invoice numbers when ambiguous."""

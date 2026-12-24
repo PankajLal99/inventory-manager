@@ -20,13 +20,14 @@ from rest_framework.response import Response
 
 from backend.catalog.barcode_cache import invalidate_barcode_cache
 from backend.catalog.barcode_resolution import single_barcode_for_untracked_product
+from backend.catalog.models import DefectiveProductItem
 from backend.core.utils import create_audit_log
 from backend.inventory.models import Stock
 from backend.locations.models import Store
 from backend.parties.internal_ledger_utils import create_internal_ledger_entry_if_mtshop
 from backend.parties.models import Customer, LedgerEntry
 
-from .models import DefectiveProductMoveOutItem, Invoice, InvoiceItem, Payment
+from .models import Invoice, InvoiceItem, Payment
 from .serializers import InvoiceSerializer
 from .sold_price_utils import effective_sold_unit_price
 from .views import resolve_invoice_item_barcode, update_invoice_totals, validate_barcode_for_replacement
@@ -718,7 +719,12 @@ def rollback_replacement_invoice_on_delete(invoice, request, *, restore_stock: b
       or moved out as defective; then subtract added stock (for non-defective lines)
       and restore barcode.tag back to 'sold'.
     """
-    if invoice.status == 'draft':
+    if invoice.status == 'draft' or (
+        invoice.status == 'void'
+        and invoice.invoice_type == 'pending'
+        and not invoice.payments.exists()
+        and not LedgerEntry.objects.filter(invoice=invoice).exists()
+    ):
         return
 
     items = list(
@@ -766,7 +772,7 @@ def rollback_replacement_invoice_on_delete(invoice, request, *, restore_stock: b
                         f'Cannot delete replacement invoice: barcode {barcode_obj.barcode} ({pname}) '
                         f'is currently in an active POS cart.'
                     )
-                if DefectiveProductMoveOutItem.objects.filter(
+                if DefectiveProductItem.objects.filter(
                     barcode=barcode_obj,
                     move_out__created_at__gte=invoice.created_at,
                 ).exists():
