@@ -13,7 +13,7 @@ import logging
 from typing import Any, Dict, List, Optional, Set
 
 from django.core.cache import cache
-from django.db.models import Count
+from django.db.models import Count, Exists, OuterRef
 
 from backend.catalog.models import Product, Barcode
 from backend.pos.models import InvoiceItem, CartItem
@@ -75,13 +75,15 @@ def _available_qty_by_product(store_id: Optional[str] = None) -> Dict[int, int]:
     if store_id:
         barcode_qs = barcode_qs.filter(purchase__store_id=store_id)
 
-    sold_ids = InvoiceItem.objects.filter(
-        barcode_id__isnull=False,
-    ).exclude(
-        invoice__status='void',
-    ).values('barcode_id')
-
-    available_qs = barcode_qs.exclude(id__in=sold_ids)
+    available_qs = barcode_qs.exclude(
+        Exists(
+            InvoiceItem.objects.filter(
+                barcode_id=OuterRef('pk'),
+            ).exclude(
+                invoice__status='void',
+            )
+        )
+    )
 
     cart_codes = _active_cart_barcode_codes()
     if cart_codes:
