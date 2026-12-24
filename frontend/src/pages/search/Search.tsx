@@ -998,7 +998,7 @@ export default function Search() {
                         </div>
                         {item.product_name && (
                           <p className="text-sm font-medium text-gray-800 mb-2">
-                            {item.product_name}
+                            <ProductName name={item.product_name} />
                             {item.product_sku ? <span className="text-xs text-gray-500 ml-2 font-mono">({item.product_sku})</span> : null}
                           </p>
                         )}

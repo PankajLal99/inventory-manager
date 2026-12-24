@@ -92,6 +92,71 @@ def _indian_amount_in_words(val: Decimal | float | int | None) -> str:
     return f'{words} Only'
 
 
+def _load_product_name_color_rules() -> list[dict]:
+    try:
+        from backend.core.models import Setting
+        from backend.core.views import normalize_product_name_color_rules
+        raw = Setting.objects.filter(key='product_name_color_rules').values_list('value', flat=True).first()
+        if raw:
+            return normalize_product_name_color_rules(raw)
+    except Exception:
+        pass
+    return []
+
+
+def _format_product_name_html(name: str | None, rules: list[dict] | None = None) -> str:
+    """Apply product-name color rules (whole_line, NON PESTING / PESTING super rules, and keyword spans)."""
+    if not name:
+        return ''
+    text_str = str(name)
+    upper = text_str.upper()
+    rules_list = rules if rules is not None else _load_product_name_color_rules()
+
+    for rule in rules_list:
+        if rule.get('scope') == 'whole_line':
+            kw = str(rule.get('keyword') or '').strip()
+            color = str(rule.get('color') or '').strip()
+            if kw and color and kw.upper() in upper:
+                return f'<span style="color:{_esc(color)};">{_esc(text_str)}</span>'
+
+    if 'NON PESTING' in upper:
+        return f'<span style="color:#be1129;">{_esc(text_str)}</span>'
+    if 'PESTING' in upper:
+        return f'<span style="color:#418f28;">{_esc(text_str)}</span>'
+
+    kw_rules = [
+        (str(r.get('keyword') or '').strip(), str(r.get('color') or '').strip())
+        for r in rules_list
+        if r.get('scope', 'keyword') != 'whole_line'
+        and str(r.get('keyword') or '').strip()
+        and str(r.get('color') or '').strip()
+    ]
+    if not kw_rules:
+        return _esc(text_str)
+
+    # Sort longest keyword first so longer matches win over prefixes
+    kw_rules.sort(key=lambda pair: len(pair[0]), reverse=True)
+    out: list[str] = []
+    pos = 0
+    n = len(text_str)
+    while pos < n:
+        best = None
+        for kw, color in kw_rules:
+            idx = upper.find(kw.upper(), pos)
+            if idx != -1:
+                if best is None or idx < best[0] or (idx == best[0] and len(kw) > best[1]):
+                    best = (idx, len(kw), color)
+        if best is None:
+            out.append(_esc(text_str[pos:]))
+            break
+        m_start, m_len, m_color = best
+        if m_start > pos:
+            out.append(_esc(text_str[pos:m_start]))
+        out.append(f'<span style="color:{_esc(m_color)};">{_esc(text_str[m_start:m_start + m_len])}</span>')
+        pos = m_start + m_len
+    return ''.join(out)
+
+
 def _render_pos_credit_invoice_docs(
     *,
     invoice,
@@ -124,6 +189,7 @@ def _render_pos_credit_invoice_docs(
     dated_str = created.strftime('%d/%m/%Y %-I:%M %p') if created else ''
     subtotal_amt = Decimal(str(getattr(invoice, 'subtotal', None) or total_amt))
     total_lines = len(grouped)
+    color_rules = _load_product_name_color_rules()
     chunks = _chunk(grouped, 20)
     part_count = len(chunks)
     docs: list[str] = []
@@ -135,14 +201,13 @@ def _render_pos_credit_invoice_docs(
         for i, g in enumerate(page_rows):
             bg = row_alt if i % 2 == 1 else '#ffffff'
             avg_price = (g['total'] / g['qty']) if g['qty'] > 0 else g['unit_price']
-            name_upper = (g['name'] or '').upper()
-            name_color = '#15803d' if ('FOLDER' in name_upper or 'CROWN' in name_upper) else text
+            name_html = _format_product_name_html(g['name'], color_rules)
             qty_str = f"-{_fmt_qty(g['qty'])}" if is_replacement else _fmt_qty(g['qty'])
             amt_str = f"-{_fmt_num_compact(g['total'])}" if is_replacement else _fmt_num_compact(g['total'])
             rows_html.append(
                 f'<tr style="background:{bg};">'
                 f'<td style="border:1px solid {primary_border};padding:7px 8px;text-align:center;width:42px;color:{muted};font-weight:600;">{line_offset + i + 1}</td>'
-                f'<td style="border:1px solid {primary_border};padding:7px 8px;text-align:left;font-weight:600;color:{name_color};">{_esc(g["name"])}</td>'
+                f'<td style="border:1px solid {primary_border};padding:7px 8px;text-align:left;font-weight:600;color:{text};">{name_html}</td>'
                 f'<td style="border:1px solid {primary_border};padding:7px 8px;text-align:right;width:64px;font-weight:700;">{_esc(qty_str)}</td>'
                 f'<td style="border:1px solid {primary_border};padding:7px 8px;text-align:center;width:52px;color:{muted};">Pcs.</td>'
                 f'<td style="border:1px solid {primary_border};padding:7px 8px;text-align:right;width:82px;font-weight:600;">{_esc(_fmt_num_compact(avg_price))}</td>'
@@ -361,6 +426,7 @@ def render_pos_invoice_pngs(invoice, *, quantity_only: bool = False) -> list[byt
         return _screenshot_html_pages(docs, '#invoice-print-root')
 
     chunks = _chunk(grouped, 22)
+    color_rules = _load_product_name_color_rules()
     part_count = len(chunks)
     docs: list[str] = []
     line_offset = 0
@@ -371,6 +437,7 @@ def render_pos_invoice_pngs(invoice, *, quantity_only: bool = False) -> list[byt
         for i, g in enumerate(page_rows):
             bg = row_alt if i % 2 == 1 else '#ffffff'
             avg_price = (g['total'] / g['qty']) if g['qty'] > 0 else g['unit_price']
+            name_html = _format_product_name_html(g['name'], color_rules)
             rate_cells = (
                 ''
                 if quantity_only
@@ -380,7 +447,7 @@ def render_pos_invoice_pngs(invoice, *, quantity_only: bool = False) -> list[byt
             rows_html.append(
                 f'<tr style="background:{bg};">'
                 f'<td style="border:1px solid {primary_border};padding:7px 8px;text-align:center;width:42px;color:{muted};font-weight:600;">{line_offset + i + 1}</td>'
-                f'<td style="border:1px solid {primary_border};padding:7px 8px;text-align:left;font-weight:600;">{_esc(g["name"])}</td>'
+                f'<td style="border:1px solid {primary_border};padding:7px 8px;text-align:left;font-weight:600;">{name_html}</td>'
                 f'<td style="border:1px solid {primary_border};padding:7px 8px;text-align:right;width:68px;font-weight:700;">{_esc(_fmt_qty(g["qty"]))}</td>'
                 f'<td style="border:1px solid {primary_border};padding:7px 8px;text-align:center;width:52px;color:{muted};">Pcs.</td>'
                 f'{rate_cells}'
