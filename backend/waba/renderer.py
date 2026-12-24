@@ -105,7 +105,11 @@ def _load_product_name_color_rules() -> list[dict]:
 
 
 def _format_product_name_html(name: str | None, rules: list[dict] | None = None) -> str:
-    """Apply product-name color rules (whole_line, NON PESTING / PESTING super rules, and keyword spans)."""
+    """Apply product-name color rules matching frontend buildProductNameSegments:
+    1. Custom whole_line rule -> entire name (bypasses PESTING / NON PESTING)
+    2. Super rule (NON PESTING=#be1129, PESTING=#418f28) as base color
+    3. Custom keyword rules -> matched spans override base color
+    """
     if not name:
         return ''
     text_str = str(name)
@@ -119,10 +123,11 @@ def _format_product_name_html(name: str | None, rules: list[dict] | None = None)
             if kw and color and kw.upper() in upper:
                 return f'<span style="color:{_esc(color)};">{_esc(text_str)}</span>'
 
+    super_color = None
     if 'NON PESTING' in upper:
-        return f'<span style="color:#be1129;">{_esc(text_str)}</span>'
-    if 'PESTING' in upper:
-        return f'<span style="color:#418f28;">{_esc(text_str)}</span>'
+        super_color = '#be1129'
+    elif 'PESTING' in upper:
+        super_color = '#418f28'
 
     kw_rules = [
         (str(r.get('keyword') or '').strip(), str(r.get('color') or '').strip())
@@ -131,29 +136,43 @@ def _format_product_name_html(name: str | None, rules: list[dict] | None = None)
         and str(r.get('keyword') or '').strip()
         and str(r.get('color') or '').strip()
     ]
-    if not kw_rules:
-        return _esc(text_str)
 
-    # Sort longest keyword first so longer matches win over prefixes
-    kw_rules.sort(key=lambda pair: len(pair[0]), reverse=True)
+    matches: list[tuple[int, int, str]] = []
+    for kw, color in kw_rules:
+        kw_upper = kw.upper()
+        idx = 0
+        while True:
+            found = upper.find(kw_upper, idx)
+            if found == -1:
+                break
+            matches.append((found, found + len(kw), color))
+            idx = found + len(kw)
+
+    matches.sort(key=lambda m: (m[0], -m[1]))
+    non_overlapping: list[tuple[int, int, str]] = []
+    last_end = 0
+    for start, end, color in matches:
+        if start >= last_end:
+            non_overlapping.append((start, end, color))
+            last_end = end
+
+    def _wrap(seg: str, col: str | None) -> str:
+        if not seg:
+            return ''
+        return f'<span style="color:{_esc(col)};">{_esc(seg)}</span>' if col else _esc(seg)
+
+    if not non_overlapping:
+        return _wrap(text_str, super_color)
+
     out: list[str] = []
     pos = 0
-    n = len(text_str)
-    while pos < n:
-        best = None
-        for kw, color in kw_rules:
-            idx = upper.find(kw.upper(), pos)
-            if idx != -1:
-                if best is None or idx < best[0] or (idx == best[0] and len(kw) > best[1]):
-                    best = (idx, len(kw), color)
-        if best is None:
-            out.append(_esc(text_str[pos:]))
-            break
-        m_start, m_len, m_color = best
-        if m_start > pos:
-            out.append(_esc(text_str[pos:m_start]))
-        out.append(f'<span style="color:{_esc(m_color)};">{_esc(text_str[m_start:m_start + m_len])}</span>')
-        pos = m_start + m_len
+    for start, end, color in non_overlapping:
+        if start > pos:
+            out.append(_wrap(text_str[pos:start], super_color))
+        out.append(_wrap(text_str[start:end], color))
+        pos = end
+    if pos < len(text_str):
+        out.append(_wrap(text_str[pos:], super_color))
     return ''.join(out)
 
 
