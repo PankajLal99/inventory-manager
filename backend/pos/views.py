@@ -4003,6 +4003,8 @@ def _serialize_invoice_list_fast(queryset):
         'total',
         'paid_amount',
         'due_amount',
+        'trade_in_credit',
+        'pos_trade_ins',
         'is_replacement_return',
         'created_by_id',
         'created_at',
@@ -4052,6 +4054,40 @@ def _serialize_invoice_list_fast(queryset):
 
     zero = Decimal('0.00')
     zero_qty = Decimal('0.000')
+
+    # Bulk-resolve returned purchase cost for any invoices with pos_trade_ins
+    trade_in_item_ids = set()
+    trade_in_barcodes = set()
+    for r in rows:
+        tis = r.get('pos_trade_ins')
+        if isinstance(tis, list):
+            for entry in tis:
+                if not isinstance(entry, dict):
+                    continue
+                if entry.get('invoice_item_id'):
+                    try:
+                        trade_in_item_ids.add(int(entry['invoice_item_id']))
+                    except (TypeError, ValueError):
+                        pass
+                if entry.get('barcode'):
+                    trade_in_barcodes.add(str(entry['barcode']).strip().upper())
+
+    ti_cost_by_item_id = {}
+    if trade_in_item_ids:
+        for ii in InvoiceItem.objects.filter(pk__in=trade_in_item_ids).select_related('barcode__purchase_item'):
+            cost = ii.purchase_price
+            if (cost is None or cost <= 0) and ii.barcode and ii.barcode.purchase_item:
+                cost = ii.barcode.purchase_item.unit_price
+            if cost and cost > 0:
+                ti_cost_by_item_id[ii.id] = Decimal(str(cost))
+
+    ti_cost_by_barcode = {}
+    if trade_in_barcodes:
+        from backend.catalog.models import Barcode
+        for bc in Barcode.all_objects.filter(barcode__in=trade_in_barcodes).select_related('purchase_item'):
+            if bc.purchase_item and bc.purchase_item.unit_price and bc.purchase_item.unit_price > 0:
+                ti_cost_by_barcode[bc.barcode.upper()] = Decimal(str(bc.purchase_item.unit_price))
+
     results = []
     for r in rows:
         inv_id = r['id']
@@ -4062,13 +4098,31 @@ def _serialize_invoice_list_fast(queryset):
         items_total_agg = agg['items_total_agg'] if agg else zero
         items_paid_agg = agg['items_paid_agg'] if agg else zero
 
+        trade_in_credit = Decimal(str(r.get('trade_in_credit') or zero))
+        trade_in_cost = zero
+        tis = r.get('pos_trade_ins')
+        if isinstance(tis, list) and tis:
+            for entry in tis:
+                if not isinstance(entry, dict):
+                    continue
+                c_val = None
+                if entry.get('invoice_item_id'):
+                    try:
+                        c_val = ti_cost_by_item_id.get(int(entry['invoice_item_id']))
+                    except (TypeError, ValueError):
+                        pass
+                if (c_val is None or c_val <= 0) and entry.get('barcode'):
+                    c_val = ti_cost_by_barcode.get(str(entry['barcode']).strip().upper())
+                if c_val and c_val > 0:
+                    trade_in_cost += c_val
+
         if inv_type == 'pending':
             display_total = float(pending_totals_map.get(inv_id) or zero)
         else:
             display_total = float(inv_total)
 
-        computed_total = float(items_total_agg) if items_count > 0 else 0.0
-        computed_paid = float(items_paid_agg) if items_count > 0 else float(inv_total)
+        computed_total = float(max(items_total_agg - trade_in_cost, zero)) if items_count > 0 else 0.0
+        computed_paid = float(max(items_paid_agg - trade_in_credit, zero)) if items_count > 0 else float(inv_total)
         sold_quantity = float(sold_quantity_map.get(inv_id) or zero_qty)
 
         if r['is_replacement_return']:

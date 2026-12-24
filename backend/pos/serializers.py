@@ -490,21 +490,48 @@ def _trade_in_cost_for_invoice(obj):
     if not isinstance(trade_ins, list) or not trade_ins:
         return Decimal('0.00')
     item_ids = []
+    barcodes = []
     for entry in trade_ins:
-        if isinstance(entry, dict) and entry.get('invoice_item_id'):
+        if not isinstance(entry, dict):
+            continue
+        if entry.get('invoice_item_id'):
             try:
                 item_ids.append(int(entry['invoice_item_id']))
             except (TypeError, ValueError):
                 pass
-    if not item_ids:
-        return Decimal('0.00')
+        if entry.get('barcode'):
+            barcodes.append(str(entry['barcode']).strip().upper())
+
+    cost_by_id = {}
+    if item_ids:
+        for ii in InvoiceItem.objects.filter(pk__in=item_ids).select_related('barcode__purchase_item'):
+            cost = ii.purchase_price
+            if (cost is None or cost <= 0) and ii.barcode and ii.barcode.purchase_item:
+                cost = ii.barcode.purchase_item.unit_price
+            if cost and cost > 0:
+                cost_by_id[ii.id] = Decimal(str(cost))
+
+    cost_by_bc = {}
+    if barcodes:
+        from backend.catalog.models import Barcode
+        for bc in Barcode.all_objects.filter(barcode__in=barcodes).select_related('purchase_item'):
+            if bc.purchase_item and bc.purchase_item.unit_price and bc.purchase_item.unit_price > 0:
+                cost_by_bc[bc.barcode.upper()] = Decimal(str(bc.purchase_item.unit_price))
+
     total_cost = Decimal('0.00')
-    for ii in InvoiceItem.objects.filter(pk__in=item_ids).select_related('barcode__purchase_item'):
-        cost = ii.purchase_price
-        if (cost is None or cost <= 0) and ii.barcode and ii.barcode.purchase_item:
-            cost = ii.barcode.purchase_item.unit_price
-        if cost and cost > 0:
-            total_cost += Decimal(str(cost))
+    for entry in trade_ins:
+        if not isinstance(entry, dict):
+            continue
+        c_val = None
+        if entry.get('invoice_item_id'):
+            try:
+                c_val = cost_by_id.get(int(entry['invoice_item_id']))
+            except (TypeError, ValueError):
+                pass
+        if (c_val is None or c_val <= 0) and entry.get('barcode'):
+            c_val = cost_by_bc.get(str(entry['barcode']).strip().upper())
+        if c_val and c_val > 0:
+            total_cost += c_val
     return total_cost
 
 
