@@ -102,9 +102,21 @@ def _render_pos_credit_invoice_docs(
     total_pcs: Decimal,
     total_amt: Decimal,
 ) -> list[str]:
-    """Render a POS credit invoice using the full Credit Sale Invoice layout."""
-    primary, primary_pale, primary_border = PRIMARY, PRIMARY_PALE, PRIMARY_BORDER
-    secondary, text, muted, row_alt, table_head = SECONDARY, TEXT, MUTED, ROW_ALT, TABLE_HEAD
+    """Render a POS credit or replacement-return invoice using the full A4 layout."""
+    is_replacement = bool(getattr(invoice, 'is_replacement_return', False))
+    if is_replacement:
+        primary, primary_pale, primary_border = '#4338ca', '#eef2ff', '#c7d2fe'
+        secondary, text, muted, row_alt, table_head = '#312e81', '#1e1b4b', '#4f46e5', '#f5f7ff', '#e0e7ff'
+        inv_type_raw = (getattr(invoice, 'invoice_type', None) or 'credit').strip().upper()
+        header_subtitle = 'REPLACEMENT RETURN INVOICE'
+        payment_label = f'Replacement ({inv_type_raw.title()})'
+        terms_text = 'Replacement return — accepted return settled against customer account / payment.'
+    else:
+        primary, primary_pale, primary_border = PRIMARY, PRIMARY_PALE, PRIMARY_BORDER
+        secondary, text, muted, row_alt, table_head = SECONDARY, TEXT, MUTED, ROW_ALT, TABLE_HEAD
+        header_subtitle = 'CREDIT SALE INVOICE'
+        payment_label = 'On Credit'
+        terms_text = 'Credit sale — payable as per account ledger. Goods once sold will not be taken back without prior approval.'
     dated_str = created.strftime('%d/%m/%Y %-I:%M %p') if created else ''
     subtotal_amt = Decimal(str(getattr(invoice, 'subtotal', None) or total_amt))
     total_lines = len(grouped)
@@ -169,7 +181,7 @@ def _render_pos_credit_invoice_docs(
             f'    <tr>'
             f'      <td style="width:50%;vertical-align:bottom;padding:0 16px 0 0;">'
             f'        <div style="font-weight:700;color:{secondary};text-transform:uppercase;letter-spacing:0.4px;">Terms &amp; Conditions</div>'
-            f'        <div style="color:{muted};margin-top:5px;line-height:1.45;">Credit sale — payable as per account ledger. Goods once sold will not be taken back without prior approval.</div>'
+            f'        <div style="color:{muted};margin-top:5px;line-height:1.45;">{_esc(terms_text)}</div>'
             f'      </td>'
             f'      <td style="width:50%;vertical-align:bottom;text-align:center;padding:0 0 0 16px;">'
             f'        <div style="height:32px;"></div>'
@@ -195,7 +207,7 @@ def _render_pos_credit_invoice_docs(
         <tr>
           <td style="vertical-align:middle;">
             <div style="font-size:24px;font-weight:800;letter-spacing:1px;text-transform:uppercase;">{_esc(SHOP_NAME.upper())}</div>
-            <div style="font-size:11px;font-weight:600;margin-top:4px;letter-spacing:0.5px;text-transform:uppercase;">CREDIT SALE INVOICE</div>
+            <div style="font-size:11px;font-weight:600;margin-top:4px;letter-spacing:0.5px;text-transform:uppercase;">{_esc(header_subtitle)}</div>
           </td>
           <td style="vertical-align:middle;text-align:right;width:240px;">
             <div style="font-size:11px;font-weight:700;text-transform:uppercase;">Invoice No.</div>
@@ -215,7 +227,7 @@ def _render_pos_credit_invoice_docs(
           <table style="width:100%;border-collapse:collapse;font-size:12px;">
             <tr><td style="color:{muted};font-weight:600;padding:2px 0;">Invoice No.</td><td style="text-align:right;font-weight:700;padding:2px 0;">{_esc(invoice_no)}</td></tr>
             <tr><td style="color:{muted};font-weight:600;padding:2px 0;">Dated</td><td style="text-align:right;font-weight:700;padding:2px 0;">{_esc(dated_str)}</td></tr>
-            <tr><td style="color:{muted};font-weight:600;padding:2px 0;">Payment</td><td style="text-align:right;font-weight:700;color:{primary};padding:2px 0;">On Credit</td></tr>
+            <tr><td style="color:{muted};font-weight:600;padding:2px 0;">Payment</td><td style="text-align:right;font-weight:700;color:{primary};padding:2px 0;">{_esc(payment_label)}</td></tr>
           </table>
         </td>
       </tr>
@@ -324,7 +336,8 @@ def render_pos_invoice_pngs(invoice, *, quantity_only: bool = False) -> list[byt
     total_pcs = sum((g['qty'] for g in grouped), Decimal('0'))
     total_amt = Decimal(str(invoice.total or 0))
 
-    if not quantity_only and not is_repair and (getattr(invoice, 'invoice_type', None) or '').strip().lower() == 'credit':
+    is_replacement = bool(getattr(invoice, 'is_replacement_return', False))
+    if not quantity_only and not is_repair and (is_replacement or (getattr(invoice, 'invoice_type', None) or '').strip().lower() == 'credit'):
         docs = _render_pos_credit_invoice_docs(
             invoice=invoice,
             grouped=grouped,
@@ -370,7 +383,11 @@ def render_pos_invoice_pngs(invoice, *, quantity_only: bool = False) -> list[byt
             else f'<th style="border:1px solid {primary_border};padding:8px;text-align:right;width:82px;">Rate</th>'
             f'<th style="border:1px solid {primary_border};padding:8px;text-align:right;width:98px;">Amount</th>'
         )
-        title_badge = 'PENDING — QUANTITY ONLY' if quantity_only else ('REPAIR INVOICE' if is_repair else 'SALE INVOICE')
+        title_badge = (
+            ('PENDING REPLACEMENT — QUANTITY ONLY' if is_replacement else 'PENDING — QUANTITY ONLY')
+            if quantity_only
+            else ('REPAIR INVOICE' if is_repair else ('REPLACEMENT RETURN INVOICE' if is_replacement else 'SALE INVOICE'))
+        )
         repair_banner = (
             f'<div style="text-align:center;margin-top:10px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.28);font-size:18px;font-weight:800;letter-spacing:1.8px;text-transform:uppercase;">{_esc(title_badge)}</div>'
             if (is_repair or quantity_only)
