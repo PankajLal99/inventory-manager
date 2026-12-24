@@ -538,6 +538,13 @@ export default function Invoices() {
   const replacementItemsCount = Number(replacementProfitSummary?.items_count || 0);
   const exchangeProfitTotal = parseAmount(replacementProfitSummary?.exchange_profit_total);
   const exchangeItemsCount = Number(replacementProfitSummary?.exchange_items_count || 0);
+  const replacementCostTotal = showReplacement
+    ? filteredInvoices.reduce((s, inv) => s + invoiceDisplayTotal(inv), 0)
+    : 0;
+  const replacementPaidTotal = showReplacement
+    ? filteredInvoices.reduce((s, inv) => s + invoiceDisplayPaid(inv), 0)
+    : 0;
+  const replacementMarginTotal = replacementPaidTotal - replacementCostTotal;
   const combinedProfit = paidDifference + creditDifference + replacementNonOverlappingProfit;
 
   const buildInvoiceDetailPath = (invoiceId: number) => {
@@ -1055,6 +1062,20 @@ export default function Invoices() {
                     </TableCell>
                     <TableCell>{' '}</TableCell>
                   </TableRow>
+                  {showReplacement && (
+                    <TableRow className="bg-indigo-50/80 border-t border-indigo-200 font-medium">
+                      <TableCell colSpan={5}>
+                        <span>Replacement Margin (Paid − Cost)</span>
+                        <span className="ml-2 text-xs text-indigo-700 font-normal">
+                          (Paid ₹{formatNumber(replacementPaidTotal)} − Cost ₹{formatNumber(replacementCostTotal)})
+                        </span>
+                      </TableCell>
+                      <TableCell align="right" className="text-indigo-800 font-semibold">
+                        ₹{formatNumber(replacementMarginTotal)}
+                      </TableCell>
+                      <TableCell>{' '}</TableCell>
+                    </TableRow>
+                  )}
                   <TableRow className="bg-purple-50/80 border-t border-gray-200 font-medium">
                     <TableCell colSpan={5}>
                       <span>Replacement Profit (Sold − Refunded)</span>
