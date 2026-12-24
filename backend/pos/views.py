@@ -187,6 +187,7 @@ def _compute_replacement_profit_summary(
     )
     purchase_rate_expr = Coalesce(
         F('purchase_price'),
+        F('barcode__purchase_item__unit_price'),
         F('original_invoice_item__purchase_price'),
         F('original_invoice_item__barcode__purchase_item__unit_price'),
         Value(Decimal('0.00')),
