@@ -414,6 +414,7 @@ def render_pos_invoice_pngs(invoice, *, quantity_only: bool = False) -> list[byt
                     f'</div>'
                 )
 
+        number_label = 'Return No.' if is_replacement else 'Invoice No.'
         part_note = f'<div style="font-size:11px;color:{muted};margin-top:4px;">Page {part_idx} of {part_count}</div>' if part_count > 1 else ''
         doc = f"""<!doctype html>
 <html><head><meta charset="utf-8"><style>body{{margin:0;padding:0;background:#fff;font-family:Arial,Helvetica,sans-serif;}}</style></head>
