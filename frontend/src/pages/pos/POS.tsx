@@ -480,6 +480,7 @@ export default function POS() {
       setTradeInLinesByCart((prev) => {
         const current = prev[targetCartId] ?? [];
         const next = typeof lines === 'function' ? lines(current) : lines;
+        posApi.carts.update(targetCartId, { pos_trade_ins: next }).catch(() => {});
         if (next.length === 0) {
           if (!(targetCartId in prev)) return prev;
           const copy = { ...prev };
@@ -505,6 +506,7 @@ export default function POS() {
       delete next[id];
       return next;
     });
+    posApi.carts.update(id, { pos_trade_ins: [] }).catch(() => {});
     const uname = getUsernameFromToken();
     if (uname) clearStoredTradeInsForCart(uname, id);
   }, []);
@@ -2318,6 +2320,26 @@ export default function POS() {
     },
     onSettled: () => checkoutSubmitLock.release(),
   });
+
+  // Sync backend Cart.pos_trade_ins with local state (cross-device sync)
+  useEffect(() => {
+    const cData: any = cart?.data;
+    if (!cData?.id || !tradeInsHydrated) return;
+    const remote = Array.isArray(cData.pos_trade_ins) ? (cData.pos_trade_ins as PosTradeInLine[]) : [];
+    if (remote.length > 0) {
+      setTradeInLinesByCart((prev) => {
+        const cur = prev[cData.id] ?? [];
+        if (JSON.stringify(cur) === JSON.stringify(remote)) return prev;
+        return { ...prev, [cData.id]: remote };
+      });
+    } else {
+      const localLines = tradeInLinesByCart[cData.id] ?? [];
+      if (localLines.length > 0) {
+        posApi.carts.update(cData.id, { pos_trade_ins: localLines }).catch(() => {});
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cart?.data?.id, (cart?.data as any)?.pos_trade_ins, tradeInsHydrated]);
 
   // Auto-save cart state to localStorage whenever cart data changes
   // Backend is already updated via mutations, this just syncs localStorage

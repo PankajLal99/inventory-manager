@@ -58,6 +58,7 @@ class Cart(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     locked = models.BooleanField(default=False)
+    pos_trade_ins = models.JSONField(default=list, blank=True)
 
     def __str__(self):
         return self.cart_number
