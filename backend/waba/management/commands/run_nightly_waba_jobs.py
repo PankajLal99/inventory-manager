@@ -197,12 +197,9 @@ class Command(BaseCommand):
 
             for cc in credit_customers.values():
                 pages = render_credit_ledger_pngs(cc)
-                bal = Decimal(str(cc.balance or 0))
-                short_caption = f'📒 {cc.name} — Balance: ₹{bal:,.2f}'
                 logs = dispatch_credit_ledger_images(
                     cc,
                     pages=pages,
-                    custom_caption=short_caption,
                     dry_run=dry_run,
                     force=False,
                 )
