@@ -702,6 +702,10 @@ def pos_invoice_auto_dispatch_view(request, invoice_id: int):
 
     is_pending = str(invoice.invoice_type or '').lower() == 'pending'
     is_replacement = bool(getattr(invoice, 'is_replacement_return', False))
+    store_name = invoice.store.name if getattr(invoice, 'store', None) else ''
+    is_repair = (hasattr(invoice, 'repair') and invoice.repair is not None) or (
+        str(store_name or '').strip().lower() == 'repair'
+    )
     creator_username = (invoice.created_by.username or '').strip().lower() if invoice.created_by else ''
     is_wholesale_pending_user = (not pending_wholesale_only) or (creator_username in allowed_pending_users)
 
@@ -716,7 +720,7 @@ def pos_invoice_auto_dispatch_view(request, invoice_id: int):
                 provider_response={'reason': 'replacement_pos_disabled_in_waba_config', 'invoice_number': invoice.invoice_number},
             )
         ]
-    elif is_pending:
+    elif is_pending and not is_repair:
         pages = render_pos_invoice_pngs(invoice, quantity_only=True)
         logs = dispatch_pos_pending_images(invoice, pages=pages, dry_run=dry_run, force=force)
     elif str(invoice.invoice_type or '').lower() == 'credit' or str(invoice.status or '').lower() == 'credit' or is_replacement:
