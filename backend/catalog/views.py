@@ -3,7 +3,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from backend.core.permissions import IsAuthenticatedOrVendorPurchaseLabels
-from django.db.models import Q, Count, Sum, OuterRef, Subquery, Value, DecimalField, Prefetch
+from django.db.models import Q, Count, Exists, Sum, OuterRef, Subquery, Value, DecimalField, Prefetch
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 from django.shortcuts import get_object_or_404
@@ -302,15 +302,15 @@ def product_list_create(request):
                     barcode__in=active_carts_barcodes
                 )
             
-            # Exclude sold barcodes
-            sold_barcode_ids = InvoiceItem.objects.filter(
-                barcode__in=available_barcodes.values_list('id', flat=True)
-            ).exclude(
-                invoice__status='void'
-            ).values_list('barcode_id', flat=True)
-            
+            # Exclude sold barcodes using NOT EXISTS (Hash Anti-Join)
             available_barcode_product_ids = available_barcodes.exclude(
-                id__in=sold_barcode_ids
+                Exists(
+                    InvoiceItem.objects.filter(
+                        barcode_id=OuterRef('pk')
+                    ).exclude(
+                        invoice__status='void'
+                    )
+                )
             ).values_list('product_id', flat=True).distinct()
             
             # For non-tracked products, also check if product barcode has 'new' or 'returned' tag

@@ -584,13 +584,15 @@ class ProductFilter(django_filters.FilterSet):
                 barcode__in=active_carts_barcodes
             )
         
-        # Exclude sold barcodes
-        sold_barcode_ids = InvoiceItem.objects.filter(
-            barcode__in=available_barcodes.values_list('id', flat=True)
-        ).exclude(
-            invoice__status='void'
-        ).values_list('barcode_id', flat=True)
-        
-        available_barcodes = available_barcodes.exclude(id__in=sold_barcode_ids)
+        # Exclude sold barcodes using NOT EXISTS (Hash Anti-Join instead of O(N*M) NOT IN SubPlan)
+        available_barcodes = available_barcodes.exclude(
+            Exists(
+                InvoiceItem.objects.filter(
+                    barcode_id=OuterRef('pk')
+                ).exclude(
+                    invoice__status='void'
+                )
+            )
+        )
         
         return available_barcodes
