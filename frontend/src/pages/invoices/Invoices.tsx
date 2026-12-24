@@ -532,13 +532,9 @@ export default function Invoices() {
     .reduce((s, inv) => s + parseAmount(inv.display_total ?? inv.total), 0);
 
   const replacementProfitSummary = rawData?.replacement_profit_summary || null;
-  const replacementOrigSold = parseAmount(replacementProfitSummary?.original_sold_total);
-  const replacementRefunded = parseAmount(replacementProfitSummary?.refunded_total);
-  const replacementProfit = parseAmount(replacementProfitSummary?.replacement_profit);
-  const replacementNonOverlappingProfit = parseAmount(
-    replacementProfitSummary?.non_overlapping_profit ?? replacementProfitSummary?.replacement_profit
-  );
-  const replacementItemsCount = Number(replacementProfitSummary?.items_count || 0);
+  const standaloneReplRefunded = parseAmount(replacementProfitSummary?.standalone_refunded_total);
+  const standaloneReplCostRecovered = parseAmount(replacementProfitSummary?.standalone_cost_recovered_total);
+  const replacementMarginImpact = parseAmount(replacementProfitSummary?.replacement_margin_impact);
   const exchangeProfitTotal = parseAmount(replacementProfitSummary?.exchange_profit_total);
   const exchangeItemsCount = Number(replacementProfitSummary?.exchange_items_count || 0);
   const replacementCostTotal = showReplacement
@@ -548,7 +544,7 @@ export default function Invoices() {
     ? -filteredInvoices.reduce((s, inv) => s + invoiceDisplayPaid(inv), 0)
     : 0;
   const replacementMarginTotal = replacementPaidTotal - replacementCostTotal;
-  const combinedProfit = paidDifference + creditDifference + replacementNonOverlappingProfit;
+  const combinedProfit = paidDifference + creditDifference + replacementMarginImpact;
 
   const buildInvoiceDetailPath = (invoiceId: number) => {
     const params = new URLSearchParams();
@@ -1123,33 +1119,28 @@ export default function Invoices() {
                       </TableRow>
                     </>
                   )}
-                  <TableRow className="bg-purple-50/80 border-t border-gray-200 font-medium">
+                  <TableRow className="bg-red-50/70 border-t border-gray-200 font-medium">
                     <TableCell colSpan={5}>
-                      <span>Replacement Profit (Sold − Refunded)</span>
-                      <span className="ml-2 text-xs text-purple-700 font-normal">
-                        {replacementItemsCount > 0
-                          ? `(Orig. Sold ₹${formatNumber(replacementOrigSold)} − Refunded ₹${formatNumber(replacementRefunded)}) — Extra kept on returns`
-                          : '— Extra kept on returns (original sold − refunded)'}
+                      <span>Total Replacement of this date</span>
+                      <span className="ml-2 text-xs text-red-700/80 font-normal">
+                        {standaloneReplRefunded > 0
+                          ? `(Refunded -₹${formatNumber(standaloneReplRefunded)} · Cost recovered -₹${formatNumber(standaloneReplCostRecovered)}) — Less from profit`
+                          : '— Replacement margin impact for this date (Cost − Refunded)'}
                       </span>
-                      {Math.abs(replacementNonOverlappingProfit - replacementProfit) > 0.01 && (
-                        <span className="ml-2 text-xs text-purple-800 font-medium">
-                          (Added to net profit: {formatSignedINR(replacementNonOverlappingProfit)} — excludes same-view overlap)
-                        </span>
-                      )}
                       {exchangeItemsCount > 0 && (
                         <span className="ml-2 text-xs text-indigo-700 font-normal">
                           · Swap Profit ({exchangeItemsCount}): {formatSignedINR(exchangeProfitTotal)}
                         </span>
                       )}
                     </TableCell>
-                    <TableCell align="right" className={replacementProfit < 0 ? 'text-red-600' : 'text-purple-800'}>
-                      {formatSignedINR(replacementProfit)}
+                    <TableCell align="right" className={replacementMarginImpact < 0 ? 'text-red-600 font-semibold' : 'text-gray-800 font-semibold'}>
+                      {formatSignedINR(replacementMarginImpact)}
                     </TableCell>
                     <TableCell>{' '}</TableCell>
                   </TableRow>
                   <TableRow className="bg-gray-100 border-t-2 border-gray-300 font-semibold">
                     <TableCell colSpan={5}>
-                      <span>Profit (Paid + Credit + Replacement)</span>
+                      <span>Grand Total Profit (Paid + Credit − Replacement)</span>
                       <span className="ml-2 text-xs text-gray-600 font-normal">
                         — Total net profit left with you
                       </span>
@@ -1275,18 +1266,20 @@ export default function Invoices() {
                 </div>
                 <div className="flex justify-between items-center">
                   <span className="text-gray-700">
-                    Replacement Profit
-                    {replacementItemsCount > 0 && (
-                      <span className="block text-[11px] text-purple-700 font-normal">
-                        Sold ₹{formatNumber(replacementOrigSold)} − Refunded ₹{formatNumber(replacementRefunded)}
+                    Total Replacement of this date
+                    {standaloneReplRefunded > 0 && (
+                      <span className="block text-[11px] text-red-700 font-normal">
+                        Refunded -₹{formatNumber(standaloneReplRefunded)} · Cost -₹{formatNumber(standaloneReplCostRecovered)}
                       </span>
                     )}
                   </span>
-                  <span className={replacementProfit < 0 ? 'text-red-600' : 'text-purple-800'}>{formatSignedINR(replacementProfit)}</span>
+                  <span className={replacementMarginImpact < 0 ? 'text-red-600 font-semibold' : 'text-gray-800'}>
+                    {formatSignedINR(replacementMarginImpact)}
+                  </span>
                 </div>
                 <div className="flex justify-between items-center pt-2 border-t border-gray-200 font-semibold">
                   <span className="text-gray-700">
-                    Profit (Paid + Credit + Replacement)
+                    Grand Total Profit (Paid + Credit − Replacement)
                     <span className="block text-[11px] text-gray-500 font-normal">Total net profit left with you</span>
                   </span>
                   <span className={combinedProfit < 0 ? 'text-red-600' : 'text-emerald-700'}>{formatSignedINR(combinedProfit)}</span>

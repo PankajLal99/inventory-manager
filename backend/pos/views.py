@@ -208,6 +208,9 @@ def _compute_replacement_profit_summary(
     cost_recovered_total = agg.get('cost_recovered_total') or Decimal('0.00')
     items_count = agg.get('items_count') or 0
     replacement_profit = original_sold_total - refunded_total
+    standalone_refunded_total = refunded_total
+    standalone_cost_recovered_total = cost_recovered_total
+    replacement_margin_impact = standalone_cost_recovered_total - standalone_refunded_total
 
     # Profit for replacements whose original invoice is NOT already on the current page
     # (prevents double-counting when both original sale and replacement fall in the same range).
@@ -326,6 +329,9 @@ def _compute_replacement_profit_summary(
         'original_sold_total': str(original_sold_total),
         'refunded_total': str(refunded_total),
         'cost_recovered_total': str(cost_recovered_total),
+        'standalone_refunded_total': str(standalone_refunded_total),
+        'standalone_cost_recovered_total': str(standalone_cost_recovered_total),
+        'replacement_margin_impact': str(replacement_margin_impact),
         'replacement_profit': str(replacement_profit),
         'non_overlapping_profit': str(non_overlapping_profit),
         'items_count': items_count,
