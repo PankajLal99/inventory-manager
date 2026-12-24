@@ -1070,7 +1070,10 @@ export default function InvoiceDetail() {
       posApi.invoices.delete(invoiceId, force, restoreStock),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['invoices'] });
+      queryClient.invalidateQueries({ queryKey: ['invoice'] });
       queryClient.invalidateQueries({ queryKey: ['products'] }); // Refresh products to show updated stock
+      queryClient.invalidateQueries({ queryKey: ['ledger-entries'] });
+      queryClient.invalidateQueries({ queryKey: ['ledger-summary'] });
       queryClient.invalidateQueries({ queryKey: ['defective-move-outs'] });
       queryClient.invalidateQueries({ queryKey: ['defective-move-outs-for-metrics'] });
       queryClient.invalidateQueries({ queryKey: ['existing-move-outs'] });
@@ -2812,7 +2815,7 @@ export default function InvoiceDetail() {
                 </div>
 
                 {/* Delete */}
-                {!isRestrictedUser && !isReplacementReturn && (
+                {(!isReplacementReturn ? !isRestrictedUser : isAdmin) && (
                   <Button
                     variant="danger"
                     size="sm"
@@ -6447,7 +6450,7 @@ export default function InvoiceDetail() {
       <Modal
         isOpen={showDeleteModal}
         onClose={() => setShowDeleteModal(false)}
-        title="Delete Invoice"
+        title={isReplacementReturn ? 'Delete & Roll Back Replacement Invoice' : 'Delete Invoice'}
         size="md"
       >
         <div className="space-y-4">
@@ -6455,43 +6458,55 @@ export default function InvoiceDetail() {
             Are you sure you want to delete invoice <strong>{inv.invoice_number || `#${inv.id} `}</strong>?
           </p>
 
-          <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4">
-            <p className="text-sm font-medium text-yellow-800 mb-3">
-              Choose what to do with the items:
-            </p>
-            <div className="space-y-3">
-              <label className="flex items-start gap-3 cursor-pointer">
-                <input
-                  type="radio"
-                  name="deleteOption"
-                  checked={deleteRestoreStock}
-                  onChange={() => setDeleteRestoreStock(true)}
-                  className="mt-1"
-                />
-                <div className="flex-1">
-                  <div className="font-medium text-gray-900">Add items back to inventory</div>
-                  <div className="text-sm text-gray-600 mt-1">
-                    Stock quantities will be restored, barcodes will be marked as available, and ledger entries will be reversed.
-                  </div>
-                </div>
-              </label>
-              <label className="flex items-start gap-3 cursor-pointer">
-                <input
-                  type="radio"
-                  name="deleteOption"
-                  checked={!deleteRestoreStock}
-                  onChange={() => setDeleteRestoreStock(false)}
-                  className="mt-1"
-                />
-                <div className="flex-1">
-                  <div className="font-medium text-gray-900">Delete everything</div>
-                  <div className="text-sm text-gray-600 mt-1">
-                    Invoice will be permanently deleted. Stock will NOT be restored. Ledger entries will still be reversed.
-                  </div>
-                </div>
-              </label>
+          {isReplacementReturn ? (
+            <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 text-sm text-amber-900 space-y-1.5">
+              <p className="font-medium">This will completely roll back the replacement return:</p>
+              <ul className="list-disc pl-5 space-y-1 text-amber-800">
+                <li>Returned barcodes will be restored to <strong>sold</strong> on their original invoice(s).</li>
+                <li>Stock added by this return will be subtracted back out.</li>
+                <li>Any credit ledger entry or payment recorded for this replacement will be reversed.</li>
+                <li>Deletion is blocked if any returned barcode has already been resold, is in a cart, or moved out as defective.</li>
+              </ul>
             </div>
-          </div>
+          ) : (
+            <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4">
+              <p className="text-sm font-medium text-yellow-800 mb-3">
+                Choose what to do with the items:
+              </p>
+              <div className="space-y-3">
+                <label className="flex items-start gap-3 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="deleteOption"
+                    checked={deleteRestoreStock}
+                    onChange={() => setDeleteRestoreStock(true)}
+                    className="mt-1"
+                  />
+                  <div className="flex-1">
+                    <div className="font-medium text-gray-900">Add items back to inventory</div>
+                    <div className="text-sm text-gray-600 mt-1">
+                      Stock quantities will be restored, barcodes will be marked as available, and ledger entries will be reversed.
+                    </div>
+                  </div>
+                </label>
+                <label className="flex items-start gap-3 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="deleteOption"
+                    checked={!deleteRestoreStock}
+                    onChange={() => setDeleteRestoreStock(false)}
+                    className="mt-1"
+                  />
+                  <div className="flex-1">
+                    <div className="font-medium text-gray-900">Delete everything</div>
+                    <div className="text-sm text-gray-600 mt-1">
+                      Invoice will be permanently deleted. Stock will NOT be restored. Ledger entries will still be reversed.
+                    </div>
+                  </div>
+                </label>
+              </div>
+            </div>
+          )}
 
           <div className="flex justify-end gap-3 pt-4 border-t border-gray-200">
             <Button
