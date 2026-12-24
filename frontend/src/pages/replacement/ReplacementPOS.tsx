@@ -399,16 +399,29 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
   };
 
   const [customerDropdownOpen, setCustomerDropdownOpen] = useState(false);
+  const [debouncedCustomerSearch, setDebouncedCustomerSearch] = useState('');
+
+  useEffect(() => {
+    const trimmed = customerSearch.trim();
+    if (!trimmed) {
+      setDebouncedCustomerSearch('');
+      return;
+    }
+    const handler = setTimeout(() => {
+      setDebouncedCustomerSearch(trimmed);
+    }, 300);
+    return () => clearTimeout(handler);
+  }, [customerSearch]);
 
   const { data: customersResults } = useQuery({
-    queryKey: ['customers-search', customerSearch.trim()],
+    queryKey: ['customers-search', debouncedCustomerSearch],
     queryFn: async () => {
-      const q = customerSearch.trim();
-      const res = await customersApi.list(q ? { search: q } : undefined);
+      const res = await customersApi.list(debouncedCustomerSearch ? { search: debouncedCustomerSearch } : undefined);
       const d = res.data;
       return Array.isArray(d) ? d : d?.results || [];
     },
-    enabled: customerDropdownOpen || customerSearch.trim().length >= 1,
+    enabled: customerDropdownOpen || debouncedCustomerSearch.length >= 1,
+    staleTime: 30_000,
   });
 
   const customersList = useMemo(() => (Array.isArray(customersResults) ? customersResults : []), [customersResults]);

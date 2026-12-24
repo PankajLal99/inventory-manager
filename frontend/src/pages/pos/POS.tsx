@@ -405,7 +405,20 @@ export default function POS() {
   const [upiAmount, setUpiAmount] = useState<string>('');
   const [selectedCustomer, setSelectedCustomer] = useState<any>(null);
   const [customerSearch, setCustomerSearch] = useState('');
+  const [debouncedCustomerSearch, setDebouncedCustomerSearch] = useState('');
   const [customerDropdownOpen, setCustomerDropdownOpen] = useState(false);
+
+  useEffect(() => {
+    const trimmed = customerSearch.trim();
+    if (!trimmed) {
+      setDebouncedCustomerSearch('');
+      return;
+    }
+    const handler = setTimeout(() => {
+      setDebouncedCustomerSearch(trimmed);
+    }, 300);
+    return () => clearTimeout(handler);
+  }, [customerSearch]);
   const [isSearchTyped, setIsSearchTyped] = useState(false);
   const [showCreateCustomerModal, setShowCreateCustomerModal] = useState(false);
   const [newCustomerName, setNewCustomerName] = useState('');
@@ -1129,11 +1142,11 @@ export default function POS() {
   }, [customerGroups]);
 
   const { data: customersResponse } = useQuery({
-    queryKey: ['customers', customerSearch.trim(), repairGroupId],
+    queryKey: ['customers', debouncedCustomerSearch, repairGroupId],
     queryFn: async () => {
       const params: any = {};
-      if (customerSearch.trim()) {
-        params.search = customerSearch.trim();
+      if (debouncedCustomerSearch) {
+        params.search = debouncedCustomerSearch;
       }
       if (repairGroupId) {
         params.exclude_group = repairGroupId;
@@ -1141,7 +1154,8 @@ export default function POS() {
       const response = await customersApi.list(params);
       return response.data;
     },
-    enabled: customerDropdownOpen || customerSearch.trim().length > 0,
+    enabled: customerDropdownOpen || debouncedCustomerSearch.length > 0,
+    staleTime: 30_000,
     retry: false,
   });
 
