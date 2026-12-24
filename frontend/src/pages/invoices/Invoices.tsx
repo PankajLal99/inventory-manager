@@ -992,12 +992,22 @@ export default function Invoices() {
                         <span className="font-semibold text-gray-900">
                           ₹{formatNumber(invoiceDisplayTotal(invoice))}
                         </span>
+                        {invoice.replacement_summary && parseAmount(invoice.replacement_summary.total_cost_credit) > 0 && (
+                          <div className="text-[11px] text-indigo-700 font-normal">
+                            After repl.: ₹{formatNumber(parseAmount(invoice.replacement_summary.adjusted_cost_total))}
+                          </div>
+                        )}
                       </TableCell>
                     )}
                     <TableCell align="right">
                       <span className="text-green-600 font-medium">
                         ₹{formatNumber(invoiceDisplayPaid(invoice))}
                       </span>
+                      {invoice.replacement_summary && parseAmount(invoice.replacement_summary.total_credit) > 0 && (
+                        <div className="text-[11px] text-indigo-700 font-normal">
+                          After repl.: ₹{formatNumber(parseAmount(invoice.replacement_summary.adjusted_total))} (−₹{formatNumber(parseAmount(invoice.replacement_summary.total_credit))})
+                        </div>
+                      )}
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center gap-1.5">
@@ -1104,9 +1114,14 @@ export default function Invoices() {
                       <span>Replacement Profit (Sold − Refunded)</span>
                       <span className="ml-2 text-xs text-purple-700 font-normal">
                         {replacementItemsCount > 0
-                          ? `(Sold ₹${formatNumber(replacementOrigSold)} − Refunded ₹${formatNumber(replacementRefunded)}) — Extra kept on returns`
+                          ? `(Orig. Sold ₹${formatNumber(replacementOrigSold)} − Refunded ₹${formatNumber(replacementRefunded)}) — Extra kept on returns`
                           : '— Extra kept on returns (original sold − refunded)'}
                       </span>
+                      {Math.abs(replacementNonOverlappingProfit - replacementProfit) > 0.01 && (
+                        <span className="ml-2 text-xs text-purple-800 font-medium">
+                          (Added to net profit: {formatSignedINR(replacementNonOverlappingProfit)} — excludes same-view overlap)
+                        </span>
+                      )}
                       {exchangeItemsCount > 0 && (
                         <span className="ml-2 text-xs text-indigo-700 font-normal">
                           · Swap Profit ({exchangeItemsCount}): {formatSignedINR(exchangeProfitTotal)}
