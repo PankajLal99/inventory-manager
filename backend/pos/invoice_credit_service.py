@@ -7,7 +7,7 @@ imported from views to avoid coupling production API code to bulk helpers.
 from __future__ import annotations
 
 import logging
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 
 from django.db.models import Sum
 from django.utils import timezone
@@ -72,6 +72,43 @@ def resolve_item_purchase_unit_cost(item: InvoiceItem) -> Decimal | None:
             if pp is not None and pp > 0:
                 return pp
     return None
+
+
+def resolve_item_purchase_selling_price(item: InvoiceItem) -> Decimal | None:
+    """Return PurchaseItem.selling_price (> 0) for the item's barcode if recorded at purchase time."""
+    if item.barcode and getattr(item.barcode, 'purchase_item', None):
+        sp = item.barcode.purchase_item.selling_price
+        if sp is not None and sp > 0:
+            return sp
+    product = item.product
+    if product and not product.track_inventory:
+        from backend.catalog.barcode_resolution import single_barcode_for_untracked_product
+
+        pb = single_barcode_for_untracked_product(product)
+        if pb and getattr(pb, 'purchase_item', None):
+            sp = pb.purchase_item.selling_price
+            if sp is not None and sp > 0:
+                return sp
+    return None
+
+
+def resolve_item_target_unit_price(item: InvoiceItem, profit: Decimal) -> tuple[Decimal | None, str]:
+    """
+    Resolve target unit price for bulk pending settlement:
+    1. Existing line selling price (manual_unit_price / unit_price > 0)
+    2. PurchaseItem.selling_price (> 0)
+    3. Purchase cost + profit
+    """
+    existing = item_effective_sell_unit_price(item)
+    if existing > 0:
+        return existing, 'line_price'
+    sp = resolve_item_purchase_selling_price(item)
+    if sp is not None and sp > 0:
+        return sp.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP), 'purchase_selling_price'
+    cost = resolve_item_purchase_unit_cost(item)
+    if cost is not None:
+        return (cost + profit).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP), 'cost_plus_profit'
+    return None, 'missing'
 
 
 def item_effective_sell_unit_price(item: InvoiceItem) -> Decimal:

@@ -24,12 +24,14 @@ from decimal import Decimal, ROUND_HALF_UP
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
+from django.db.models import Q
 
 from backend.pos.invoice_credit_service import (
     all_lines_have_resolvable_purchase_cost,
     finalize_invoice_mark_credit_core,
     invoice_has_only_unpriced_positive_lines,
     resolve_item_purchase_unit_cost,
+    resolve_item_target_unit_price,
 )
 from backend.pos.models import Invoice
 
@@ -90,12 +92,18 @@ class Command(BaseCommand):
             action='store_true',
             help='Include invoices linked to a repair (default: skip repair invoices).',
         )
+        parser.add_argument(
+            '--use-purchase-selling-price',
+            action='store_true',
+            help='Keep existing line price or PurchaseItem.selling_price when > 0; otherwise cost + profit.',
+        )
 
     def handle(self, *args, **options):
         dry_run: bool = options['dry_run']
         username: str = (options['username'] or '').strip()
         limit: int = options['limit'] or 0
         include_repair: bool = options['include_repair']
+        use_purchase_selling_price: bool = options['use_purchase_selling_price']
 
         try:
             profit = Decimal(str(options['profit']))
@@ -125,14 +133,15 @@ class Command(BaseCommand):
                     raise CommandError(f'Invalid invoice id: {part}')
 
         qs = (
-            Invoice.objects.filter(status='draft', invoice_type='pending')
+            Invoice.objects.filter(status='draft', invoice_type='pending', is_replacement_return=False)
             .exclude(status='void')
+            .exclude(Q(cart__isnull=False) & ~Q(cart__status='completed'))
             .select_related('store', 'customer')
-            .prefetch_related('items__product', 'items__barcode')
+            .prefetch_related('items__product', 'items__barcode__purchase_item')
             .order_by('id')
         )
         if not include_repair:
-            qs = qs.filter(repair__isnull=True)
+            qs = qs.filter(repair__isnull=True).exclude(store__shop_type='repair')
         if id_list:
             qs = qs.filter(pk__in=id_list)
         sid = int(options['store_id'] or 0)
@@ -143,46 +152,72 @@ class Command(BaseCommand):
             qs = qs.filter(store__shop_type=st)
 
         candidates = []
+        skipped_missing_price = 0
         for inv in qs:
             if not inv.customer_id:
                 continue
-            if not inv.items.exists():
+            items_list = list(inv.items.all())
+            if not items_list:
                 continue
-            if not invoice_has_only_unpriced_positive_lines(inv):
-                continue
-            if not all_lines_have_resolvable_purchase_cost(inv):
-                continue
+            if use_purchase_selling_price:
+                if any(it.quantity is None or it.quantity <= 0 for it in items_list):
+                    continue
+                if any(resolve_item_target_unit_price(it, profit)[0] is None for it in items_list):
+                    skipped_missing_price += 1
+                    continue
+            else:
+                if not invoice_has_only_unpriced_positive_lines(inv):
+                    continue
+                if not all_lines_have_resolvable_purchase_cost(inv):
+                    skipped_missing_price += 1
+                    continue
             candidates.append(inv)
             if limit and len(candidates) >= limit:
                 break
 
         if not candidates:
-            self.stdout.write(self.style.WARNING('No matching invoices.'))
+            self.stdout.write(self.style.WARNING(f'No matching invoices. (skipped_missing_price={skipped_missing_price})'))
             return
 
         self.stdout.write(
             self.style.NOTICE(
-                f'Found {len(candidates)} invoice(s). profit=₹{profit} per unit. dry_run={dry_run}\n'
+                f'Found {len(candidates)} invoice(s) (skipped_missing_price={skipped_missing_price}). '
+                f'profit=₹{profit}/unit use_purchase_selling_price={use_purchase_selling_price} dry_run={dry_run}\n'
             )
         )
 
+        source_counts = {'line_price': 0, 'purchase_selling_price': 0, 'cost_plus_profit': 0}
+        planned_grand_total = Decimal('0.00')
+
         for inv in candidates:
             lines = []
-            for it in inv.items.select_related('product', 'barcode').all():
+            inv_planned_total = Decimal('0.00')
+            for it in inv.items.select_related('product', 'barcode__purchase_item').all():
                 if it.quantity is None or it.quantity <= 0:
                     continue
-                cost = resolve_item_purchase_unit_cost(it)
-                sale = (cost + profit).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                if use_purchase_selling_price:
+                    sale, src = resolve_item_target_unit_price(it, profit)
+                    source_counts[src] = source_counts.get(src, 0) + 1
+                else:
+                    cost = resolve_item_purchase_unit_cost(it)
+                    sale = (cost + profit).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                    src = 'cost_plus_profit'
+                    source_counts[src] += 1
+                line_amt = (it.quantity * sale - it.discount_amount + it.tax_amount).quantize(Decimal('0.01'))
+                inv_planned_total += line_amt
                 lines.append(
-                    f"  item {it.id} {getattr(it.product, 'sku', '')} qty={it.quantity} cost={cost} -> unit_price={sale}"
+                    f"  item {it.id} {getattr(it.product, 'sku', '')} qty={it.quantity} [{src}] -> unit_price={sale}"
                 )
+            planned_grand_total += inv_planned_total
 
-            self.stdout.write(f'Invoice {inv.id} {inv.invoice_number} store={inv.store_id} customer={inv.customer_id}')
-            for L in lines:
-                self.stdout.write(L)
+            if not dry_run or len(candidates) <= 20:
+                self.stdout.write(f'Invoice {inv.id} {inv.invoice_number} store={inv.store_id} customer={inv.customer_id} total=₹{inv_planned_total}')
+                for L in lines:
+                    self.stdout.write(L)
 
             if dry_run:
-                self.stdout.write(self.style.WARNING('  (dry-run: no changes)\n'))
+                if len(candidates) <= 20:
+                    self.stdout.write(self.style.WARNING('  (dry-run: no changes)\n'))
                 continue
 
             try:
@@ -199,27 +234,36 @@ class Command(BaseCommand):
                             )
                         )
                         continue
-                    if not invoice_has_only_unpriced_positive_lines(locked):
-                        self.stdout.write(
-                            self.style.ERROR(
-                                '  skipped: lines no longer all unpriced (prices may have been set since scan)'
+                    locked_items = list(locked.items.select_related('product', 'barcode__purchase_item').all())
+                    if use_purchase_selling_price:
+                        if any(resolve_item_target_unit_price(it, profit)[0] is None for it in locked_items):
+                            self.stdout.write(self.style.ERROR('  skipped: missing selling price and purchase cost'))
+                            continue
+                    else:
+                        if not invoice_has_only_unpriced_positive_lines(locked):
+                            self.stdout.write(
+                                self.style.ERROR(
+                                    '  skipped: lines no longer all unpriced (prices may have been set since scan)'
+                                )
                             )
-                        )
-                        continue
-                    if not all_lines_have_resolvable_purchase_cost(locked):
-                        self.stdout.write(
-                            self.style.ERROR('  skipped: purchase cost missing on one or more lines')
-                        )
-                        continue
+                            continue
+                        if not all_lines_have_resolvable_purchase_cost(locked):
+                            self.stdout.write(
+                                self.style.ERROR('  skipped: purchase cost missing on one or more lines')
+                            )
+                            continue
 
                     pre_type = locked.invoice_type
                     pre_stat = locked.status
 
-                    for it in locked.items.select_related('product', 'barcode').all():
+                    for it in locked_items:
                         if it.quantity is None or it.quantity <= 0:
                             continue
-                        cost = resolve_item_purchase_unit_cost(it)
-                        sale = (cost + profit).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                        if use_purchase_selling_price:
+                            sale, _ = resolve_item_target_unit_price(it, profit)
+                        else:
+                            cost = resolve_item_purchase_unit_cost(it)
+                            sale = (cost + profit).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
                         it.manual_unit_price = None
                         it.unit_price = sale
                         it.line_total = (
@@ -244,3 +288,11 @@ class Command(BaseCommand):
                 self.stdout.write(self.style.SUCCESS(f'  OK -> credit, ledger, pending_cleared_at\n'))
             except Exception as e:
                 self.stdout.write(self.style.ERROR(f'  FAILED: {e}'))
+
+        if dry_run:
+            self.stdout.write(
+                self.style.SUCCESS(
+                    f'\nDRY-RUN SUMMARY: invoices={len(candidates)}, skipped_missing_price={skipped_missing_price}, '
+                    f'planned_total=₹{planned_grand_total}, line_sources={source_counts}'
+                )
+            )
