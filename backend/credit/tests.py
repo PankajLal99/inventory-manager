@@ -797,3 +797,44 @@ class WholesalePosCreditInvoiceSyncTests(TestCase):
                 CreditLedgerEntry.objects.filter(source_pos_invoice=new_inv).exists(),
                 f'{usr.username} Dec 24 invoice should sync',
             )
+
+    def test_replacement_return_credit_mirrors_as_credit(self):
+        from backend.pos.models import Invoice
+        from backend.credit.models import CreditCustomer
+        from backend.credit.ledger_sync import sync_wholesale_pos_credit_invoice
+
+        sale_inv = Invoice.objects.create(
+            invoice_number='WS-SALE-REPL-1',
+            store=self.store,
+            customer=self.party,
+            invoice_type='credit',
+            status='credit',
+            subtotal=Decimal('2700.00'),
+            total=Decimal('2700.00'),
+            due_amount=Decimal('2700.00'),
+            created_by=self.wholesale1,
+        )
+        credit_cust = CreditCustomer.objects.get(linked_customer=self.party)
+        self.assertEqual(credit_cust.balance, Decimal('2700.00'))
+
+        repl_inv = Invoice.objects.create(
+            invoice_number='WS-REPL-RET-1',
+            store=self.store,
+            customer=self.party,
+            invoice_type='credit',
+            status='credit',
+            is_replacement_return=True,
+            replacement_mode='instant',
+            subtotal=Decimal('2700.00'),
+            total=Decimal('2700.00'),
+            due_amount=Decimal('0.00'),
+            created_by=self.wholesale1,
+        )
+        sync_wholesale_pos_credit_invoice(repl_inv)
+
+        entry = CreditLedgerEntry.objects.get(source_pos_invoice=repl_inv)
+        self.assertEqual(entry.entry_type, 'credit')
+        self.assertEqual(entry.amount, Decimal('2700.00'))
+        self.assertIn('Replacement Return', entry.description)
+        credit_cust.refresh_from_db()
+        self.assertEqual(credit_cust.balance, Decimal('0.00'))

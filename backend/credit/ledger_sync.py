@@ -393,6 +393,8 @@ def sync_wholesale_pos_credit_invoice(invoice, user=None) -> None:
     """
     Mirror a wholesale-created POS credit invoice into CreditLedgerEntry so
     /credit-ledger/ stays in sync with POS credit invoices.
+    Replacement-return credit invoices mirror as 'credit' (reducing balance),
+    while normal credit sales mirror as 'debit' (increasing balance).
     """
     if not invoice or not getattr(invoice, 'pk', None):
         return
@@ -400,9 +402,15 @@ def sync_wholesale_pos_credit_invoice(invoice, user=None) -> None:
         unsync_wholesale_pos_credit_invoice(invoice.pk)
         return
 
+    is_replacement = bool(getattr(invoice, 'is_replacement_return', False))
+    target_entry_type = 'credit' if is_replacement else 'debit'
     amount = Decimal(str(invoice.total)).quantize(Decimal('0.01'))
     event_at = invoice.created_at or timezone.now()
-    description = f'Credit Invoice {invoice.invoice_number}'
+    description = (
+        f'Replacement Return {invoice.invoice_number}'
+        if is_replacement
+        else f'Credit Invoice {invoice.invoice_number}'
+    )
     actor = user or invoice.created_by
 
     with transaction.atomic():
@@ -415,10 +423,10 @@ def sync_wholesale_pos_credit_invoice(invoice, user=None) -> None:
         if (
             len(existing) == 1
             and existing[0].customer_id == credit_customer.pk
-            and existing[0].entry_type == 'debit'
+            and existing[0].entry_type == target_entry_type
         ):
             entry = existing[0]
-            delta = amount - entry.amount
+            delta = (entry.amount - amount) if target_entry_type == 'credit' else (amount - entry.amount)
             changed_fields = []
             if entry.amount != amount:
                 entry.amount = amount
@@ -442,11 +450,12 @@ def sync_wholesale_pos_credit_invoice(invoice, user=None) -> None:
         CreditLedgerEntry.objects.create(
             customer=credit_customer,
             source_pos_invoice_id=invoice.pk,
-            entry_type='debit',
+            entry_type=target_entry_type,
             amount=amount,
             description=description,
             created_by=actor,
             created_at=event_at,
         )
-        credit_customer.balance = F('balance') + amount
+        balance_delta = -amount if target_entry_type == 'credit' else amount
+        credit_customer.balance = F('balance') + balance_delta
         credit_customer.save(update_fields=['balance', 'updated_at'])
