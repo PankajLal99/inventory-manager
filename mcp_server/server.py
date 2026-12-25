@@ -75,6 +75,12 @@ mcp = FastMCP(
         "Before tagging/linking a customer to a WhatsApp group (`POST /waba/customer-groups/`), "
         "ALWAYS inspect their existing `linked_groups` and `purposes` (`tag`, `notify_on_checkin`, "
         "`notify_on_invoice`, `notify_on_reminder`) first so you avoid duplicate/wrong links. "
+        "When building or verifying any WhatsApp/WABA workflow, follow this iterative loop in one go: "
+        "(1) check existing groups, links, and `available_tags` with `get_whatsapp_overview`, "
+        "(2) run `test_waba_workflow(..., dry_run=True)` to verify the workflow and show the user a sample/preview of the result, "
+        "(3) if any check fails or is missing (connection, group membership/JID, tag, notify flag, or target link), "
+        "recursively update the config/links/steps and re-run `test_waba_workflow(..., dry_run=True)` until it passes cleanly; "
+        "only set `dry_run=False` to send a real WhatsApp message after the user confirms. "
         "Use `call_api` or `execute_api_batch` for other writes."
     ),
     stateless_http=True,
