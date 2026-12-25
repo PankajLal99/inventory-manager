@@ -196,7 +196,7 @@ class Command(BaseCommand):
                     credit_customers[cinv.customer_id] = cinv.customer
 
             for cc in credit_customers.values():
-                pages = render_credit_ledger_pngs(cc)
+                pages = render_credit_ledger_pngs(cc, only_last_page=True)
                 logs = dispatch_credit_ledger_images(
                     cc,
                     pages=pages,

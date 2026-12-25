@@ -433,3 +433,49 @@ class WabaAndMcpIntegrationTests(TestCase):
             self.assertEqual(r2.json()["pages"], 2)
             self.assertEqual(r2.json()["dispatched_count"], 2)
             self.assertEqual(WABADispatchLog.objects.filter(event_type=WABADispatchLog.EVENT_POS_INVOICE).count(), 2)
+
+    def test_select_latest_ledger_rows_dynamic_day_and_watermark(self):
+        from datetime import datetime, timezone as dt_tz
+        from backend.waba.renderer import _chunk, _select_latest_ledger_rows
+
+        def mk_row(idx: int, day: str, hour: int, minute: int = 0):
+            dt = datetime(2026, 12, int(day.split("/")[0]), hour, minute, tzinfo=dt_tz.utc)
+            return {"idx": idx, "short_date": day, "created_at": dt, "event_dt": dt}
+
+        # 1) Same-day entries split across a 15-row page break (lines 283..286):
+        #    even with > 3 entries on the same day, NONE are dropped.
+        rows = [mk_row(i, "22/12/2026", 10, i % 60) for i in range(1, 13)]
+        rows += [
+            mk_row(13, "25/12/2026", 8, 31),   # 5,390
+            mk_row(14, "25/12/2026", 8, 38),   # 1,660
+            mk_row(15, "25/12/2026", 10, 20),  # -1,560 (RP, filled page 1)
+            mk_row(16, "25/12/2026", 10, 33),  # 24,300 (spilled to page 2)
+        ]
+        chunks = _chunk(rows, 15)
+        picked = _select_latest_ledger_rows(rows, chunks[-1])
+        self.assertEqual([r["idx"] for r in picked], [13, 14, 15, 16])
+
+        # 2) Busy single day with 8 entries split across page break (6 on prev, 2 on new):
+        #    all 8 are included dynamically (old static 3-row rule would drop 5 entries).
+        busy_rows = [mk_row(i, "24/12/2026", 9, i) for i in range(1, 10)]
+        busy_rows += [mk_row(i, "25/12/2026", 10, i) for i in range(10, 18)]
+        busy_chunks = _chunk(busy_rows, 15)
+        self.assertEqual(len(busy_chunks[-1]), 2)
+        busy_picked = _select_latest_ledger_rows(busy_rows, busy_chunks[-1])
+        self.assertEqual([r["idx"] for r in busy_picked], list(range(10, 18)))
+
+        # 3) Multi-day gap since last dispatched snapshot: unsent entry from 24/12 is kept too.
+        gap_rows = [mk_row(i, "23/12/2026", 9, i) for i in range(1, 15)]
+        gap_rows.append(mk_row(15, "24/12/2026", 11, 0))  # created after last snapshot
+        gap_rows.append(mk_row(16, "25/12/2026", 12, 0))  # spilled to next page
+        last_sent = datetime(2026, 12, 23, 18, 0, tzinfo=dt_tz.utc)
+        gap_chunks = _chunk(gap_rows, 15)
+        gap_picked = _select_latest_ledger_rows(gap_rows, gap_chunks[-1], last_sent_at=last_sent)
+        self.assertEqual([r["idx"] for r in gap_picked], [15, 16])
+
+        # 4) Small day on a mostly full last page does not shrink below the current last chunk.
+        full_rows = [mk_row(i, "24/12/2026", 9, i) for i in range(1, 20)]
+        full_rows.append(mk_row(20, "25/12/2026", 12, 0))
+        full_chunks = _chunk(full_rows, 15)
+        full_picked = _select_latest_ledger_rows(full_rows, full_chunks[-1])
+        self.assertEqual([r["idx"] for r in full_picked], [16, 17, 18, 19, 20])

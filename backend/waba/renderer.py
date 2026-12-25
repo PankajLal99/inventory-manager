@@ -608,6 +608,39 @@ def _fmt_dr_cr(val: Decimal) -> str:
     return f'{_fmt_indian_num(abs(val))} {side}'
 
 
+def _select_latest_ledger_rows(rows: list[dict], last_chunk: list[dict], last_sent_at=None) -> list[dict]:
+    """Dynamically select rows for the latest ledger snapshot page so no entries are missed across page breaks.
+
+    Includes the union of:
+    - the current paginated last chunk
+    - all entries from the same local day as the latest entry (no static 3-row cap)
+    - any entries created/dated at or after the previous dispatched ledger snapshot (if known)
+    """
+    if not rows:
+        return []
+    start_idx = max(0, len(rows) - len(last_chunk))
+
+    latest_date = rows[-1]['short_date']
+    if latest_date:
+        day_start = len(rows) - 1
+        while day_start > 0 and rows[day_start - 1]['short_date'] == latest_date:
+            day_start -= 1
+        start_idx = min(start_idx, day_start)
+
+    if last_sent_at is not None:
+        unsent_start = None
+        for i, row in enumerate(rows):
+            row_created = row.get('created_at')
+            row_event = row.get('event_dt')
+            if (row_created and row_created >= last_sent_at) or (row_event and row_event >= last_sent_at):
+                unsent_start = i
+                break
+        if unsent_start is not None:
+            start_idx = min(start_idx, unsent_start)
+
+    return rows[start_idx:]
+
+
 def render_credit_ledger_pngs(credit_customer, *, only_last_page: bool = False) -> list[bytes]:
     """Render a CreditCustomer's ledger statement matching the teal Credit Ledger Statement layout."""
     from django.db.models import Q
@@ -665,6 +698,8 @@ def render_credit_ledger_pngs(credit_customer, *, only_last_page: bool = False) 
                 'bal_positive': running >= 0,
                 'prev_balance': prev_running,
                 'is_opening': False,
+                'created_at': e.created_at,
+                'event_dt': dt,
             }
         )
 
@@ -672,9 +707,19 @@ def render_credit_ledger_pngs(credit_customer, *, only_last_page: bool = False) 
     part_count = len(chunks)
 
     if only_last_page and rows:
-        last_chunk = chunks[-1]
-        if len(last_chunk) < 3 and len(rows) > len(last_chunk):
-            last_chunk = rows[-min(3, len(rows)):]
+        from .models import WABADispatchLog
+
+        last_sent_at = (
+            WABADispatchLog.objects.filter(
+                event_type=WABADispatchLog.EVENT_LEDGER,
+                dedupe_key__startswith=f'credledger:{credit_customer.id}:',
+            )
+            .exclude(status__in=('failed', 'skipped', 'dry_run', 'pending'))
+            .order_by('-created_at')
+            .values_list('created_at', flat=True)
+            .first()
+        )
+        last_chunk = _select_latest_ledger_rows(rows, chunks[-1], last_sent_at=last_sent_at)
         pages_to_render = [(part_count, last_chunk, len(rows) > len(last_chunk))]
     else:
         pages_to_render = [(idx, ch, idx > 1) for idx, ch in enumerate(chunks, start=1)]
