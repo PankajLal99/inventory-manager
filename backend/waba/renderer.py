@@ -608,6 +608,9 @@ def _fmt_dr_cr(val: Decimal) -> str:
     return f'{_fmt_indian_num(abs(val))} {side}'
 
 
+MAX_LATEST_SNAPSHOT_ROWS = 40
+
+
 def _select_latest_ledger_rows(rows: list[dict], last_chunk: list[dict], last_sent_at=None) -> list[dict]:
     """Dynamically select rows for the latest ledger snapshot page so no entries are missed across page breaks.
 
@@ -615,6 +618,7 @@ def _select_latest_ledger_rows(rows: list[dict], last_chunk: list[dict], last_se
     - the current paginated last chunk
     - all entries from the same local day as the latest entry (no static 3-row cap)
     - any entries created/dated at or after the previous dispatched ledger snapshot (if known)
+    Capped at MAX_LATEST_SNAPSHOT_ROWS so a huge multi-month gap never produces an unreadable/oversized PNG.
     """
     if not rows:
         return []
@@ -637,6 +641,9 @@ def _select_latest_ledger_rows(rows: list[dict], last_chunk: list[dict], last_se
                 break
         if unsent_start is not None:
             start_idx = min(start_idx, unsent_start)
+
+    if len(rows) - start_idx > MAX_LATEST_SNAPSHOT_ROWS:
+        start_idx = len(rows) - MAX_LATEST_SNAPSHOT_ROWS
 
     return rows[start_idx:]
 
@@ -741,9 +748,9 @@ def render_credit_ledger_pngs(credit_customer, *, only_last_page: bool = False) 
         first_date = page_rows[0]['short_date'] if page_rows else ''
         last_date = page_rows[-1]['short_date'] if page_rows else ''
         date_range_str = (
-            f'({first_date} - {last_date})'
-            if first_date and last_date
-            else ''
+            f'({first_date})'
+            if first_date and last_date and first_date == last_date
+            else (f'({first_date} - {last_date})' if first_date and last_date else '')
         )
 
         display_rows = list(page_rows)

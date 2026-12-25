@@ -5151,7 +5151,7 @@ def invoice_reopen_in_pos(request, pk):
 
     with transaction.atomic():
         invoice = get_object_or_404(
-            Invoice.objects.select_for_update().select_related('customer', 'store', 'cart'),
+            Invoice.objects.select_for_update(of=('self',)).select_related('customer', 'store', 'cart'),
             pk=pk,
         )
         if invoice.status == 'void':

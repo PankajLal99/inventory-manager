@@ -565,14 +565,15 @@ export function selectLatestLedgerPageStart(
 ): number {
   if (!allRows.length) return 0;
   let startIdx = Math.max(0, allRows.length - lastChunkLength);
+  // Prefer created_at so a backdated entry entered today still groups with today's batch.
   const latestDay = formatCreditDate(
-    allRows[allRows.length - 1].event_at || allRows[allRows.length - 1].created_at
+    allRows[allRows.length - 1].created_at || allRows[allRows.length - 1].event_at
   );
   if (latestDay && latestDay !== '—') {
     let dayStart = allRows.length - 1;
     while (dayStart > 0) {
       const prevDay = formatCreditDate(
-        allRows[dayStart - 1].event_at || allRows[dayStart - 1].created_at
+        allRows[dayStart - 1].created_at || allRows[dayStart - 1].event_at
       );
       if (prevDay !== latestDay) break;
       dayStart -= 1;
