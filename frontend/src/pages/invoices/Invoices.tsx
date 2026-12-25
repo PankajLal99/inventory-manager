@@ -375,15 +375,18 @@ export default function Invoices() {
   const currentStore = selectedStoreId === null ? null : stores.find((s: any) => s.id === selectedStoreId);
 
   const { startDate: dateFrom, endDate: dateTo } = dateRange;
+  const isSearching = !!search.trim();
+  const effectiveDateFrom = isSearching ? '' : dateFrom;
+  const effectiveDateTo = isSearching ? '' : dateTo;
   // Default view uses date-based pagination; any active filter returns full filtered data.
-  const useFilteredMode = !!invoiceTypeFilter || !!emojiFilter || !!dateFrom || !!dateTo || !!search.trim() || !!defaultStore?.id;
+  const useFilteredMode = !!invoiceTypeFilter || !!emojiFilter || !!effectiveDateFrom || !!effectiveDateTo || isSearching || !!defaultStore?.id;
   const { data, isLoading, isFetching, error } = useQuery({
-    queryKey: ['invoices', invoiceTypeFilter, emojiFilter, dateFrom, dateTo, defaultStore?.id ?? 'all', useFilteredMode ? 1 : currentPage, search, showReplacement],
+    queryKey: ['invoices', invoiceTypeFilter, emojiFilter, effectiveDateFrom, effectiveDateTo, defaultStore?.id ?? 'all', useFilteredMode ? 1 : currentPage, search, showReplacement],
     queryFn: () => posApi.invoices.list({
       invoice_type: invoiceTypeFilter || undefined,
       emoji: emojiFilter || undefined,
-      date_from: dateFrom || undefined,
-      date_to: dateTo || undefined,
+      date_from: effectiveDateFrom || undefined,
+      date_to: effectiveDateTo || undefined,
       store: defaultStore?.id ?? undefined,
       page: useFilteredMode ? undefined : currentPage,
       search: search.trim() || undefined,
