@@ -249,10 +249,20 @@ class MCPServerToolTests(unittest.IsolatedAsyncioTestCase):
             if path == "/waba/groups/":
                 return [{"id": 1, "name": "MT Bills"}, {"id": 2, "name": "Salary Group"}]
             if path == "/customers/":
-                return [
-                    {"id": 5, "name": "ASHIRWAD COLLECTION MARKET"},
-                    {"id": 9, "name": "AMAN ENTERPRISES"},
-                ]
+                q = (params or {}).get("search", "").lower()
+                if q == "ashirwad":
+                    return [
+                        {"id": 5, "name": "ASHIRWAD COLLECTION MARKET❤️"},
+                        {"id": 9, "name": "AMAN ENTERPRISES❤️"},
+                    ]
+                if q == "ashirvad colection":
+                    return []
+                if q in {"ashi", "cole", "ashirvad", "colection"}:
+                    return [
+                        {"id": 5, "name": "ASHIRWAD COLLECTION MARKET❤️"},
+                        {"id": 12, "name": "XYZ ELECTRONICS"},
+                    ]
+                return []
             if path == "/waba/customer-groups/":
                 cid = (params or {}).get("customer_id")
                 if cid == 5:
@@ -282,11 +292,19 @@ class MCPServerToolTests(unittest.IsolatedAsyncioTestCase):
 
             searched = await server.get_whatsapp_overview(search="ASHIRWAD")
             self.assertTrue(searched["verified"])
-            self.assertEqual(len(searched["matched_customers"]), 2)
+            self.assertEqual(len(searched["matched_customers"]), 1)
+            self.assertEqual(searched["matched_customers"][0]["customer_id"], 5)
             self.assertTrue(searched["matched_customers"][0]["is_linked"])
+            self.assertEqual(searched["matched_customers"][0]["match_type"], "exact")
             self.assertEqual(searched["matched_customers"][0]["linked_groups"][0]["waba_group_name"], "MT Bills")
-            self.assertFalse(searched["matched_customers"][1]["is_linked"])
-            self.assertEqual(searched["matched_customers"][1]["linked_groups"], [])
+
+            fuzzy = await server.get_whatsapp_overview(search="ashirvad colection")
+            self.assertTrue(fuzzy["verified"])
+            self.assertEqual(len(fuzzy["matched_customers"]), 1)
+            self.assertEqual(fuzzy["matched_customers"][0]["customer_id"], 5)
+            self.assertEqual(fuzzy["matched_customers"][0]["match_type"], "similar")
+            self.assertGreater(fuzzy["matched_customers"][0]["similarity"], 0.7)
+            self.assertTrue(fuzzy["matched_customers"][0]["is_linked"])
 
             filtered = await server.get_whatsapp_overview(customer_id=5)
             self.assertEqual(filtered["filter_applied"], {"customer_id": 5})

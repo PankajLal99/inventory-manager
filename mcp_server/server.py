@@ -7,6 +7,7 @@ Streamable HTTP / SSE (OpenAI ChatGPT Connectors/API, remote Gemini MCP).
 from __future__ import annotations
 
 from datetime import date
+from difflib import SequenceMatcher
 import asyncio
 import hmac
 import json
@@ -453,6 +454,34 @@ async def list_waba_dispatch_logs(limit: int = 20) -> Any:
     return await _client.get("/waba/logs/", params={"limit": limit})
 
 
+def _normalize_search_text(text: str) -> str:
+    return re.sub(r"[^a-z0-9\s]+", " ", (text or "").lower()).strip()
+
+
+def _similarity_score(query: str, candidate: str) -> float:
+    q = _normalize_search_text(query)
+    c = _normalize_search_text(candidate)
+    if not q or not c:
+        return 0.0
+    if q == c:
+        return 1.0
+    if q in c:
+        return 0.95
+    if c in q:
+        return 0.9
+    q_tokens = set(q.split())
+    c_tokens = set(c.split())
+    token_overlap = len(q_tokens & c_tokens) / max(1, len(q_tokens))
+    seq_ratio = SequenceMatcher(None, q, c).ratio()
+    best_token_ratio = 0.0
+    if q_tokens and c_tokens:
+        best_token_ratio = sum(
+            max(SequenceMatcher(None, qt, ct).ratio() for ct in c_tokens)
+            for qt in q_tokens
+        ) / len(q_tokens)
+    return round(max(seq_ratio, token_overlap * 0.9, best_token_ratio * 0.92), 3)
+
+
 @mcp.tool(annotations=READ_ONLY)
 async def get_whatsapp_overview(
     log_limit: int = 15,
@@ -464,7 +493,8 @@ async def get_whatsapp_overview(
     """Get linked WhatsApp (WABA) groups, verified customer-group bindings, routing config, and logs.
 
     Use filters to avoid pagination/truncation:
-    - `search`: verify one customer name (or group name/tag) with exact `is_linked` status.
+    - `search`: verify a customer name with exact AND fuzzy/similarity ("milta julta") matching
+      and exact `is_linked` status.
     - `customer_id`: exact WhatsApp group bindings for one customer.
     - `waba_group_id`: exact customer bindings for one WhatsApp group.
     - `tag`: filter bindings by tag (e.g. 'credit_invoice', 'ledger', 'mt_group').
@@ -532,27 +562,62 @@ async def get_whatsapp_overview(
 
     if clean_search:
         matched_customers: list[dict[str, Any]] = []
+        candidates_by_id: dict[Any, dict[str, Any]] = {}
+
         cust_res = await _client.get("/customers/", params={"search": clean_search, "limit": 10})
-        customers = _extract_list(cust_res)[:10]
-        if customers:
+        for item in _extract_list(cust_res):
+            if item.get("id") is not None:
+                candidates_by_id[item["id"]] = item
+
+        # If exact/substring search finds fewer than 5 matches, also run token & prefix
+        # lookups to catch typos, missing words, or emoji differences ("milta julta").
+        norm_query = _normalize_search_text(clean_search)
+        if len(candidates_by_id) < 5 and norm_query:
+            tokens = [t for t in norm_query.split() if len(t) >= 3]
+            fallback_queries = list(dict.fromkeys([*tokens[:3], *(t[:4] for t in tokens[:2] if len(t) >= 4)]))
+            if fallback_queries:
+                fallback_results = await asyncio.gather(
+                    *(
+                        _client.get("/customers/", params={"search": fq, "limit": 20})
+                        for fq in fallback_queries
+                    ),
+                    return_exceptions=True,
+                )
+                for res in fallback_results:
+                    if isinstance(res, Exception):
+                        continue
+                    for item in _extract_list(res):
+                        if item.get("id") is not None:
+                            candidates_by_id.setdefault(item["id"], item)
+
+        scored: list[tuple[float, dict[str, Any]]] = []
+        for cust in candidates_by_id.values():
+            score = _similarity_score(clean_search, str(cust.get("name") or ""))
+            if score >= 0.45:
+                scored.append((score, cust))
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        top_matches = scored[:10]
+
+        if top_matches:
             link_checks = await asyncio.gather(
                 *(
                     _client.get(
                         "/waba/customer-groups/",
                         params={"customer_id": c.get("id")},
                     )
-                    for c in customers
-                    if c.get("id") is not None
+                    for _score, c in top_matches
                 ),
                 return_exceptions=True,
             )
-            valid_customers = [c for c in customers if c.get("id") is not None]
-            for cust, check in zip(valid_customers, link_checks):
+            for (score, cust), check in zip(top_matches, link_checks):
+                match_type = "exact" if score >= 0.95 else "similar"
                 if isinstance(check, Exception):
                     matched_customers.append(
                         {
                             "customer_id": cust.get("id"),
                             "customer_name": cust.get("name"),
+                            "similarity": score,
+                            "match_type": match_type,
                             "verified": False,
                             "error": str(check),
                         }
@@ -563,6 +628,8 @@ async def get_whatsapp_overview(
                         {
                             "customer_id": cust.get("id"),
                             "customer_name": cust.get("name"),
+                            "similarity": score,
+                            "match_type": match_type,
                             "verified": True,
                             "is_linked": len(cust_links) > 0,
                             "linked_groups": [
