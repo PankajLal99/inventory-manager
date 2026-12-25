@@ -72,6 +72,9 @@ mcp = FastMCP(
         "To verify whether specific customers are linked to WhatsApp groups (or to list a single "
         "group's members), ALWAYS call `get_whatsapp_overview` with `search`, `customer_id`, or "
         "`waba_group_id` instead of pulling the full unfiltered binding list. "
+        "Before tagging/linking a customer to a WhatsApp group (`POST /waba/customer-groups/`), "
+        "ALWAYS inspect their existing `linked_groups` and `purposes` (`tag`, `notify_on_checkin`, "
+        "`notify_on_invoice`, `notify_on_reminder`) first so you avoid duplicate/wrong links. "
         "Use `call_api` or `execute_api_batch` for other writes."
     ),
     stateless_http=True,
@@ -482,6 +485,49 @@ def _similarity_score(query: str, candidate: str) -> float:
     return round(max(seq_ratio, token_overlap * 0.9, best_token_ratio * 0.92), 3)
 
 
+_WABA_TAG_PURPOSES: dict[str, str] = {
+    "general": "General notifications / manual group link",
+    "attendance_checkin": "Staff attendance check-in / check-out alerts",
+    "stock_update": "Daily stock updates for linked categories & brands",
+    "credit_invoice": "POS / credit invoice bill photos",
+    "payment_reminder": "Payment due reminders & collection alerts",
+    "mt_group": "Manish Traders internal/MT group (attendance, invoices, internal updates)",
+    "salary": "Salary Book / payroll notifications",
+}
+
+
+def _describe_waba_link(ln: dict[str, Any]) -> dict[str, Any]:
+    tag = str(ln.get("tag") or "general").strip()
+    notify_checkin = bool(ln.get("notify_on_checkin"))
+    notify_invoice = bool(ln.get("notify_on_invoice"))
+    notify_reminder = bool(ln.get("notify_on_reminder"))
+    purposes: list[str] = []
+    if tag in _WABA_TAG_PURPOSES:
+        purposes.append(f"{tag}: {_WABA_TAG_PURPOSES[tag]}")
+    elif tag:
+        purposes.append(f"{tag}: custom routing tag")
+    if notify_checkin:
+        purposes.append("notify_on_checkin")
+    if notify_invoice:
+        purposes.append("notify_on_invoice")
+    if notify_reminder:
+        purposes.append("notify_on_reminder")
+    return {
+        "link_id": ln.get("id"),
+        "customer_id": ln.get("customer"),
+        "customer_name": ln.get("customer_name"),
+        "waba_group_id": ln.get("waba_group"),
+        "waba_group_name": ln.get("waba_group_name"),
+        "group_primary_tag": ln.get("group_primary_tag"),
+        "tag": tag,
+        "notify_on_checkin": notify_checkin,
+        "notify_on_invoice": notify_invoice,
+        "notify_on_reminder": notify_reminder,
+        "purposes": purposes,
+        "is_active": bool(ln.get("is_active", True)),
+    }
+
+
 @mcp.tool(annotations=READ_ONLY)
 async def get_whatsapp_overview(
     log_limit: int = 15,
@@ -550,6 +596,7 @@ async def get_whatsapp_overview(
     payload: dict[str, Any] = {
         "group_count": group_count,
         "total_bindings": total_bindings,
+        "available_tags": _WABA_TAG_PURPOSES,
         "groups": groups_data,
         "config": _unwrap(cfg_res),
         "recent_logs": _unwrap(logs_res),
@@ -557,6 +604,10 @@ async def get_whatsapp_overview(
             "pos_invoice": "POST /waba/invoices/<invoice_id>/auto-dispatch/ (renders POS/Repair PNG via Playwright and sends to credit_invoice or mt_group)",
             "credit_invoice": "POST /waba/credit-invoices/<invoice_id>/send-to-group/ (sends stored UI Photo PNGs to linked WABAGroup or waba_group_id)",
             "credit_ledger": "POST /waba/payments/send-to-bills-group/ (renders Credit Ledger PNG and sends to customer's linked bills/credit group)",
+        },
+        "link_management_api": {
+            "link_or_update": "POST /waba/customer-groups/ with {customer_id, waba_group_id, tag, notify_on_checkin, notify_on_invoice, notify_on_reminder, is_active}",
+            "unlink": "DELETE /waba/customer-groups/?id=<link_id>",
         },
     }
 
@@ -632,23 +683,17 @@ async def get_whatsapp_overview(
                             "match_type": match_type,
                             "verified": True,
                             "is_linked": len(cust_links) > 0,
-                            "linked_groups": [
-                                {
-                                    "link_id": ln.get("id"),
-                                    "waba_group_id": ln.get("waba_group"),
-                                    "waba_group_name": ln.get("waba_group_name"),
-                                    "tag": ln.get("tag"),
-                                    "is_active": ln.get("is_active"),
-                                }
-                                for ln in cust_links
-                            ],
+                            "linked_groups": [_describe_waba_link(ln) for ln in cust_links],
                         }
                     )
         payload["matched_customers"] = matched_customers
         payload["search"] = clean_search
         payload["verified"] = True
     elif has_direct_filter:
-        payload["customer_group_links"] = _unwrap(links_res)
+        raw_links = _unwrap(links_res)
+        detailed = [_describe_waba_link(ln) for ln in _extract_list(raw_links)]
+        payload["customer_group_links"] = raw_links
+        payload["linked_purposes_summary"] = detailed
         payload["filter_applied"] = link_params
     else:
         payload["customer_lookup_hint"] = (

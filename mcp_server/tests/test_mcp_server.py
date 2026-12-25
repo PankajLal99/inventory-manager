@@ -269,7 +269,19 @@ class MCPServerToolTests(unittest.IsolatedAsyncioTestCase):
                     return {
                         "count": 1,
                         "results": [
-                            {"id": 10, "customer": 5, "waba_group": 1, "waba_group_name": "MT Bills", "tag": "credit_invoice", "is_active": True}
+                            {
+                                "id": 10,
+                                "customer": 5,
+                                "customer_name": "ASHIRWAD COLLECTION MARKET❤️",
+                                "waba_group": 1,
+                                "waba_group_name": "MT Bills",
+                                "group_primary_tag": "credit_invoice",
+                                "tag": "credit_invoice",
+                                "notify_on_checkin": False,
+                                "notify_on_invoice": True,
+                                "notify_on_reminder": True,
+                                "is_active": True,
+                            }
                         ],
                     }
                 if cid == 9:
@@ -297,6 +309,11 @@ class MCPServerToolTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(searched["matched_customers"][0]["is_linked"])
             self.assertEqual(searched["matched_customers"][0]["match_type"], "exact")
             self.assertEqual(searched["matched_customers"][0]["linked_groups"][0]["waba_group_name"], "MT Bills")
+            self.assertTrue(searched["matched_customers"][0]["linked_groups"][0]["notify_on_invoice"])
+            self.assertTrue(searched["matched_customers"][0]["linked_groups"][0]["notify_on_reminder"])
+            self.assertIn("notify_on_invoice", searched["matched_customers"][0]["linked_groups"][0]["purposes"])
+            self.assertIn("credit_invoice", searched["available_tags"])
+            self.assertIn("link_or_update", searched["link_management_api"])
 
             fuzzy = await server.get_whatsapp_overview(search="ashirvad colection")
             self.assertTrue(fuzzy["verified"])
