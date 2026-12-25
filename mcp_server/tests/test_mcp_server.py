@@ -357,6 +357,41 @@ class MCPServerToolTests(unittest.IsolatedAsyncioTestCase):
                     json_body={"credit_customer_id": 42, "dry_run": True},
                 )
 
+    async def test_waba_workflow_dry_run_tester(self) -> None:
+        missing = await server.test_waba_workflow(workflow="")
+        self.assertEqual(missing["status"], "needs_input")
+        self.assertIn("intraflow_connection", missing["supported_workflows"])
+        self.assertIn("group_membership", missing["supported_workflows"])
+
+        missing_grp = await server.test_waba_workflow(workflow="group_membership")
+        self.assertEqual(missing_grp["status"], "needs_input")
+        self.assertEqual(missing_grp["missing"], "waba_group_id")
+
+        with patch.object(server._client, "get", new=AsyncMock(return_value={"connected": True})) as mock_get:
+            conn = await server.test_waba_workflow(workflow="intraflow_connection")
+            self.assertTrue(conn["dry_run"])
+            self.assertTrue(conn["result"]["connected"])
+            mock_get.assert_awaited_once_with("/waba/intraflow-connection/")
+
+        with patch.object(server._client, "post", new=AsyncMock(return_value={"ok": True})) as mock_post:
+            res = await server.test_waba_workflow(workflow="stock_update", waba_group_id=3)
+            self.assertTrue(res["dry_run"])
+            mock_post.assert_awaited_with(
+                "/waba/stock-updates/dispatch/",
+                json_body={"dry_run": True, "force": True, "waba_group_id": 3},
+            )
+
+            res2 = await server.test_waba_workflow(workflow="credit_invoice", target_id=77)
+            self.assertTrue(res2["dry_run"])
+            mock_post.assert_awaited_with(
+                "/waba/credit-invoices/77/send-to-group/",
+                json_body={"dry_run": True, "force": True},
+            )
+
+            res3 = await server.test_waba_workflow(workflow="group_membership", waba_group_id=5)
+            self.assertTrue(res3["dry_run"])
+            mock_post.assert_awaited_with("/waba/groups/5/check-membership/", json_body={})
+
     async def test_point1_daily_operation_tools(self) -> None:
         with patch.object(server._client, "post", new=AsyncMock(return_value={"id": 1})) as mock_post:
             await server.add_shop_boy_ledger_entry(

@@ -528,6 +528,77 @@ def _describe_waba_link(ln: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _normalize_search_text(text: str) -> str:
+    return re.sub(r"[^a-z0-9\s]+", " ", (text or "").lower()).strip()
+
+
+def _similarity_score(query: str, candidate: str) -> float:
+    q = _normalize_search_text(query)
+    c = _normalize_search_text(candidate)
+    if not q or not c:
+        return 0.0
+    if q == c:
+        return 1.0
+    if q in c:
+        return 0.95
+    if c in q:
+        return 0.9
+    q_tokens = set(q.split())
+    c_tokens = set(c.split())
+    token_overlap = len(q_tokens & c_tokens) / max(1, len(q_tokens))
+    seq_ratio = SequenceMatcher(None, q, c).ratio()
+    best_token_ratio = 0.0
+    if q_tokens and c_tokens:
+        best_token_ratio = sum(
+            max(SequenceMatcher(None, qt, ct).ratio() for ct in c_tokens)
+            for qt in q_tokens
+        ) / len(q_tokens)
+    return round(max(seq_ratio, token_overlap * 0.9, best_token_ratio * 0.92), 3)
+
+
+_WABA_TAG_PURPOSES: dict[str, str] = {
+    "general": "General notifications / manual group link",
+    "attendance_checkin": "Staff attendance check-in / check-out alerts",
+    "stock_update": "Daily stock updates for linked categories & brands",
+    "credit_invoice": "POS / credit invoice bill photos",
+    "payment_reminder": "Payment due reminders & collection alerts",
+    "mt_group": "Manish Traders internal/MT group (attendance, invoices, internal updates)",
+    "salary": "Salary Book / payroll notifications",
+}
+
+
+def _describe_waba_link(ln: dict[str, Any]) -> dict[str, Any]:
+    tag = str(ln.get("tag") or "general").strip()
+    notify_checkin = bool(ln.get("notify_on_checkin"))
+    notify_invoice = bool(ln.get("notify_on_invoice"))
+    notify_reminder = bool(ln.get("notify_on_reminder"))
+    purposes: list[str] = []
+    if tag in _WABA_TAG_PURPOSES:
+        purposes.append(f"{tag}: {_WABA_TAG_PURPOSES[tag]}")
+    elif tag:
+        purposes.append(f"{tag}: custom routing tag")
+    if notify_checkin:
+        purposes.append("notify_on_checkin")
+    if notify_invoice:
+        purposes.append("notify_on_invoice")
+    if notify_reminder:
+        purposes.append("notify_on_reminder")
+    return {
+        "link_id": ln.get("id"),
+        "customer_id": ln.get("customer"),
+        "customer_name": ln.get("customer_name"),
+        "waba_group_id": ln.get("waba_group"),
+        "waba_group_name": ln.get("waba_group_name"),
+        "group_primary_tag": ln.get("group_primary_tag"),
+        "tag": tag,
+        "notify_on_checkin": notify_checkin,
+        "notify_on_invoice": notify_invoice,
+        "notify_on_reminder": notify_reminder,
+        "purposes": purposes,
+        "is_active": bool(ln.get("is_active", True)),
+    }
+
+
 @mcp.tool(annotations=READ_ONLY)
 async def get_whatsapp_overview(
     log_limit: int = 15,
@@ -792,6 +863,105 @@ async def send_whatsapp_photo(
         "/waba/payments/send-to-bills-group/",
         json_body={"credit_customer_id": target_id, "dry_run": dry_run},
     )
+
+
+@mcp.tool(annotations=WRITE_NON_DESTRUCTIVE)
+async def test_waba_workflow(
+    workflow: str = "",
+    target_id: int = 0,
+    waba_group_id: int | None = None,
+    dry_run: bool = True,
+    force: bool = True,
+    event_type: str = "check_in",
+) -> dict[str, Any]:
+    """Safely test any WABA/WhatsApp workflow (defaults to `dry_run=True`, no real message sent).
+
+    Supported `workflow` values:
+    - `intraflow_connection`: check IntraFlow PAT & connection status (no ID needed).
+    - `group_membership`: check if our WhatsApp session is in `waba_group_id` and resolve its JID.
+    - `attendance`: dry-run attendance alert for employee/customer `target_id` (`event_type`: `check_in`/`check_out`).
+    - `stock_update`: dry-run morning stock update dispatch (optional `waba_group_id`).
+    - `payment_reminder`: dry-run payment reminder `target_id`.
+    - `pos_invoice`: dry-run POS/Repair invoice photo dispatch for invoice `target_id`.
+    - `credit_invoice`: dry-run Credit Invoice photo dispatch for invoice `target_id` (optional `waba_group_id`).
+    - `credit_ledger`: dry-run Credit Ledger photo dispatch for credit customer `target_id`.
+    """
+    wf = workflow.strip().lower()
+    supported = {
+        "intraflow_connection": "GET /waba/intraflow-connection/ (no ID required)",
+        "group_membership": "POST /waba/groups/<waba_group_id>/check-membership/ (requires waba_group_id)",
+        "attendance": "POST /waba/attendance/notify/ (optional target_id=employee/customer id, event_type)",
+        "stock_update": "POST /waba/stock-updates/dispatch/ (optional waba_group_id)",
+        "payment_reminder": "POST /waba/payment-reminders/<target_id>/send/ (requires target_id=reminder id)",
+        "pos_invoice": "POST /waba/invoices/<target_id>/auto-dispatch/ (requires target_id=invoice id)",
+        "credit_invoice": "POST /waba/credit-invoices/<target_id>/send-to-group/ (requires target_id=credit invoice id)",
+        "credit_ledger": "POST /waba/payments/send-to-bills-group/ (requires target_id=credit customer id)",
+    }
+    if wf not in supported:
+        return {
+            "status": "needs_input",
+            "reason": "unsupported_or_missing_workflow",
+            "supported_workflows": supported,
+        }
+
+    if wf == "intraflow_connection":
+        res = await _client.get("/waba/intraflow-connection/")
+        return {"workflow": wf, "dry_run": True, "result": res}
+
+    if wf == "group_membership":
+        if not waba_group_id:
+            return {"status": "needs_input", "workflow": wf, "missing": "waba_group_id"}
+        res = await _client.post(f"/waba/groups/{waba_group_id}/check-membership/", json_body={})
+        return {"workflow": wf, "dry_run": True, "waba_group_id": waba_group_id, "result": res}
+
+    if wf == "attendance":
+        body: dict[str, Any] = {"event_type": event_type.strip() or "check_in", "dry_run": dry_run, "force": force}
+        if target_id > 0:
+            body["customer_id"] = target_id
+        res = await _client.post("/waba/attendance/notify/", json_body=body)
+        return {"workflow": wf, "dry_run": dry_run, "result": res}
+
+    if wf == "stock_update":
+        body = {"dry_run": dry_run, "force": force}
+        if waba_group_id is not None:
+            body["waba_group_id"] = waba_group_id
+        res = await _client.post("/waba/stock-updates/dispatch/", json_body=body)
+        return {"workflow": wf, "dry_run": dry_run, "result": res}
+
+    if wf == "payment_reminder":
+        if target_id <= 0:
+            return {"status": "needs_input", "workflow": wf, "missing": "target_id (reminder id)"}
+        res = await _client.post(
+            f"/waba/payment-reminders/{target_id}/send/",
+            json_body={"dry_run": dry_run},
+        )
+        return {"workflow": wf, "dry_run": dry_run, "target_id": target_id, "result": res}
+
+    if wf == "pos_invoice":
+        if target_id <= 0:
+            return {"status": "needs_input", "workflow": wf, "missing": "target_id (POS invoice id)"}
+        res = await _client.post(
+            f"/waba/invoices/{target_id}/auto-dispatch/",
+            json_body={"dry_run": dry_run, "force": force},
+        )
+        return {"workflow": wf, "dry_run": dry_run, "target_id": target_id, "result": res}
+
+    if wf == "credit_invoice":
+        if target_id <= 0:
+            return {"status": "needs_input", "workflow": wf, "missing": "target_id (credit invoice id)"}
+        body = {"dry_run": dry_run, "force": force}
+        if waba_group_id is not None:
+            body["waba_group_id"] = waba_group_id
+        res = await _client.post(f"/waba/credit-invoices/{target_id}/send-to-group/", json_body=body)
+        return {"workflow": wf, "dry_run": dry_run, "target_id": target_id, "result": res}
+
+    if target_id <= 0:
+        return {"status": "needs_input", "workflow": wf, "missing": "target_id (credit customer id)"}
+    res = await _client.post(
+        "/waba/payments/send-to-bills-group/",
+        json_body={"credit_customer_id": target_id, "dry_run": dry_run},
+    )
+    return {"workflow": wf, "dry_run": dry_run, "target_id": target_id, "result": res}
 
 
 # ---------------------------------------------------------------------------
@@ -1367,6 +1537,7 @@ def _configure_tool_mode() -> None:
             "read_api_batch",
             "get_whatsapp_overview",
             "send_whatsapp_photo",
+            "test_waba_workflow",
             "create_draft_purchase",
             "add_expense",
             "add_credit_payment",
