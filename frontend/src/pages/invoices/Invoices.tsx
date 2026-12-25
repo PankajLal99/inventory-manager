@@ -17,6 +17,7 @@ import {
   ChevronDown,
   Loader2,
   BarChart3,
+  ArrowLeftRight,
 } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { DateRangePreset, formatAppDate, formatNumber, isMtShopCustomer, MT_SHOP_BADGE_CLASS, MT_SHOP_MOBILE_CARD_CLASS, MT_SHOP_TABLE_ROW_CLASS } from '../../lib/utils';
@@ -36,6 +37,20 @@ import Pagination from '../../components/ui/Pagination';
 import { InvoiceCustomerWithTags } from '../../components/invoices/InvoiceTagEditor';
 import type { InvoiceTag } from '../../lib/invoiceTags';
 
+interface ExchangeSnapshot {
+  invoice_item_id?: number;
+  old_product_name?: string | null;
+  new_product_name?: string | null;
+  old_barcode?: string | null;
+  new_barcode?: string | null;
+  original_sale_unit_price?: string | number | null;
+  charge_unit_price?: string | number | null;
+  purchase_cost?: string | number | null;
+  exchange_profit?: string | number | null;
+  replacement_date?: string | null;
+  original_purchase_date?: string | null;
+}
+
 interface Invoice {
   id: number;
   invoice_number: string;
@@ -47,6 +62,8 @@ interface Invoice {
   status: string;
   invoice_type: string;
   is_replacement_return?: boolean;
+  exchange_snapshots?: ExchangeSnapshot[];
+  replacement_date?: string | null;
   subtotal: string;
   discount_amount: string;
   tax_amount: string;
@@ -90,6 +107,7 @@ type InvoicesListState = {
   search: string;
   invoiceTypeFilter: string;
   showReplacement: boolean;
+  showExchange: boolean;
   datePreset: DateRangePreset;
   dateRange: { startDate: string; endDate: string };
   selectedStoreId: number | null;
@@ -111,6 +129,7 @@ const readPersistedInvoicesListState = (): InvoicesListState | null => {
       search: typeof parsed.search === 'string' ? parsed.search : '',
       invoiceTypeFilter: typeof parsed.invoiceTypeFilter === 'string' ? parsed.invoiceTypeFilter : '',
       showReplacement: typeof parsed.showReplacement === 'boolean' ? parsed.showReplacement : false,
+      showExchange: typeof parsed.showExchange === 'boolean' ? parsed.showExchange : false,
       datePreset: safePreset,
       dateRange: {
         startDate: typeof parsed.dateRange?.startDate === 'string' ? parsed.dateRange.startDate : '',
@@ -296,6 +315,12 @@ export default function Invoices() {
     if (v === '0' || v === 'false' || v === 'no' || v === 'n') return false;
     return persistedListStateRef.current?.showReplacement ?? false;
   });
+  const [showExchange, setShowExchange] = useState<boolean>(() => {
+    const v = (searchParams.get('show_exchange') ?? '').trim().toLowerCase();
+    if (v === '1' || v === 'true' || v === 'yes' || v === 'y') return true;
+    if (v === '0' || v === 'false' || v === 'no' || v === 'n') return false;
+    return persistedListStateRef.current?.showExchange ?? false;
+  });
   const [datePreset, setDatePreset] = useState<DateRangePreset>(() => {
     const preset = searchParams.get('preset');
     if (preset === 'one_day' || preset === 'last_7_days' || preset === 'last_30_days' || preset === 'custom') {
@@ -381,7 +406,7 @@ export default function Invoices() {
   // Default view uses date-based pagination; any active filter returns full filtered data.
   const useFilteredMode = !!invoiceTypeFilter || !!emojiFilter || !!effectiveDateFrom || !!effectiveDateTo || isSearching || !!defaultStore?.id;
   const { data, isLoading, isFetching, error } = useQuery({
-    queryKey: ['invoices', invoiceTypeFilter, emojiFilter, effectiveDateFrom, effectiveDateTo, defaultStore?.id ?? 'all', useFilteredMode ? 1 : currentPage, search, showReplacement],
+    queryKey: ['invoices', invoiceTypeFilter, emojiFilter, effectiveDateFrom, effectiveDateTo, defaultStore?.id ?? 'all', useFilteredMode ? 1 : currentPage, search, showReplacement, showExchange],
     queryFn: () => posApi.invoices.list({
       invoice_type: invoiceTypeFilter || undefined,
       emoji: emojiFilter || undefined,
@@ -392,6 +417,7 @@ export default function Invoices() {
       search: search.trim() || undefined,
       ordering: invoiceTypeFilter ? 'created_at' : '-created_at',
       include_replacement: showReplacement ? 'true' : undefined,
+      include_exchange: showExchange ? 'true' : undefined,
     }),
     enabled: true,
     placeholderData: keepPreviousData,
@@ -404,6 +430,7 @@ export default function Invoices() {
     if (invoiceTypeFilter) nextParams.set('invoice_type', invoiceTypeFilter);
     if (emojiFilter) nextParams.set('emoji', emojiFilter);
     if (showReplacement) nextParams.set('show_replacement', '1');
+    if (showExchange) nextParams.set('show_exchange', '1');
     if (datePreset && datePreset !== 'custom') nextParams.set('preset', datePreset);
     if (dateFrom) nextParams.set('date_from', dateFrom);
     if (dateTo) nextParams.set('date_to', dateTo);
@@ -418,6 +445,7 @@ export default function Invoices() {
     invoiceTypeFilter,
     emojiFilter,
     showReplacement,
+    showExchange,
     datePreset,
     dateFrom,
     dateTo,
@@ -434,6 +462,7 @@ export default function Invoices() {
       search,
       invoiceTypeFilter,
       showReplacement,
+      showExchange,
       datePreset,
       dateRange: {
         startDate: dateFrom,
@@ -444,7 +473,7 @@ export default function Invoices() {
     };
     window.sessionStorage.setItem(INVOICES_LIST_STATE_KEY, JSON.stringify(snapshot));
     writePersistedListDateRange(datePreset, dateFrom, dateTo);
-  }, [search, invoiceTypeFilter, showReplacement, datePreset, dateFrom, dateTo, selectedStoreId, currentPage]);
+  }, [search, invoiceTypeFilter, showReplacement, showExchange, datePreset, dateFrom, dateTo, selectedStoreId, currentPage]);
 
   const invoices: Invoice[] = data?.data?.results || data?.data?.results || data?.data || [];
   const rawData = data?.data && typeof data.data === 'object' ? data.data : null;
@@ -468,6 +497,7 @@ export default function Invoices() {
     const isRepairInvoice = Boolean(invoice.repair) || isRepairByType || isRepairByCustomerGroup;
 
     if (showReplacement ? !invoice.is_replacement_return : invoice.is_replacement_return) return false;
+    if (showExchange && (!Array.isArray(invoice.exchange_snapshots) || invoice.exchange_snapshots.length === 0)) return false;
     if (invoice.invoice_type === 'defective') return false;
     if (isRepairInvoice) return false;
     return true;
@@ -585,6 +615,47 @@ export default function Invoices() {
   const replacementMarginTotal = replacementPaidTotal - replacementCostTotal;
   const combinedProfit = paidDifference + creditDifference + replacementMarginImpact;
 
+  // Exchange-only bifurcation (computed strictly from exchange_snapshots, never mixed with whole-invoice costing)
+  const exchangeBifurcation = (() => {
+    let itemsCount = 0;
+    let costedCount = 0;
+    let oldSoldTotal = 0;
+    let newChargedTotal = 0;
+    let newCostTotal = 0;
+    let swapProfitTotal = 0;
+    for (const inv of filteredInvoices) {
+      if (!Array.isArray(inv.exchange_snapshots)) continue;
+      for (const snap of inv.exchange_snapshots) {
+        itemsCount += 1;
+        const oldSold = parseAmount(snap.original_sale_unit_price);
+        const charged = parseAmount(snap.charge_unit_price);
+        oldSoldTotal += oldSold;
+        newChargedTotal += charged;
+        const hasCost = snap.purchase_cost != null && snap.purchase_cost !== '';
+        const cost = hasCost ? parseAmount(snap.purchase_cost) : null;
+        if (cost != null && Number.isFinite(cost)) {
+          costedCount += 1;
+          newCostTotal += cost;
+          const profit = snap.exchange_profit != null && snap.exchange_profit !== ''
+            ? parseAmount(snap.exchange_profit)
+            : charged - cost;
+          swapProfitTotal += profit;
+        } else if (snap.exchange_profit != null && snap.exchange_profit !== '') {
+          swapProfitTotal += parseAmount(snap.exchange_profit);
+        }
+      }
+    }
+    return {
+      itemsCount,
+      costedCount,
+      oldSoldTotal,
+      newChargedTotal,
+      priceDiffTotal: newChargedTotal - oldSoldTotal,
+      newCostTotal,
+      swapProfitTotal,
+    };
+  })();
+
   const buildInvoiceDetailPath = (invoiceId: number) => {
     const params = new URLSearchParams();
     const trimmedSearch = search.trim();
@@ -632,7 +703,7 @@ export default function Invoices() {
           subtitle={groupContainsAdmin ? 'View and manage all invoices (all stores)' : 'View and manage all invoices'}
           icon={FileText}
         />
-        <div className="w-full sm:w-auto flex items-center gap-3">
+        <div className="w-full sm:w-auto flex flex-wrap items-center gap-3">
           {/* Store selector always starts at all authorized shops. */}
           {stores.length > 0 && (
             <div className="w-full sm:w-auto">
@@ -677,7 +748,11 @@ export default function Invoices() {
             aria-checked={showReplacement}
             onClick={() => {
               setCurrentPage(1);
-              setShowReplacement((v) => !v);
+              setShowReplacement((v) => {
+                const next = !v;
+                if (next) setShowExchange(false);
+                return next;
+              });
             }}
             className={`shrink-0 inline-flex items-center gap-2 rounded-xl border px-3 py-2.5 sm:py-3 shadow-sm transition-all ${
               showReplacement
@@ -698,6 +773,43 @@ export default function Invoices() {
               <span
                 className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
                   showReplacement ? 'translate-x-4' : 'translate-x-1'
+                }`}
+              />
+            </span>
+          </button>
+
+          {/* Product-to-product exchanges toggle (/replacement/replace-product) */}
+          <button
+            type="button"
+            role="switch"
+            aria-checked={showExchange}
+            onClick={() => {
+              setCurrentPage(1);
+              setShowExchange((v) => {
+                const next = !v;
+                if (next) setShowReplacement(false);
+                return next;
+              });
+            }}
+            className={`shrink-0 inline-flex items-center gap-2 rounded-xl border px-3 py-2.5 sm:py-3 shadow-sm transition-all ${
+              showExchange
+                ? 'bg-indigo-50 border-indigo-200 hover:border-indigo-300'
+                : 'bg-white border-gray-200 hover:border-gray-300'
+            }`}
+            title="Show product-to-product exchanges (Replace Product summary)"
+          >
+            <ArrowLeftRight className={`h-4 w-4 sm:h-5 sm:w-5 ${showExchange ? 'text-indigo-700' : 'text-gray-500'}`} />
+            <span className={`text-sm font-semibold ${showExchange ? 'text-indigo-900' : 'text-gray-700'}`}>
+              Exchanged
+            </span>
+            <span
+              className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
+                showExchange ? 'bg-indigo-600' : 'bg-gray-300'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                  showExchange ? 'translate-x-4' : 'translate-x-1'
                 }`}
               />
             </span>
@@ -832,7 +944,7 @@ export default function Invoices() {
               }}
             />
           </div>
-          {(search.trim() || invoiceTypeFilter || showReplacement || emojiFilter || (dateFrom || dateTo)) && (
+          {(search.trim() || invoiceTypeFilter || showReplacement || showExchange || emojiFilter || (dateFrom || dateTo)) && (
             <div className="lg:col-span-4 flex flex-wrap items-center gap-2 pt-2 border-t border-gray-100 text-xs">
               <span className="font-semibold text-gray-500 uppercase tracking-wide">Active:</span>
               {search.trim() && (
@@ -862,6 +974,15 @@ export default function Invoices() {
                   Replacement Only ×
                 </button>
               )}
+              {showExchange && (
+                <button
+                  type="button"
+                  onClick={() => { setCurrentPage(1); setShowExchange(false); }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 hover:bg-indigo-100"
+                >
+                  Exchanged Only ×
+                </button>
+              )}
               {emojiFilter && (
                 <button
                   type="button"
@@ -878,6 +999,7 @@ export default function Invoices() {
                   setSearch('');
                   setInvoiceTypeFilter('');
                   setShowReplacement(false);
+                  setShowExchange(false);
                   setEmojiFilter('');
                   setDatePreset('custom');
                   setDateRange({ startDate: '', endDate: '' });
@@ -918,7 +1040,7 @@ export default function Invoices() {
       {/* Page date label (date-based pagination: each page = one day; hidden when type filter is on) */}
       {paginationInfo && pageDate && !useFilteredMode && (
         <p className="text-sm text-gray-600 font-medium">
-          Invoices for{' '}
+          {showExchange ? 'Exchanges on' : 'Invoices for'}{' '}
           <span className="text-gray-900">
             {formatAppDate(pageDate, { includeTime: false, empty: '' })}
           </span>
@@ -948,12 +1070,12 @@ export default function Invoices() {
           {!isMobileViewport && (
           <div className="hidden md:block">
             <Table headers={[
-              { label: 'Invoice #', align: 'left' },
+              { label: showExchange ? 'Invoice # / Exchange Details' : 'Invoice #', align: 'left' },
               { label: 'Date & time', align: 'left' },
               { label: 'Customer', align: 'left' },
               { label: 'Type / Status', align: 'left' },
-              ...(canSeeTotalColumn ? [{ label: 'Total', align: 'right' as const }] : []),
-              { label: 'Paid', align: 'right' },
+              ...(canSeeTotalColumn ? [{ label: showExchange ? 'Bill Cost' : 'Total', align: 'right' as const }] : []),
+              { label: showExchange ? 'Bill Paid' : 'Paid', align: 'right' },
               { label: '', align: 'right' },
             ]}>
               {visibleInvoices.map((invoice) => {
@@ -988,7 +1110,46 @@ export default function Invoices() {
                             Replaced
                           </span>
                         )}
+                        {!showExchange && Array.isArray(invoice.exchange_snapshots) && invoice.exchange_snapshots.length > 0 && (
+                          <span
+                            className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-100 text-indigo-800"
+                            title="Has product-to-product exchange"
+                          >
+                            Exchanged ({invoice.exchange_snapshots.length})
+                          </span>
+                        )}
                       </span>
+                      {showExchange && Array.isArray(invoice.exchange_snapshots) && invoice.exchange_snapshots.length > 0 && (
+                        <div className="mt-1.5 space-y-1">
+                          {invoice.exchange_snapshots.map((snap, idx) => {
+                            const charged = parseAmount(snap.charge_unit_price);
+                            const oldSold = parseAmount(snap.original_sale_unit_price);
+                            const cost = snap.purchase_cost != null ? parseAmount(snap.purchase_cost) : null;
+                            const profit = snap.exchange_profit != null
+                              ? parseAmount(snap.exchange_profit)
+                              : (cost != null ? charged - cost : null);
+                            return (
+                              <div key={idx} className="text-[11px] leading-snug text-gray-700 bg-indigo-50/70 border border-indigo-100 rounded px-2 py-1">
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <span className="font-medium text-gray-800">{snap.old_product_name || 'Old Item'}</span>
+                                  <span className="text-gray-400">→</span>
+                                  <span className="font-semibold text-indigo-700">{snap.new_product_name || 'New Item'}</span>
+                                  {canSeeTotalColumn && profit != null && (
+                                    <span className={`ml-auto px-1.5 py-0.5 rounded text-[10px] font-bold ${profit >= 0 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-red-50 text-red-700 border border-red-200'}`}>
+                                      {profit >= 0 ? `+₹${formatNumber(profit)}` : `−₹${formatNumber(Math.abs(profit))}`}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[10px] text-gray-500 mt-0.5">
+                                  {snap.replacement_date ? `Replaced: ${formatAppDate(snap.replacement_date, { empty: '' })} · ` : ''}
+                                  Old Sold: ₹{formatNumber(oldSold)} · New Charged: ₹{formatNumber(charged)} · Diff: {charged - oldSold >= 0 ? `+₹${formatNumber(charged - oldSold)}` : `−₹${formatNumber(Math.abs(charged - oldSold))}`}
+                                  {canSeeTotalColumn && cost != null ? ` · New Cost: ₹${formatNumber(cost)}` : ''}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                     </TableCell>
                     <TableCell>
                       <span className="text-gray-600">
@@ -1080,7 +1241,84 @@ export default function Invoices() {
                   </TableRow>
                 );
               })}
-              {canSeeTotalColumn && filteredInvoices.length > 0 && (
+              {canSeeTotalColumn && filteredInvoices.length > 0 && showExchange && (
+                <>
+                  <TableRow className="bg-indigo-50/70 border-t-2 border-indigo-200 font-semibold">
+                    <TableCell colSpan={7}>
+                      <span className="text-indigo-950">
+                        Exchange Bifurcation ({exchangeBifurcation.itemsCount} item{exchangeBifurcation.itemsCount === 1 ? '' : 's'})
+                      </span>
+                      <span className="ml-2 text-xs text-indigo-700 font-normal">
+                        — Separate from whole-invoice Bill Cost / Bill Paid totals above
+                      </span>
+                    </TableCell>
+                  </TableRow>
+                  <TableRow className="bg-white border-t border-indigo-100 font-medium">
+                    <TableCell colSpan={5}>
+                      <span>Old Items Sold Value</span>
+                      <span className="ml-2 text-xs text-gray-500 font-normal">
+                        — Original sale price of returned items
+                      </span>
+                    </TableCell>
+                    <TableCell align="right" className="text-gray-800">
+                      {formatSignedINR(exchangeBifurcation.oldSoldTotal)}
+                    </TableCell>
+                    <TableCell>{' '}</TableCell>
+                  </TableRow>
+                  <TableRow className="bg-white border-t border-indigo-100 font-medium">
+                    <TableCell colSpan={5}>
+                      <span>New Items Charged Value</span>
+                      <span className="ml-2 text-xs text-gray-500 font-normal">
+                        — Replacement price charged for new items
+                      </span>
+                    </TableCell>
+                    <TableCell align="right" className="text-indigo-800">
+                      {formatSignedINR(exchangeBifurcation.newChargedTotal)}
+                    </TableCell>
+                    <TableCell>{' '}</TableCell>
+                  </TableRow>
+                  <TableRow className="bg-amber-50/60 border-t border-indigo-100 font-medium">
+                    <TableCell colSpan={5}>
+                      <span>Net Customer Difference (New − Old)</span>
+                      <span className="ml-2 text-xs text-amber-800/80 font-normal">
+                        — Extra collected (+) or refunded/credited (−)
+                      </span>
+                    </TableCell>
+                    <TableCell align="right" className={exchangeBifurcation.priceDiffTotal < 0 ? 'text-red-600' : 'text-amber-800'}>
+                      {formatSignedINR(exchangeBifurcation.priceDiffTotal)}
+                    </TableCell>
+                    <TableCell>{' '}</TableCell>
+                  </TableRow>
+                  <TableRow className="bg-gray-50 border-t border-indigo-100 font-medium">
+                    <TableCell colSpan={5}>
+                      <span>New Items Cost (Purchase)</span>
+                      <span className="ml-2 text-xs text-gray-500 font-normal">
+                        — Purchase cost of replacement items only
+                        {exchangeBifurcation.costedCount < exchangeBifurcation.itemsCount
+                          ? ` (cost available for ${exchangeBifurcation.costedCount} of ${exchangeBifurcation.itemsCount} items)`
+                          : ''}
+                      </span>
+                    </TableCell>
+                    <TableCell align="right" className="text-gray-700">
+                      {formatSignedINR(exchangeBifurcation.newCostTotal)}
+                    </TableCell>
+                    <TableCell>{' '}</TableCell>
+                  </TableRow>
+                  <TableRow className="bg-indigo-100/70 border-t-2 border-indigo-300 font-semibold">
+                    <TableCell colSpan={5}>
+                      <span>Total Swap Profit (New Charged − New Cost)</span>
+                      <span className="ml-2 text-xs text-indigo-800 font-normal">
+                        — Margin on exchanged items only (not mixed with daily invoice profit)
+                      </span>
+                    </TableCell>
+                    <TableCell align="right" className={exchangeBifurcation.swapProfitTotal < 0 ? 'text-red-600' : 'text-emerald-700'}>
+                      {formatSignedINR(exchangeBifurcation.swapProfitTotal)}
+                    </TableCell>
+                    <TableCell>{' '}</TableCell>
+                  </TableRow>
+                </>
+              )}
+              {canSeeTotalColumn && filteredInvoices.length > 0 && !showExchange && (
                 <>
                   <TableRow className="bg-green-50/80 border-t border-gray-200 font-medium">
                     <TableCell colSpan={5}>
@@ -1269,6 +1507,37 @@ export default function Invoices() {
                       <div className="text-sm text-gray-600 mb-1">
                         {formatDate(invoice.created_at)}
                       </div>
+                      {showExchange && Array.isArray(invoice.exchange_snapshots) && invoice.exchange_snapshots.length > 0 && (
+                        <div className="my-2 space-y-1.5">
+                          {invoice.exchange_snapshots.map((snap, idx) => {
+                            const charged = parseAmount(snap.charge_unit_price);
+                            const oldSold = parseAmount(snap.original_sale_unit_price);
+                            const cost = snap.purchase_cost != null ? parseAmount(snap.purchase_cost) : null;
+                            const profit = snap.exchange_profit != null
+                              ? parseAmount(snap.exchange_profit)
+                              : (cost != null ? charged - cost : null);
+                            return (
+                              <div key={idx} className="text-xs leading-snug text-gray-700 bg-indigo-50/70 border border-indigo-100 rounded-md px-2.5 py-1.5">
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <span className="font-medium text-gray-800">{snap.old_product_name || 'Old Item'}</span>
+                                  <span className="text-gray-400">→</span>
+                                  <span className="font-semibold text-indigo-700">{snap.new_product_name || 'New Item'}</span>
+                                  {canSeeTotalColumn && profit != null && (
+                                    <span className={`ml-auto px-1.5 py-0.5 rounded text-[10px] font-bold ${profit >= 0 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-red-50 text-red-700 border border-red-200'}`}>
+                                      {profit >= 0 ? `+₹${formatNumber(profit)}` : `−₹${formatNumber(Math.abs(profit))}`}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[11px] text-gray-500 mt-0.5">
+                                  {snap.replacement_date ? `Replaced: ${formatAppDate(snap.replacement_date, { empty: '' })} · ` : ''}
+                                  Old Sold: ₹{formatNumber(oldSold)} · New Charged: ₹{formatNumber(charged)} · Diff: {charged - oldSold >= 0 ? `+₹${formatNumber(charged - oldSold)}` : `−₹${formatNumber(Math.abs(charged - oldSold))}`}
+                                  {canSeeTotalColumn && cost != null ? ` · New Cost: ₹${formatNumber(cost)}` : ''}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                       <InvoiceCustomerWithTags
                         invoiceId={invoice.id}
                         customerName={invoice.customer_name}
@@ -1298,12 +1567,12 @@ export default function Invoices() {
                       <div className={`grid ${canSeeTotalColumn ? 'grid-cols-2' : 'grid-cols-1'} gap-4`}>
                         {canSeeTotalColumn && (
                           <div>
-                            <div className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-1">Total</div>
+                            <div className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-1">{showExchange ? 'Bill Cost' : 'Total'}</div>
                             <div className="text-base font-bold text-gray-900">₹{formatNumber(invoiceDisplayTotal(invoice))}</div>
                           </div>
                         )}
                         <div>
-                          <div className="text-xs font-medium text-green-600 uppercase tracking-wide mb-1">Paid</div>
+                          <div className="text-xs font-medium text-green-600 uppercase tracking-wide mb-1">{showExchange ? 'Bill Paid' : 'Paid'}</div>
                           <div className="text-sm font-semibold text-green-600">₹{formatNumber(invoiceDisplayPaid(invoice))}</div>
                         </div>
                       </div>
@@ -1312,7 +1581,56 @@ export default function Invoices() {
                 </div>
               );
             })}
-            {canSeeTotalColumn && filteredInvoices.length > 0 && (
+            {canSeeTotalColumn && filteredInvoices.length > 0 && showExchange && (
+              <div className="rounded-lg border border-indigo-200 bg-indigo-50/50 space-y-2 px-4 py-3 text-sm font-medium">
+                <div className="pb-1.5 border-b border-indigo-200">
+                  <span className="font-semibold text-indigo-950">
+                    Exchange Bifurcation ({exchangeBifurcation.itemsCount} item{exchangeBifurcation.itemsCount === 1 ? '' : 's'})
+                  </span>
+                  <span className="block text-[11px] text-indigo-700 font-normal">
+                    Separate from whole-invoice Bill Cost / Bill Paid
+                  </span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-gray-700">Old Items Sold Value</span>
+                  <span className="text-gray-900">{formatSignedINR(exchangeBifurcation.oldSoldTotal)}</span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-gray-700">New Items Charged Value</span>
+                  <span className="text-indigo-800">{formatSignedINR(exchangeBifurcation.newChargedTotal)}</span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-gray-700">
+                    Net Difference (New − Old)
+                    <span className="block text-[11px] text-amber-800/80 font-normal">Extra collected (+) or refunded (−)</span>
+                  </span>
+                  <span className={exchangeBifurcation.priceDiffTotal < 0 ? 'text-red-600' : 'text-amber-800'}>
+                    {formatSignedINR(exchangeBifurcation.priceDiffTotal)}
+                  </span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-gray-700">
+                    New Items Cost (Purchase)
+                    {exchangeBifurcation.costedCount < exchangeBifurcation.itemsCount && (
+                      <span className="block text-[11px] text-gray-500 font-normal">
+                        Cost available for {exchangeBifurcation.costedCount} of {exchangeBifurcation.itemsCount} items
+                      </span>
+                    )}
+                  </span>
+                  <span className="text-gray-700">{formatSignedINR(exchangeBifurcation.newCostTotal)}</span>
+                </div>
+                <div className="flex justify-between items-center pt-2 border-t border-indigo-200 font-semibold">
+                  <span className="text-indigo-950">
+                    Total Swap Profit
+                    <span className="block text-[11px] text-indigo-700 font-normal">New Charged − New Cost (exchanged items only)</span>
+                  </span>
+                  <span className={exchangeBifurcation.swapProfitTotal < 0 ? 'text-red-600' : 'text-emerald-700'}>
+                    {formatSignedINR(exchangeBifurcation.swapProfitTotal)}
+                  </span>
+                </div>
+              </div>
+            )}
+            {canSeeTotalColumn && filteredInvoices.length > 0 && !showExchange && (
               <div className="rounded-lg border border-gray-200 bg-gray-50 space-y-2 px-4 py-3 text-sm font-medium">
                 <div className="flex justify-between items-center">
                   <span className="text-gray-700">Total Sales ({formatQuantity(paidSalesQty)} qty)</span>

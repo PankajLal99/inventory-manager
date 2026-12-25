@@ -4014,6 +4014,8 @@ def _serialize_invoice_list_fast(queryset):
         'due_amount',
         'trade_in_credit',
         'pos_trade_ins',
+        'exchange_snapshots',
+        'replacement_date',
         'is_replacement_return',
         'created_by_id',
         'created_at',
@@ -4160,6 +4162,9 @@ def _serialize_invoice_list_fast(queryset):
         created_at = r['created_at']
         updated_at = r['updated_at']
         edited_on = r['edited_on']
+        rep_date = r.get('replacement_date')
+        ex_snaps = r.get('exchange_snapshots')
+        clean_ex_snaps = ex_snaps if isinstance(ex_snaps, list) and len(ex_snaps) > 0 else []
 
         results.append({
             'id': inv_id,
@@ -4184,6 +4189,8 @@ def _serialize_invoice_list_fast(queryset):
             'due_amount': f"{(r['due_amount'] if r['due_amount'] is not None else zero):.2f}",
             'is_replacement_return': r['is_replacement_return'],
             'replacement_summary': replacement_summary,
+            'exchange_snapshots': clean_ex_snaps,
+            'replacement_date': rep_date.isoformat() if rep_date else None,
             'tags': tags_map.get(inv_id, []),
             'created_by': r['created_by_id'],
             'created_at': localtime(created_at).isoformat() if created_at else None,
@@ -4212,22 +4219,37 @@ def invoice_list_create(request):
         date_to = request.query_params.get('date_to', None)
         search = request.query_params.get('search', None)
         include_replacement = str(request.query_params.get('include_replacement', '') or '').strip().lower()
+        include_exchange_flag = str(request.query_params.get('include_exchange', '') or '').strip().lower() in ('1', 'true', 'yes', 'y')
 
         # Emergency mask: only show rolling visibility window (no deletes)
         clamped_from = clamp_emergency_date_from(date_from)
         if clamped_from is not None:
             date_from = clamped_from.isoformat()
 
+        if include_exchange_flag:
+            queryset = queryset.filter(exchange_snapshots__isnull=False).exclude(exchange_snapshots=[]).annotate(
+                _effective_date=Coalesce(F('replacement_date'), TruncDate('created_at'))
+            )
+
         if date:
-            queryset = queryset.filter(created_at__date=date)
+            if include_exchange_flag:
+                queryset = queryset.filter(_effective_date=date)
+            else:
+                queryset = queryset.filter(created_at__date=date)
         if search:
             queryset = queryset.filter(
                 Q(invoice_number__icontains=search) | Q(customer__name__icontains=search)
             )
         if date_from:
-            queryset = queryset.filter(created_at__date__gte=date_from)
+            if include_exchange_flag:
+                queryset = queryset.filter(_effective_date__gte=date_from)
+            else:
+                queryset = queryset.filter(created_at__date__gte=date_from)
         if date_to:
-            queryset = queryset.filter(created_at__date__lte=date_to)
+            if include_exchange_flag:
+                queryset = queryset.filter(_effective_date__lte=date_to)
+            else:
+                queryset = queryset.filter(created_at__date__lte=date_to)
         if store:
             queryset = queryset.filter(store_id=store)
         if customer:
@@ -4352,11 +4374,15 @@ def invoice_list_create(request):
         dates_cache_key = (
             f"invoice_list:dates:{dates_order}:"
             f"{include_replacement in ('1', 'true', 'yes', 'y')}:"
+            f"{include_exchange_flag}:"
             f"{invoice_type_filter != 'defective'}"
         )
         dates_list = cache.get(dates_cache_key)
         if dates_list is None:
-            dates_qs = queryset.annotate(day=TruncDate('created_at')).values_list('day', flat=True).distinct().order_by(dates_order)
+            if include_exchange_flag:
+                dates_qs = queryset.values_list('_effective_date', flat=True).distinct().order_by('_effective_date' if dates_order == 'day' else '-_effective_date')
+            else:
+                dates_qs = queryset.annotate(day=TruncDate('created_at')).values_list('day', flat=True).distinct().order_by(dates_order)
             dates_list = list(dates_qs)
             cache.set(dates_cache_key, dates_list, timeout=30)
         total_pages = len(dates_list) or 1
@@ -4364,7 +4390,10 @@ def invoice_list_create(request):
         page_date = None
         if dates_list and 1 <= page <= len(dates_list):
             page_date = dates_list[page - 1]
-            queryset = queryset.filter(created_at__date=page_date)
+            if include_exchange_flag:
+                queryset = queryset.filter(_effective_date=page_date)
+            else:
+                queryset = queryset.filter(created_at__date=page_date)
         elif not dates_list:
             queryset = queryset.none()
 
