@@ -130,17 +130,69 @@ def waba_group_detail(request, pk: int):
 def customer_waba_group_links(request):
     """List, create/upsert, or delete Customer <-> WABAGroup tagged bindings."""
     if request.method == 'GET':
+        from django.db.models import Q
+
         qs = CustomerWABAGroup.objects.select_related('customer', 'waba_group').all()
         cid = request.query_params.get('customer_id')
         gid = request.query_params.get('waba_group_id')
         tag = request.query_params.get('tag')
+        search = (request.query_params.get('search') or '').strip()
         if cid:
             qs = qs.filter(customer_id=cid)
         if gid:
             qs = qs.filter(waba_group_id=gid)
         if tag:
             qs = qs.filter(tag__iexact=tag.strip())
-        return Response({'results': CustomerWABAGroupSerializer(qs[:200], many=True).data, 'count': qs.count()})
+        if search:
+            qs = qs.filter(
+                Q(customer__name__icontains=search)
+                | Q(waba_group__name__icontains=search)
+                | Q(tag__icontains=search)
+            )
+
+        total = qs.count()
+        fetch_all = (request.query_params.get('all') or '').strip().lower() in {'1', 'true', 'yes'}
+        try:
+            offset = max(0, int(request.query_params.get('offset') or 0))
+        except ValueError:
+            offset = 0
+        if fetch_all:
+            page_qs = qs[offset:]
+            returned_limit = total
+        else:
+            try:
+                limit = max(1, min(int(request.query_params.get('limit') or 200), 2000))
+            except ValueError:
+                limit = 200
+            page_qs = qs[offset : offset + limit]
+            returned_limit = limit
+
+        compact = (request.query_params.get('compact') or '').strip().lower() in {'1', 'true', 'yes'}
+        if compact:
+            results = [
+                {
+                    'id': row.id,
+                    'customer': row.customer_id,
+                    'customer_name': row.customer.name if row.customer else '',
+                    'waba_group': row.waba_group_id,
+                    'waba_group_name': row.waba_group.name if row.waba_group else '',
+                    'tag': row.tag,
+                    'is_active': row.is_active,
+                }
+                for row in page_qs
+            ]
+        else:
+            results = CustomerWABAGroupSerializer(page_qs, many=True).data
+
+        return Response(
+            {
+                'results': results,
+                'count': total,
+                'offset': offset,
+                'limit': returned_limit,
+                'has_more': (offset + len(results)) < total,
+            }
+        )
 
     if request.method == 'DELETE':
         link_id = request.query_params.get('id') or (request.data.get('id') if isinstance(request.data, dict) else None)

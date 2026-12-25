@@ -248,8 +248,23 @@ class MCPServerToolTests(unittest.IsolatedAsyncioTestCase):
         async def fake_get(path, params=None):
             if path == "/waba/groups/":
                 return [{"id": 1, "name": "MT Bills"}, {"id": 2, "name": "Salary Group"}]
+            if path == "/customers/":
+                return [
+                    {"id": 5, "name": "ASHIRWAD COLLECTION MARKET"},
+                    {"id": 9, "name": "AMAN ENTERPRISES"},
+                ]
             if path == "/waba/customer-groups/":
-                return [{"id": 10, "customer": 5, "waba_group": 1}]
+                cid = (params or {}).get("customer_id")
+                if cid == 5:
+                    return {
+                        "count": 1,
+                        "results": [
+                            {"id": 10, "customer": 5, "waba_group": 1, "waba_group_name": "MT Bills", "tag": "credit_invoice", "is_active": True}
+                        ],
+                    }
+                if cid == 9:
+                    return {"count": 0, "results": []}
+                return {"count": 429, "results": [{"id": 10, "customer": 5, "waba_group": 1}]}
             if path == "/waba/config/":
                 return {"is_enabled": True}
             if path == "/waba/logs/":
@@ -259,8 +274,23 @@ class MCPServerToolTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(server._client, "get", side_effect=fake_get):
             overview = await server.get_whatsapp_overview()
             self.assertEqual(overview["group_count"], 2)
+            self.assertEqual(overview["total_bindings"], 429)
             self.assertEqual(len(overview["groups"]), 2)
+            self.assertNotIn("customer_group_links", overview)
+            self.assertIn("customer_lookup_hint", overview)
             self.assertIn("pos_invoice", overview["photo_dispatch_flows"])
+
+            searched = await server.get_whatsapp_overview(search="ASHIRWAD")
+            self.assertTrue(searched["verified"])
+            self.assertEqual(len(searched["matched_customers"]), 2)
+            self.assertTrue(searched["matched_customers"][0]["is_linked"])
+            self.assertEqual(searched["matched_customers"][0]["linked_groups"][0]["waba_group_name"], "MT Bills")
+            self.assertFalse(searched["matched_customers"][1]["is_linked"])
+            self.assertEqual(searched["matched_customers"][1]["linked_groups"], [])
+
+            filtered = await server.get_whatsapp_overview(customer_id=5)
+            self.assertEqual(filtered["filter_applied"], {"customer_id": 5})
+            self.assertEqual(filtered["customer_group_links"]["count"], 1)
 
         async def fake_get_for_send(path, params=None):
             if path == "/waba/groups/":

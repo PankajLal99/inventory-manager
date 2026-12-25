@@ -68,6 +68,9 @@ mcp = FastMCP(
         "linked WhatsApp group. If the group or invoice type (`pos_invoice`, `credit_invoice`, "
         "`credit_ledger`) is not defined, ALWAYS ask the user which WhatsApp group (from "
         "`get_whatsapp_overview`) and what type of invoice before sending. "
+        "To verify whether specific customers are linked to WhatsApp groups (or to list a single "
+        "group's members), ALWAYS call `get_whatsapp_overview` with `search`, `customer_id`, or "
+        "`waba_group_id` instead of pulling the full unfiltered binding list. "
         "Use `call_api` or `execute_api_batch` for other writes."
     ),
     stateless_http=True,
@@ -451,35 +454,73 @@ async def list_waba_dispatch_logs(limit: int = 20) -> Any:
 
 
 @mcp.tool(annotations=READ_ONLY)
-async def get_whatsapp_overview(log_limit: int = 15) -> dict[str, Any]:
-    """Get all linked WhatsApp (WABA) groups, customer-group bindings, routing config, and recent logs.
+async def get_whatsapp_overview(
+    log_limit: int = 15,
+    customer_id: int | None = None,
+    waba_group_id: int | None = None,
+    tag: str = "",
+    search: str = "",
+) -> dict[str, Any]:
+    """Get linked WhatsApp (WABA) groups, verified customer-group bindings, routing config, and logs.
 
-    Use this to see how many WhatsApp groups exist, which customers are linked to which
-    groups/tags, and how invoice/ledger photos are dispatched to groups.
+    Use filters to avoid pagination/truncation:
+    - `search`: verify one customer name (or group name/tag) with exact `is_linked` status.
+    - `customer_id`: exact WhatsApp group bindings for one customer.
+    - `waba_group_id`: exact customer bindings for one WhatsApp group.
+    - `tag`: filter bindings by tag (e.g. 'credit_invoice', 'ledger', 'mt_group').
+    Without filters, returns all groups with `customers_count` summaries and `total_bindings`
+    instead of a truncated raw list of bindings.
     """
+    def _unwrap(val: Any) -> Any:
+        return {"error": str(val)} if isinstance(val, Exception) else val
+
+    def _extract_list(val: Any) -> list[dict[str, Any]]:
+        if isinstance(val, list):
+            return [x for x in val if isinstance(x, dict)]
+        if isinstance(val, dict) and isinstance(val.get("results"), list):
+            return [x for x in val["results"] if isinstance(x, dict)]
+        return []
+
+    def _extract_count(val: Any) -> int | None:
+        if isinstance(val, list):
+            return len(val)
+        if isinstance(val, dict):
+            if val.get("count") is not None:
+                return int(val["count"])
+            if val.get("_total_items") is not None:
+                return int(val["_total_items"])
+            if isinstance(val.get("results"), list):
+                return len(val["results"])
+        return None
+
+    clean_tag = tag.strip()
+    clean_search = search.strip()
+    link_params: dict[str, Any] = {}
+    if customer_id is not None:
+        link_params["customer_id"] = customer_id
+    if waba_group_id is not None:
+        link_params["waba_group_id"] = waba_group_id
+    if clean_tag:
+        link_params["tag"] = clean_tag
+
+    has_direct_filter = bool(link_params)
+
     groups_res, links_res, cfg_res, logs_res = await asyncio.gather(
         _client.get("/waba/groups/"),
-        _client.get("/waba/customer-groups/"),
+        _client.get("/waba/customer-groups/", params=link_params or None),
         _client.get("/waba/config/"),
         _client.get("/waba/logs/", params={"limit": _cap_limit(log_limit)}),
         return_exceptions=True,
     )
 
-    def _unwrap(val: Any) -> Any:
-        return {"error": str(val)} if isinstance(val, Exception) else val
-
     groups_data = _unwrap(groups_res)
-    if isinstance(groups_data, list):
-        group_count = len(groups_data)
-    elif isinstance(groups_data, dict) and isinstance(groups_data.get("results"), list):
-        group_count = groups_data.get("_total_items", len(groups_data["results"]))
-    else:
-        group_count = None
+    group_count = _extract_count(groups_data)
+    total_bindings = _extract_count(_unwrap(links_res))
 
-    return {
+    payload: dict[str, Any] = {
         "group_count": group_count,
+        "total_bindings": total_bindings,
         "groups": groups_data,
-        "customer_group_links": _unwrap(links_res),
         "config": _unwrap(cfg_res),
         "recent_logs": _unwrap(logs_res),
         "photo_dispatch_flows": {
@@ -488,6 +529,69 @@ async def get_whatsapp_overview(log_limit: int = 15) -> dict[str, Any]:
             "credit_ledger": "POST /waba/payments/send-to-bills-group/ (renders Credit Ledger PNG and sends to customer's linked bills/credit group)",
         },
     }
+
+    if clean_search:
+        matched_customers: list[dict[str, Any]] = []
+        cust_res = await _client.get("/customers/", params={"search": clean_search, "limit": 10})
+        customers = _extract_list(cust_res)[:10]
+        if customers:
+            link_checks = await asyncio.gather(
+                *(
+                    _client.get(
+                        "/waba/customer-groups/",
+                        params={"customer_id": c.get("id")},
+                    )
+                    for c in customers
+                    if c.get("id") is not None
+                ),
+                return_exceptions=True,
+            )
+            valid_customers = [c for c in customers if c.get("id") is not None]
+            for cust, check in zip(valid_customers, link_checks):
+                if isinstance(check, Exception):
+                    matched_customers.append(
+                        {
+                            "customer_id": cust.get("id"),
+                            "customer_name": cust.get("name"),
+                            "verified": False,
+                            "error": str(check),
+                        }
+                    )
+                else:
+                    cust_links = _extract_list(check)
+                    matched_customers.append(
+                        {
+                            "customer_id": cust.get("id"),
+                            "customer_name": cust.get("name"),
+                            "verified": True,
+                            "is_linked": len(cust_links) > 0,
+                            "linked_groups": [
+                                {
+                                    "link_id": ln.get("id"),
+                                    "waba_group_id": ln.get("waba_group"),
+                                    "waba_group_name": ln.get("waba_group_name"),
+                                    "tag": ln.get("tag"),
+                                    "is_active": ln.get("is_active"),
+                                }
+                                for ln in cust_links
+                            ],
+                        }
+                    )
+        payload["matched_customers"] = matched_customers
+        payload["search"] = clean_search
+        payload["verified"] = True
+    elif has_direct_filter:
+        payload["customer_group_links"] = _unwrap(links_res)
+        payload["filter_applied"] = link_params
+    else:
+        payload["customer_lookup_hint"] = (
+            "Raw customer-group bindings are omitted in overview mode to prevent truncated/partial "
+            "matching. Call get_whatsapp_overview(search='<customer name>'), "
+            "get_whatsapp_overview(customer_id=<id>), get_whatsapp_overview(waba_group_id=<id>), "
+            "or get_whatsapp_overview(tag='<tag>') for exact, verified bindings."
+        )
+
+    return payload
 
 
 @mcp.tool(annotations=WRITE_NON_DESTRUCTIVE)
