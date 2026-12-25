@@ -459,13 +459,7 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
   const primaryStoreId = storeGroups.length > 0 ? storeGroups[0].storeId : null;
 
   const hasMultipleStores = storeGroups.length > 1;
-  const storeWarning = useMemo(() => {
-    if (storeGroups.length <= 1) return false;
-    const shopTypes = new Set(storeGroups.map((g) => g.shopType).filter(Boolean));
-    // Allow combining stores of the same shop_type (e.g. Retail Counter 1 + Counter 2).
-    // Only block if shop_type differs (e.g. Retail vs Wholesale).
-    return shopTypes.size > 1;
-  }, [storeGroups]);
+  const storeWarning = false;
 
   const derivedStoreLabel = useMemo(() => {
     if (!storeGroups.length) return null;
@@ -1142,7 +1136,7 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
           <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-blue-600" />
           <div className="space-y-1">
             <div className="font-semibold">
-              Multi-counter return ({storeGroups.map((g) => `${g.storeName}: ${g.barcodes.length}`).join(' · ')}) — allowed
+              Multi-store return ({storeGroups.map((g) => `${g.storeName}: ${g.barcodes.length}`).join(' · ')}) — allowed
             </div>
             <div className="text-blue-800">
               {storeGroups.map((g) => (

@@ -534,12 +534,10 @@ def _replacement_pos_create_body(request):
             seen_pairs.add(key)
             uniq_sources.append(row)
 
-    if len(store_ids) > 1 and len(store_shop_types) > 1:
-        breakdown = ' | '.join(
-            f"{s_name} ({len(bcs)}): {', '.join(bcs[:5])}{'…' if len(bcs) > 5 else ''}"
-            for s_name, bcs in store_barcodes.items()
-        )
-        raise ValueError(f'Original sales mix different shop types ({breakdown}).')
+    if len(store_ids) > 1:
+        # Allow multi-store returns across all stores; anchor the return invoice to the
+        # explicit `store` param if valid, or the majority store among the scanned lines.
+        pass
 
     store_param = request.data.get('store')
     parsed_store_param = None
@@ -554,7 +552,6 @@ def _replacement_pos_create_body(request):
         if parsed_store_param is not None and parsed_store_param != inferred_store_id:
             raise ValueError('store must match the store of all original sale lines.')
     else:
-        # Multiple stores of the same shop_type (e.g. Retail Counter 1 + Counter 2) are allowed.
         if parsed_store_param is not None and parsed_store_param in store_ids:
             inferred_store_id = parsed_store_param
         else:
