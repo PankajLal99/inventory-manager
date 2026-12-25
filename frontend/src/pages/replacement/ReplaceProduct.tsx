@@ -74,7 +74,8 @@ interface ReplacementItem {
 }
 
 const pickAutoReplacementPrice = (product: any): number | null => {
-  const candidates = [product?.selling_price, product?.purchase_price, product?.unit_price]
+  // Never auto-fill purchase/cost price as the customer charge price; let the caller fall back to old sold price.
+  const candidates = [product?.selling_price, product?.unit_price]
     .map((value) => Number(value))
     .filter((value) => Number.isFinite(value) && value > 0);
   return candidates.length > 0 ? candidates[0] : null;
