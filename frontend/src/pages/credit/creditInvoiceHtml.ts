@@ -133,7 +133,21 @@ export function buildCreditInvoiceHtml(input: CreditInvoiceHtmlInput): string {
   const showTotals = input.showTotals !== false;
   const lineOffset = input.lineOffset ?? 0;
   const shopName = input.shop_name?.trim() || CREDIT_SHOP_NAME;
-  const theme = getInvoiceTheme();
+  const baseTheme = getInvoiceTheme();
+  const theme = isReplacement
+    ? {
+        ...baseTheme,
+        primary: '#4338ca',
+        primaryPale: '#eef2ff',
+        primaryBorder: '#c7d2fe',
+        secondary: '#312e81',
+        secondaryMuted: '#312e81',
+        text: '#1e1b4b',
+        textMuted: '#4f46e5',
+        rowAlt: '#f5f7ff',
+        tableHead: '#e0e7ff',
+      }
+    : baseTheme;
   const headerFont = docHeaderFontPx(theme);
   const headerWeight = docHeaderFontWeight(theme);
   const subFont = docSubHeaderFontPx(theme);

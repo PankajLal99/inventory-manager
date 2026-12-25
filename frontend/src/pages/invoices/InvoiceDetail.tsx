@@ -1930,8 +1930,8 @@ export default function InvoiceDetail() {
     lineOffset?: number;
   }) => {
     const T = INV_THEME;
-    const isRepairInvoice = !!inv?.repair;
     const isReplInvoice = !!inv?.is_replacement_return;
+    const isRepairInvoice = !isReplInvoice && !!inv?.repair;
     const printableInvoiceTitle = isRepairInvoice
       ? 'Repair Invoice'
       : isReplInvoice

@@ -433,9 +433,11 @@ def render_pos_invoice_pngs(invoice, *, quantity_only: bool = False) -> list[byt
                 'unit_price': ti_credit,
             })
 
+    is_replacement = bool(getattr(invoice, 'is_replacement_return', False))
     store_name = invoice.store.name if getattr(invoice, 'store', None) else ''
-    is_repair = (hasattr(invoice, 'repair') and invoice.repair is not None) or (
-        str(store_name or '').strip().lower() == 'repair'
+    is_repair = not is_replacement and (
+        (hasattr(invoice, 'repair') and invoice.repair is not None)
+        or (str(store_name or '').strip().lower() == 'repair')
     )
     primary, primary_pale, primary_border = PRIMARY, PRIMARY_PALE, PRIMARY_BORDER
     secondary, text, muted, row_alt, table_head = SECONDARY, TEXT, MUTED, ROW_ALT, TABLE_HEAD
@@ -448,7 +450,6 @@ def render_pos_invoice_pngs(invoice, *, quantity_only: bool = False) -> list[byt
     total_pcs = sum((g['qty'] for g in grouped), Decimal('0'))
     total_amt = Decimal(str(invoice.total or 0))
 
-    is_replacement = bool(getattr(invoice, 'is_replacement_return', False))
     if not quantity_only and not is_repair and (is_replacement or (getattr(invoice, 'invoice_type', None) or '').strip().lower() == 'credit'):
         docs = _render_pos_credit_invoice_docs(
             invoice=invoice,
