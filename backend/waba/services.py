@@ -208,17 +208,79 @@ def sync_mt_group_customers_and_employees() -> dict[str, Any]:
 
 
 def _intraflow_config() -> tuple[str, str]:
+    db_url = ''
+    db_pat = ''
+    try:
+        cfg = WABAConfig.get_manish_traders_config()
+        rules = cfg.rules or {}
+        db_url = str(rules.get('intraflow_api_url') or '').strip()
+        db_pat = str(rules.get('intraflow_pat') or '').strip()
+    except Exception:
+        pass
     url = (
-        os.environ.get('INTRAFLOW_API_URL')
+        db_url
+        or os.environ.get('INTRAFLOW_API_URL')
         or os.environ.get('INTRAFLOW_URL')
         or 'http://127.0.0.1:8000'
     ).rstrip('/')
     token = (
-        os.environ.get('INTRAFLOW_PAT')
+        db_pat
+        or os.environ.get('INTRAFLOW_PAT')
         or os.environ.get('INTRAFLOW_DISPATCH_TOKEN')
         or ''
     ).strip()
     return url, token
+
+
+def verify_intraflow_credentials(base_url: str, pat: str) -> dict[str, Any]:
+    """Verify IntraFlow API reachability and PAT validity via GET /api/v1/whatsapp/sessions."""
+    target_url = (base_url or '').strip().rstrip('/')
+    token = (pat or '').strip()
+    if not target_url or not token:
+        return {
+            'connected': False,
+            'http_status': None,
+            'intraflow_api_url': target_url,
+            'has_pat': bool(token),
+            'error': 'IntraFlow API URL or PAT is not configured.',
+        }
+    req = urllib.request.Request(
+        f'{target_url}/api/v1/whatsapp/sessions',
+        headers={'Accept': 'application/json', 'Authorization': f'Bearer {token}'},
+        method='GET',
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return {
+                'connected': 200 <= resp.status < 300,
+                'http_status': resp.status,
+                'intraflow_api_url': target_url,
+                'has_pat': True,
+                'error': None,
+            }
+    except urllib.error.HTTPError as exc:
+        err_txt = exc.read().decode('utf-8', errors='ignore')[:300]
+        return {
+            'connected': False,
+            'http_status': exc.code,
+            'intraflow_api_url': target_url,
+            'has_pat': True,
+            'error': err_txt or f'HTTP {exc.code}',
+        }
+    except Exception as exc:
+        return {
+            'connected': False,
+            'http_status': None,
+            'intraflow_api_url': target_url,
+            'has_pat': True,
+            'error': str(exc),
+        }
+
+
+def check_intraflow_connection() -> dict[str, Any]:
+    """Check whether the currently configured IntraFlow URL & PAT are valid."""
+    base_url, pat = _intraflow_config()
+    return verify_intraflow_credentials(base_url, pat)
 
 
 def dispatch_to_intraflow(

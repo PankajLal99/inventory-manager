@@ -20,5 +20,6 @@ urlpatterns = [
     path('invoices/<int:invoice_id>/auto-dispatch/', views.pos_invoice_auto_dispatch_view, name='waba-pos-invoice-auto-dispatch'),
     path('payments/send-to-bills-group/', views.payment_send_ledger_to_bills_group_view, name='waba-payment-send-ledger'),
     path('config/', views.waba_config_view, name='waba-config'),
+    path('intraflow-connection/', views.intraflow_connection_view, name='waba-intraflow-connection'),
     path('logs/', views.waba_dispatch_logs_view, name='waba-dispatch-logs'),
 ]

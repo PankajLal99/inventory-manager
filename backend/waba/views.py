@@ -803,6 +803,7 @@ def waba_config_view(request):
     cfg = WABAConfig.get_manish_traders_config()
     if request.method == 'GET':
         merged_rules = {**DEFAULT_MANISH_TRADERS_RULES, **(cfg.rules or {})}
+        merged_rules.pop('intraflow_pat', None)
         merged_rules['routing_tags'] = {
             **DEFAULT_ROUTING_TAGS,
             **(merged_rules.get('routing_tags') or {}),
@@ -824,16 +825,56 @@ def waba_config_view(request):
     if 'is_enabled' in data:
         cfg.is_enabled = bool(data['is_enabled'])
     if 'rules' in data and isinstance(data['rules'], dict):
-        cfg.rules = {**DEFAULT_MANISH_TRADERS_RULES, **(cfg.rules or {}), **data['rules']}
+        incoming_rules = dict(data['rules'])
+        incoming_rules.pop('intraflow_pat', None)
+        cfg.rules = {**DEFAULT_MANISH_TRADERS_RULES, **(cfg.rules or {}), **incoming_rules}
     cfg.save()
+    safe_rules = dict(cfg.rules or {})
+    safe_rules.pop('intraflow_pat', None)
     return Response(
         {
             'tenant_name': cfg.tenant_name,
             'is_enabled': cfg.is_enabled,
-            'rules': cfg.rules,
+            'rules': safe_rules,
             'updated_at': cfg.updated_at,
         }
     )
+
+
+@api_view(['GET', 'POST'])
+@permission_classes([IsAuthenticated])
+def intraflow_connection_view(request):
+    """Check or update the IntraFlow PAT & URL used for WhatsApp dispatch."""
+    from .models import WABAConfig
+    from .services import _intraflow_config, check_intraflow_connection, verify_intraflow_credentials
+
+    if request.method == 'GET':
+        return Response(check_intraflow_connection())
+
+    is_admin = request.user.is_superuser or request.user.groups.filter(name__icontains='Admin').exists()
+    if not is_admin:
+        return Response({'detail': 'Only Admin users can update IntraFlow connection.'}, status=status.HTTP_403_FORBIDDEN)
+
+    data = request.data if isinstance(request.data, dict) else {}
+    new_pat = str(data.get('intraflow_pat') or '').strip()
+    if not new_pat:
+        return Response({'detail': 'intraflow_pat is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    current_url, _ = _intraflow_config()
+    target_url = str(data.get('intraflow_api_url') or '').strip().rstrip('/') or current_url
+    verification = verify_intraflow_credentials(target_url, new_pat)
+    if not verification.get('connected'):
+        return Response(verification, status=status.HTTP_400_BAD_REQUEST)
+
+    cfg = WABAConfig.get_manish_traders_config()
+    rules = dict(cfg.rules or {})
+    rules['intraflow_pat'] = new_pat
+    if data.get('intraflow_api_url'):
+        rules['intraflow_api_url'] = target_url
+    cfg.rules = rules
+    cfg.save()
+
+    return Response({**verification, 'updated_at': cfg.updated_at})
 
 
 @api_view(['GET'])
