@@ -553,16 +553,72 @@ function pagePeriodLabel(rows: NonNullable<CreditLedgerStatementSnapshot['rows']
   return `${from} - ${to}`;
 }
 
+/**
+ * Dynamically pick the starting index in `allRows` for a single latest-page snapshot.
+ * Never shrinks below the paginated last chunk, and expands backward to include every
+ * row from the same calendar day as the latest entry so no entries are split or missed
+ * across a row-count page boundary.
+ */
+export function selectLatestLedgerPageStart(
+  allRows: NonNullable<CreditLedgerStatementSnapshot['rows']>,
+  lastChunkLength: number
+): number {
+  if (!allRows.length) return 0;
+  let startIdx = Math.max(0, allRows.length - lastChunkLength);
+  const latestDay = formatCreditDate(
+    allRows[allRows.length - 1].event_at || allRows[allRows.length - 1].created_at
+  );
+  if (latestDay && latestDay !== '—') {
+    let dayStart = allRows.length - 1;
+    while (dayStart > 0) {
+      const prevDay = formatCreditDate(
+        allRows[dayStart - 1].event_at || allRows[dayStart - 1].created_at
+      );
+      if (prevDay !== latestDay) break;
+      dayStart -= 1;
+    }
+    startIdx = Math.min(startIdx, dayStart);
+  }
+  return startIdx;
+}
+
 /** Build one HTML string per ledger page using the saved/requested split. */
 export function buildCreditLedgerSnapshotPageHtmlList(
   statement: CreditLedgerStatementSnapshot,
   split: LedgerExportSplit = DEFAULT_LEDGER_EXPORT_SPLIT,
-  options?: { includeTime?: boolean }
+  options?: { includeTime?: boolean; onlyLatestPage?: boolean }
 ): string[] {
   const includeTime = options?.includeTime ?? statement.includeTime ?? false;
   const allRows = sortStatementRows(statement);
   const chunks = chunkLedgerRowsForExport(allRows, split);
   const partCount = chunks.length;
+
+  if (options?.onlyLatestPage) {
+    const lastChunk = chunks[chunks.length - 1] || [];
+    const startIdx = selectLatestLedgerPageStart(allRows, lastChunk.length);
+    const latestRows = allRows.slice(startIdx);
+    let pageRows = toSnapRows(latestRows, includeTime);
+    if (startIdx > 0) {
+      const broughtForward = makeBroughtForwardSnapRow(allRows.slice(0, startIdx), includeTime);
+      if (broughtForward) {
+        pageRows = [broughtForward, ...pageRows];
+      }
+    }
+    return [
+      buildCreditLedgerSnapshotHtml(statement, {
+        pageRows,
+        partIndex: partCount,
+        partCount,
+        totalEntries: allRows.length,
+        showSummary: startIdx === 0,
+        showTotals: true,
+        lineStart: startIdx + 1,
+        periodLabel: pagePeriodLabel(latestRows),
+        includeTime,
+      }),
+    ];
+  }
+
   let lineStart = 1;
 
   return chunks.map((chunk, i) => {

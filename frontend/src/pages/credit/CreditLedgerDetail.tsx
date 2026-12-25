@@ -1344,8 +1344,7 @@ export default function CreditLedgerDetail() {
     }
     setSendingLedgerToGroup(true);
     try {
-      // Always render fresh from the currently open, loaded ledger and send only the latest page.
-      pictureBlobsRef.current = [];
+      // Always render fresh from the currently open, loaded ledger as a single dynamic latest page.
       const blobs = await buildCreditLedgerSnapshotBlobs(
         iframe,
         {
@@ -1353,15 +1352,14 @@ export default function CreditLedgerDetail() {
           rows,
           includeTime: showTime,
         },
-        split
+        split,
+        { onlyLatestPage: true }
       );
       if (!blobs.length) {
         toast('Could not create ledger picture', 'error');
         return;
       }
-      pictureBlobsRef.current = blobs;
-      const latestPageBlob = [blobs[blobs.length - 1]];
-      const res = await wabaApi.uploadCreditLedgerPhoto(Number(targetCustomerId), latestPageBlob, { force: true });
+      const res = await wabaApi.uploadCreditLedgerPhoto(Number(targetCustomerId), [blobs[0]], { force: true });
       const dispatched = Number(res.data?.dispatched_count || 0);
       if (dispatched === 0) {
         toast('No active WhatsApp group linked to this customer for ledger/invoices.', 'info');

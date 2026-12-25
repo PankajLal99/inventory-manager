@@ -270,4 +270,65 @@ describe('buildCreditLedgerSnapshotPageHtmlList', () => {
     // id 2 (Dr Sales 4440): 231313 + 4440 = 235753.00 Dr
     expect(pages[0]).toContain('2,35,753.00 Dr')
   })
+
+  it('includes all same-day entries on onlyLatestPage across a row-count page break', () => {
+    const rows = [
+      ...Array.from({ length: 12 }, (_, i) => ({
+        id: i + 1,
+        created_at: `2026-12-22T${String(9 + Math.floor(i / 2)).padStart(2, '0')}:${i % 2 === 0 ? '00' : '30'}:00Z`,
+        event_at: `2026-12-22T${String(9 + Math.floor(i / 2)).padStart(2, '0')}:${i % 2 === 0 ? '00' : '30'}:00Z`,
+        particulars: `Prev ${i + 1}`,
+        debit: '100',
+        credit: '0',
+      })),
+      {
+        id: 13,
+        created_at: '2026-12-25T08:31:00Z',
+        event_at: '2026-12-25T08:31:00Z',
+        particulars: 'Cr Return 5390',
+        debit: '0',
+        credit: '5390',
+      },
+      {
+        id: 14,
+        created_at: '2026-12-25T08:38:00Z',
+        event_at: '2026-12-25T08:38:00Z',
+        particulars: 'Cr Return 1660',
+        debit: '0',
+        credit: '1660',
+      },
+      {
+        id: 15,
+        created_at: '2026-12-25T10:20:00Z',
+        event_at: '2026-12-25T10:20:00Z',
+        particulars: 'Cr Void Sale (POS)',
+        debit: '0',
+        credit: '1560',
+      },
+      {
+        id: 16,
+        created_at: '2026-12-25T10:33:00Z',
+        event_at: '2026-12-25T10:33:00Z',
+        particulars: 'Dr Sales (POS)',
+        debit: '24300',
+        credit: '0',
+      },
+    ]
+
+    const pages = buildCreditLedgerSnapshotPageHtmlList(
+      { customer: { name: 'CHOTA SHUBHAM' }, opening_balance: '0', opening_side: 'Dr', rows },
+      { useRows: true, useDays: false, rowsPerPage: 15, daysPerPage: 15 },
+      { onlyLatestPage: true }
+    )
+    expect(pages).toHaveLength(1)
+    expect(pages[0]).toContain('Lines 13–16')
+    expect(pages[0]).toContain('Balance Carried Forward')
+    expect(pages[0]).toContain('Cr Return 5390')
+    expect(pages[0]).toContain('Cr Return 1660')
+    expect(pages[0]).toContain('Cr Void Sale (POS)')
+    expect(pages[0]).toContain('1,560.00')
+    expect(pages[0]).toContain('Dr Sales (POS)')
+    expect(pages[0]).toContain('24,300.00')
+    expect(pages[0]).not.toContain('Prev 12')
+  })
 })

@@ -257,9 +257,10 @@ export async function copyCreditDocumentImageToClipboard(
 export async function buildCreditLedgerSnapshotBlobs(
   iframe: HTMLIFrameElement,
   statement: CreditLedgerStatementSnapshot,
-  split: LedgerExportSplit = loadLedgerExportSplit()
+  split: LedgerExportSplit = loadLedgerExportSplit(),
+  options?: { includeTime?: boolean; onlyLatestPage?: boolean }
 ): Promise<Blob[]> {
-  const pages = buildCreditLedgerSnapshotPageHtmlList(statement, split);
+  const pages = buildCreditLedgerSnapshotPageHtmlList(statement, split, options);
   const blobs: Blob[] = [];
   for (let i = 0; i < pages.length; i++) {
     const blob = await renderSnapshotHtmlToBlob(iframe, pages[i]);
