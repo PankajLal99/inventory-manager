@@ -81,6 +81,7 @@ def _serialize_lookup_line(inv_item):
         'original_purchase_cost': str(Decimal(str(orig_cost)).quantize(Decimal('0.01'))) if orig_cost is not None else None,
         'store_id': invoice.store_id,
         'store_name': invoice.store.name if invoice.store_id else None,
+        'store_shop_type': invoice.store.shop_type if invoice.store_id else None,
         'customer_id': invoice.customer_id,
         'customer_name': invoice.customer.name if invoice.customer_id else None,
         'product_id': product.id if product else None,
@@ -497,6 +498,9 @@ def _replacement_pos_create_body(request):
         raise ValueError(f'Original line(s) not found: {missing}')
 
     store_ids = set()
+    store_counts = {}
+    store_shop_types = set()
+    store_barcodes = {}
     source_summaries = []
     customer_ids_seen = set()
     for oid in line_ids_requested:
@@ -505,6 +509,12 @@ def _replacement_pos_create_body(request):
         if inv.status not in ELIGIBLE_ORIGINAL_INV_STATUSES:
             raise ValueError(f'Original invoice line {oid} is not on a finalized sale.')
         store_ids.add(inv.store_id)
+        store_counts[inv.store_id] = store_counts.get(inv.store_id, 0) + 1
+        if inv.store_id and inv.store:
+            store_shop_types.add(inv.store.shop_type)
+            s_label = inv.store.name or f'Store #{inv.store_id}'
+            bc_label = o_item.sold_barcode_value or (o_item.barcode.barcode if o_item.barcode_id else f'line #{oid}')
+            store_barcodes.setdefault(s_label, []).append(bc_label)
         if inv.customer_id:
             customer_ids_seen.add(inv.customer_id)
         source_summaries.append(
@@ -524,21 +534,35 @@ def _replacement_pos_create_body(request):
             seen_pairs.add(key)
             uniq_sources.append(row)
 
-    if len(store_ids) > 1:
-        raise ValueError('Original sales span multiple stores.')
+    if len(store_ids) > 1 and len(store_shop_types) > 1:
+        breakdown = ' | '.join(
+            f"{s_name} ({len(bcs)}): {', '.join(bcs[:5])}{'…' if len(bcs) > 5 else ''}"
+            for s_name, bcs in store_barcodes.items()
+        )
+        raise ValueError(f'Original sales mix different shop types ({breakdown}).')
 
-    inferred_store_id = next(iter(store_ids))
+    store_param = request.data.get('store')
+    parsed_store_param = None
+    if store_param not in (None, ''):
+        try:
+            parsed_store_param = int(store_param)
+        except (TypeError, ValueError):
+            raise ValueError('store must be an integer.')
+
+    if len(store_ids) == 1:
+        inferred_store_id = next(iter(store_ids))
+        if parsed_store_param is not None and parsed_store_param != inferred_store_id:
+            raise ValueError('store must match the store of all original sale lines.')
+    else:
+        # Multiple stores of the same shop_type (e.g. Retail Counter 1 + Counter 2) are allowed.
+        if parsed_store_param is not None and parsed_store_param in store_ids:
+            inferred_store_id = parsed_store_param
+        else:
+            inferred_store_id = max(store_counts, key=lambda sid: store_counts[sid])
+
     store_obj = Store.objects.filter(pk=inferred_store_id).first()
     if not store_obj:
         raise ValueError('Original store missing.')
-
-    store_param = request.data.get('store')
-    if store_param not in (None, ''):
-        try:
-            if int(store_param) != inferred_store_id:
-                raise ValueError('store must match the store of all original sale lines.')
-        except (TypeError, ValueError):
-            raise ValueError('store must be an integer.')
 
     cust_warning = len(customer_ids_seen) > 1
     customer_override = request.data.get('customer')

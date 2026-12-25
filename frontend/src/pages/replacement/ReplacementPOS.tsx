@@ -45,6 +45,7 @@ type LookupLine = {
   original_purchase_cost?: string | null;
   store_id?: number | null;
   store_name?: string | null;
+  store_shop_type?: string | null;
   customer_id: number | null;
   customer_name: string | null;
   product_name: string | null;
@@ -431,16 +432,46 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
     return ids.size > 1;
   }, [basket]);
 
-  const storeWarning = useMemo(() => {
-    const ids = new Set(basket.map((r) => r.store_id).filter((x) => x != null));
-    return ids.size > 1;
+  const storeGroups = useMemo(() => {
+    const map = new Map<
+      number,
+      { storeId: number; storeName: string; shopType: string | null; barcodes: string[] }
+    >();
+    for (const r of basket) {
+      if (r.store_id == null) continue;
+      const existing = map.get(r.store_id);
+      const bc =
+        r.lookup_input || r.sold_barcode_value || r.barcode_short || r.barcode_full || r.original_invoice_number;
+      if (existing) {
+        existing.barcodes.push(bc);
+      } else {
+        map.set(r.store_id, {
+          storeId: r.store_id,
+          storeName: r.store_name || `Store #${r.store_id}`,
+          shopType: r.store_shop_type || null,
+          barcodes: [bc],
+        });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.barcodes.length - a.barcodes.length);
   }, [basket]);
 
+  const primaryStoreId = storeGroups.length > 0 ? storeGroups[0].storeId : null;
+
+  const hasMultipleStores = storeGroups.length > 1;
+  const storeWarning = useMemo(() => {
+    if (storeGroups.length <= 1) return false;
+    const shopTypes = new Set(storeGroups.map((g) => g.shopType).filter(Boolean));
+    // Allow combining stores of the same shop_type (e.g. Retail Counter 1 + Counter 2).
+    // Only block if shop_type differs (e.g. Retail vs Wholesale).
+    return shopTypes.size > 1;
+  }, [storeGroups]);
+
   const derivedStoreLabel = useMemo(() => {
-    if (!basket.length) return null;
-    const first = basket[0];
-    return first.store_name || (first.store_id != null ? `Store #${first.store_id}` : null);
-  }, [basket]);
+    if (!storeGroups.length) return null;
+    if (storeGroups.length === 1) return storeGroups[0].storeName;
+    return storeGroups.map((g) => g.storeName).join(' + ');
+  }, [storeGroups]);
 
   const allLinesHaveReturnTag = useMemo(
     () => basket.length > 0 && basket.every((r) => isValidReturnTag(r.return_tag)),
@@ -700,7 +731,7 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
       return;
     }
     if (storeWarning) {
-      showToast('All lines must be from the same store. Remove lines from a different sale.', 'error');
+      showToast('Cart mixes different shop types (e.g. Retail & Wholesale). Remove lines from the other shop type.', 'error');
       return;
     }
     if (!basket.length) {
@@ -1089,10 +1120,38 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
       {storeWarning && (
         <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-4 text-red-900 text-sm shadow-sm">
           <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5" />
-          <span>
-            Cart mixes lines from more than one store. You cannot create one return for this combination — remove items until
-            every line is from the same store.
-          </span>
+          <div className="space-y-1">
+            <div>
+              Cart mixes lines from different shop types. Remove items until every line belongs to the same shop type:
+            </div>
+            <div className="flex flex-col gap-1 text-xs">
+              {storeGroups.map((g) => (
+                <div key={g.storeId}>
+                  <strong>{g.storeName}</strong>
+                  {g.shopType ? ` (${g.shopType})` : ''} — {g.barcodes.length} item{g.barcodes.length === 1 ? '' : 's'}:{' '}
+                  <span className="font-mono">{g.barcodes.join(', ')}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {!storeWarning && hasMultipleStores && (
+        <div className="flex items-start gap-2 rounded-xl border border-blue-200 bg-blue-50 p-3.5 text-blue-900 text-xs shadow-sm">
+          <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-blue-600" />
+          <div className="space-y-1">
+            <div className="font-semibold">
+              Multi-counter return ({storeGroups.map((g) => `${g.storeName}: ${g.barcodes.length}`).join(' · ')}) — allowed
+            </div>
+            <div className="text-blue-800">
+              {storeGroups.map((g) => (
+                <div key={g.storeId}>
+                  <strong>{g.storeName}</strong>: <span className="font-mono">{g.barcodes.join(', ')}</span>
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
       )}
 
@@ -1599,6 +1658,20 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                               <span className="inline-flex items-center gap-1 bg-indigo-50 text-indigo-800 border border-indigo-100 px-2 py-0.5 rounded-md">
                                 <span className="text-indigo-500">Buyer</span>
                                 <strong className="font-semibold">{row.customer_name}</strong>
+                              </span>
+                            )}
+                            {row.store_name && (
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border ${
+                                  hasMultipleStores && row.store_id !== primaryStoreId
+                                    ? 'bg-amber-50 text-amber-800 border-amber-200 font-semibold'
+                                    : 'bg-slate-100 text-slate-700 border-slate-200'
+                                }`}
+                              >
+                                <span className={hasMultipleStores && row.store_id !== primaryStoreId ? 'text-amber-600' : 'text-slate-500'}>
+                                  Store
+                                </span>
+                                <strong className="font-semibold">{row.store_name}</strong>
                               </span>
                             )}
                           </div>
