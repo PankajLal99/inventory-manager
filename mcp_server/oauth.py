@@ -6,9 +6,11 @@ import base64
 import hashlib
 import hmac
 import html
+import json
 import os
 import secrets
 import time
+import zlib
 from typing import Any
 from urllib.parse import urlencode
 
@@ -20,8 +22,11 @@ from starlette.routing import Route
 
 from .client import get_api_base_url
 
-_DYNAMIC_CLIENTS: dict[str, dict[str, Any]] = {}
-_AUTH_CODES: dict[str, dict[str, Any]] = {}
+_SUPPORTED_AUTH_METHODS = {"client_secret_post", "client_secret_basic", "none"}
+_DYNAMIC_CLIENT_PREFIX = "dyn2_"
+# Legacy/fallback in-memory map not relied upon across restarts; kept only for
+# single-use replay prevention of authorization codes within a worker.
+_USED_AUTH_CODE_JTIS: dict[str, float] = {}
 
 
 def is_oauth_enabled() -> bool:
@@ -67,12 +72,87 @@ def _allowed_static_redirect(redirect_uri: str) -> bool:
     )
 
 
+def _b64u_encode(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def _b64u_decode(text: str) -> bytes:
+    padding = "=" * (-len(text) % 4)
+    return base64.urlsafe_b64decode((text + padding).encode("ascii"))
+
+
+def _derive_client_secret(client_id: str) -> str:
+    sig = hmac.new(
+        _signing_key().encode("utf-8"),
+        f"oauth-client-secret:{client_id}".encode("utf-8"),
+        hashlib.sha256,
+    ).digest()
+    return _b64u_encode(sig)
+
+
+def _encode_dynamic_client_id(redirect_uris: list[str], auth_method: str) -> str:
+    payload = json.dumps({"r": redirect_uris, "m": auth_method}, separators=(",", ":")).encode("utf-8")
+    compressed = zlib.compress(payload, level=9)
+    body = _b64u_encode(compressed)
+    sig = hmac.new(
+        _signing_key().encode("utf-8"),
+        f"oauth-dyn-client:{body}".encode("utf-8"),
+        hashlib.sha256,
+    ).digest()[:16]
+    return f"{_DYNAMIC_CLIENT_PREFIX}{body}.{_b64u_encode(sig)}"
+
+
+def _decode_dynamic_client(client_id: str) -> dict[str, Any] | None:
+    if not client_id.startswith(_DYNAMIC_CLIENT_PREFIX):
+        return None
+    raw = client_id[len(_DYNAMIC_CLIENT_PREFIX):]
+    if "." not in raw:
+        return None
+    body, sig_b64 = raw.rsplit(".", 1)
+    expected_sig = hmac.new(
+        _signing_key().encode("utf-8"),
+        f"oauth-dyn-client:{body}".encode("utf-8"),
+        hashlib.sha256,
+    ).digest()[:16]
+    if not hmac.compare_digest(sig_b64, _b64u_encode(expected_sig)):
+        return None
+    try:
+        data = json.loads(zlib.decompress(_b64u_decode(body)).decode("utf-8"))
+    except Exception:
+        return None
+    redirect_uris = data.get("r")
+    auth_method = str(data.get("m") or "client_secret_post")
+    if not isinstance(redirect_uris, list) or not redirect_uris:
+        return None
+    if auth_method not in _SUPPORTED_AUTH_METHODS:
+        auth_method = "client_secret_post"
+    secret = "" if auth_method == "none" else _derive_client_secret(client_id)
+    return {
+        "client_id": client_id,
+        "client_secret": secret,
+        "redirect_uris": redirect_uris,
+        "token_endpoint_auth_method": auth_method,
+        "static": False,
+    }
+
+
+def _prune_used_auth_codes(now: float) -> None:
+    expired = [jti for jti, exp in _USED_AUTH_CODE_JTIS.items() if exp < now]
+    for jti in expired:
+        _USED_AUTH_CODE_JTIS.pop(jti, None)
+
+
 def _lookup_client(client_id: str) -> dict[str, Any] | None:
     static_id = os.environ.get("MCP_OAUTH_CLIENT_ID", "").strip()
     static_secret = os.environ.get("MCP_OAUTH_CLIENT_SECRET", "").strip()
     if static_id and hmac.compare_digest(client_id, static_id):
-        return {"client_id": static_id, "client_secret": static_secret, "static": True}
-    return _DYNAMIC_CLIENTS.get(client_id)
+        return {
+            "client_id": static_id,
+            "client_secret": static_secret,
+            "token_endpoint_auth_method": "client_secret_post" if static_secret else "none",
+            "static": True,
+        }
+    return _decode_dynamic_client(client_id)
 
 
 def decode_oauth_bearer(token: str) -> dict[str, Any] | None:
@@ -119,6 +199,39 @@ async def _authenticate_inventory_user(username: str, password: str, api_url: st
     return {"access": access, "refresh": refresh}
 
 
+def _env_int(name: str, default: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return max(60, int(raw))
+    except ValueError:
+        return default
+
+
+async def _refresh_django_tokens(django_refresh: str, api_url: str) -> dict[str, str] | None:
+    if not django_refresh:
+        return None
+    refresh_url = f"{api_url.rstrip('/')}/auth/refresh/"
+    headers = {"Accept": "application/json", "Content-Type": "application/json"}
+    loopback_https = os.environ.get("INVENTORY_LOOPBACK_FORWARDED_HTTPS", "true").strip().lower() == "true"
+    if loopback_https and refresh_url.startswith(("http://127.0.0.1", "http://localhost")):
+        headers["X-Forwarded-Proto"] = "https"
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(refresh_url, json={"refresh": django_refresh}, headers=headers)
+        if resp.status_code == 200:
+            data = resp.json()
+            if data.get("access"):
+                return {
+                    "access": str(data["access"]),
+                    "refresh": str(data.get("refresh") or django_refresh),
+                }
+    except Exception:
+        pass
+    return None
+
+
 def _issue_tokens(
     client_id: str,
     scope: str,
@@ -129,8 +242,8 @@ def _issue_tokens(
     api_url: str,
 ) -> dict[str, Any]:
     now = int(time.time())
-    access_ttl = 3600 * 24
-    refresh_ttl = 3600 * 24 * 30
+    access_ttl = _env_int("MCP_OAUTH_ACCESS_TTL_SECONDS", 3600 * 24 * 4)
+    refresh_ttl = _env_int("MCP_OAUTH_REFRESH_TTL_SECONDS", 3600 * 24 * 30)
     key = _signing_key()
     shared_claims = {
         "sub": username,
@@ -264,27 +377,38 @@ def oauth_routes() -> list[Route]:
         )
 
     async def register_client(request: Request) -> JSONResponse:
-        data = await request.json()
+        try:
+            data = await request.json()
+        except Exception:
+            return JSONResponse({"error": "invalid_client_metadata"}, status_code=400)
+        if not isinstance(data, dict):
+            return JSONResponse({"error": "invalid_client_metadata"}, status_code=400)
         redirect_uris = data.get("redirect_uris") or []
-        if not isinstance(redirect_uris, list) or not redirect_uris:
+        if not isinstance(redirect_uris, list) or not redirect_uris or not all(
+            isinstance(u, str) and u.strip() for u in redirect_uris
+        ):
             return JSONResponse({"error": "invalid_redirect_uri"}, status_code=400)
-        client_id = f"dyn_{secrets.token_urlsafe(16)}"
-        client_secret = secrets.token_urlsafe(24)
-        _DYNAMIC_CLIENTS[client_id] = {
-            "client_id": client_id,
-            "client_secret": client_secret,
-            "redirect_uris": redirect_uris,
-            "static": False,
-        }
-        return JSONResponse(
-            {
-                "client_id": client_id,
-                "client_secret": client_secret,
-                "redirect_uris": redirect_uris,
-                "token_endpoint_auth_method": "client_secret_post",
-            },
-            status_code=201,
+        clean_redirects = [u.strip() for u in redirect_uris]
+
+        requested_method = str(data.get("token_endpoint_auth_method", "client_secret_post")).strip()
+        auth_method = (
+            requested_method
+            if requested_method in _SUPPORTED_AUTH_METHODS
+            else "client_secret_post"
         )
+        client_id = _encode_dynamic_client_id(clean_redirects, auth_method)
+        response_body: dict[str, Any] = {
+            "client_id": client_id,
+            "client_id_issued_at": int(time.time()),
+            "redirect_uris": clean_redirects,
+            "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"],
+            "token_endpoint_auth_method": auth_method,
+        }
+        if auth_method != "none":
+            response_body["client_secret"] = _derive_client_secret(client_id)
+            response_body["client_secret_expires_at"] = 0
+        return JSONResponse(response_body, status_code=201)
 
     async def authorize(request: Request):
         if request.method == "GET":
@@ -341,19 +465,27 @@ def oauth_routes() -> list[Route]:
                 error=str(exc),
             )
 
-        code = secrets.token_urlsafe(24)
-        _AUTH_CODES[code] = {
-            "client_id": client_id,
-            "redirect_uri": redirect_uri,
-            "scope": scope,
-            "code_challenge": code_challenge,
-            "code_challenge_method": code_challenge_method,
-            "username": username,
-            "django_access": tokens["access"],
-            "django_refresh": tokens["refresh"],
-            "api_url": api_url,
-            "exp": time.time() + 300,
-        }
+        now = int(time.time())
+        code = jwt.encode(
+            {
+                "typ": "auth_code",
+                "aud": "inventory-manager-mcp",
+                "jti": secrets.token_urlsafe(16),
+                "client_id": client_id,
+                "redirect_uri": redirect_uri,
+                "scope": scope,
+                "code_challenge": code_challenge,
+                "code_challenge_method": code_challenge_method,
+                "sub": username,
+                "django_access": tokens["access"],
+                "django_refresh": tokens["refresh"],
+                "api_url": api_url,
+                "iat": now,
+                "exp": now + 300,
+            },
+            _signing_key(),
+            algorithm="HS256",
+        )
         sep = "&" if "?" in redirect_uri else "?"
         params = {"code": code}
         if state:
@@ -381,21 +513,39 @@ def oauth_routes() -> list[Route]:
             code = str(form.get("code", "")).strip()
             redirect_uri = str(form.get("redirect_uri", "")).strip()
             code_verifier = str(form.get("code_verifier", "")).strip()
-            record = _AUTH_CODES.pop(code, None)
-            if not record or record["exp"] < time.time():
+            try:
+                record = jwt.decode(
+                    code,
+                    _signing_key(),
+                    algorithms=["HS256"],
+                    audience="inventory-manager-mcp",
+                )
+            except jwt.PyJWTError:
                 return JSONResponse({"error": "invalid_grant"}, status_code=400)
-            if record["client_id"] != client_id or record["redirect_uri"] != redirect_uri:
+            if record.get("typ") != "auth_code":
                 return JSONResponse({"error": "invalid_grant"}, status_code=400)
-            if not _verify_pkce(code_verifier, record["code_challenge"], record["code_challenge_method"]):
+            jti = str(record.get("jti", ""))
+            now = time.time()
+            _prune_used_auth_codes(now)
+            if not jti or jti in _USED_AUTH_CODE_JTIS:
                 return JSONResponse({"error": "invalid_grant"}, status_code=400)
+            if record.get("client_id") != client_id or record.get("redirect_uri") != redirect_uri:
+                return JSONResponse({"error": "invalid_grant"}, status_code=400)
+            if not _verify_pkce(
+                code_verifier,
+                str(record.get("code_challenge", "")),
+                str(record.get("code_challenge_method", "")),
+            ):
+                return JSONResponse({"error": "invalid_grant"}, status_code=400)
+            _USED_AUTH_CODE_JTIS[jti] = float(record.get("exp", now + 300))
             return JSONResponse(
                 _issue_tokens(
                     client_id,
-                    record["scope"],
-                    username=record["username"],
-                    django_access=record["django_access"],
-                    django_refresh=record["django_refresh"],
-                    api_url=record["api_url"],
+                    str(record.get("scope", "mcp:tools")),
+                    username=str(record.get("sub", "")),
+                    django_access=str(record.get("django_access", "")),
+                    django_refresh=str(record.get("django_refresh", "")),
+                    api_url=str(record.get("api_url", get_api_base_url())),
                 )
             )
 
@@ -409,14 +559,21 @@ def oauth_routes() -> list[Route]:
                     return JSONResponse({"error": "invalid_grant"}, status_code=400)
             except jwt.PyJWTError:
                 return JSONResponse({"error": "invalid_grant"}, status_code=400)
+            django_access = str(payload.get("django_access", ""))
+            django_refresh = str(payload.get("django_refresh", ""))
+            api_url = str(payload.get("api_url", get_api_base_url()))
+            refreshed = await _refresh_django_tokens(django_refresh, api_url)
+            if refreshed:
+                django_access = refreshed["access"]
+                django_refresh = refreshed["refresh"]
             return JSONResponse(
                 _issue_tokens(
                     client_id,
                     str(payload.get("scope", "mcp:tools")),
                     username=str(payload.get("sub", "")),
-                    django_access=str(payload.get("django_access", "")),
-                    django_refresh=str(payload.get("django_refresh", "")),
-                    api_url=str(payload.get("api_url", get_api_base_url())),
+                    django_access=django_access,
+                    django_refresh=django_refresh,
+                    api_url=api_url,
                 )
             )
 

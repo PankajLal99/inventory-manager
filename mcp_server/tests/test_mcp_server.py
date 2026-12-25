@@ -368,6 +368,7 @@ class MCPServerHTTPTests(unittest.TestCase):
         }
 
         with patch.dict(os.environ, {"MCP_SERVER_TOKEN": "secret-test-token"}):
+            server.mcp._session_manager = None
             app = server.build_http_app("streamable-http")
             with TestClient(app) as client:
                 health = client.get("/health")
@@ -490,6 +491,166 @@ class MCPServerHTTPTests(unittest.TestCase):
                     )
                 self.assertEqual(call_res.status_code, 200)
                 self.assertEqual(seen_headers.get("Authorization"), "Bearer user-django-jwt")
+
+    def test_dynamic_client_registration_is_stateless_across_restarts(self) -> None:
+        import base64
+        import hashlib
+        from urllib.parse import parse_qs, urlparse
+
+        redirect_uri = "https://chatgpt.com/connector/oauth/TCQxHO-LCABy"
+        verifier = "dynamic-verifier-12345678901234567890"
+        challenge = base64.urlsafe_b64encode(
+            hashlib.sha256(verifier.encode("ascii")).digest()
+        ).rstrip(b"=").decode("ascii")
+        env = {
+            "MCP_OAUTH_ENABLED": "true",
+            "MCP_OAUTH_SIGNING_KEY": "persistent-signing-key-for-test",
+        }
+
+        with patch.dict(os.environ, env, clear=False):
+            server.mcp._session_manager = None
+            app1 = server.build_http_app("streamable-http")
+            with TestClient(app1) as client1:
+                reg = client1.post(
+                    "/oauth/register",
+                    json={
+                        "redirect_uris": [redirect_uri],
+                        "token_endpoint_auth_method": "client_secret_post",
+                    },
+                )
+                self.assertEqual(reg.status_code, 201)
+                reg_data = reg.json()
+                client_id = reg_data["client_id"]
+                client_secret = reg_data["client_secret"]
+                self.assertTrue(client_id.startswith("dyn2_"))
+                self.assertEqual(reg_data["token_endpoint_auth_method"], "client_secret_post")
+
+            # Build a completely new app instance (simulates container restart / second worker)
+            server.mcp._session_manager = None
+            app2 = server.build_http_app("streamable-http")
+            with TestClient(app2) as client2:
+                tampered = client2.get(
+                    "/oauth/authorize",
+                    params={
+                        "client_id": f"{client_id}x",
+                        "redirect_uri": redirect_uri,
+                        "response_type": "code",
+                    },
+                )
+                self.assertEqual(tampered.status_code, 400)
+                self.assertEqual(tampered.json()["error"], "invalid_client")
+
+                get_auth = client2.get(
+                    "/oauth/authorize",
+                    params={
+                        "client_id": client_id,
+                        "redirect_uri": redirect_uri,
+                        "response_type": "code",
+                        "scope": "mcp:tools",
+                        "code_challenge": challenge,
+                        "code_challenge_method": "S256",
+                        "state": "oauth_s_test",
+                    },
+                )
+                self.assertEqual(get_auth.status_code, 200)
+                self.assertIn("Sign in to Inventory Manager", get_auth.text)
+
+                with patch(
+                    "mcp_server.oauth._authenticate_inventory_user",
+                    new=AsyncMock(return_value={"access": "dj-access", "refresh": "dj-refresh"}),
+                ):
+                    post_auth = client2.post(
+                        "/oauth/authorize",
+                        data={
+                            "client_id": client_id,
+                            "redirect_uri": redirect_uri,
+                            "state": "oauth_s_test",
+                            "scope": "mcp:tools",
+                            "code_challenge": challenge,
+                            "code_challenge_method": "S256",
+                            "username": "bob",
+                            "password": "secret",
+                        },
+                        follow_redirects=False,
+                    )
+                self.assertEqual(post_auth.status_code, 302)
+                code = parse_qs(urlparse(post_auth.headers["location"]).query)["code"][0]
+
+                tok = client2.post(
+                    "/oauth/token",
+                    data={
+                        "grant_type": "authorization_code",
+                        "code": code,
+                        "redirect_uri": redirect_uri,
+                        "client_id": client_id,
+                        "client_secret": client_secret,
+                        "code_verifier": verifier,
+                    },
+                )
+                self.assertEqual(tok.status_code, 200)
+                tok_data = tok.json()
+                self.assertIn("access_token", tok_data)
+                self.assertEqual(tok_data["expires_in"], 3600 * 24 * 4)
+
+                # Replaying the same code must fail
+                replay = client2.post(
+                    "/oauth/token",
+                    data={
+                        "grant_type": "authorization_code",
+                        "code": code,
+                        "redirect_uri": redirect_uri,
+                        "client_id": client_id,
+                        "client_secret": client_secret,
+                        "code_verifier": verifier,
+                    },
+                )
+                self.assertEqual(replay.status_code, 400)
+                self.assertEqual(replay.json()["error"], "invalid_grant")
+
+            # Also test public PKCE client (token_endpoint_auth_method="none")
+            server.mcp._session_manager = None
+            app3 = server.build_http_app("streamable-http")
+            with TestClient(app3) as client3:
+                pub_reg = client3.post(
+                    "/oauth/register",
+                    json={
+                        "redirect_uris": [redirect_uri],
+                        "token_endpoint_auth_method": "none",
+                    },
+                )
+                self.assertEqual(pub_reg.status_code, 201)
+                pub_data = pub_reg.json()
+                self.assertNotIn("client_secret", pub_data)
+                with patch(
+                    "mcp_server.oauth._authenticate_inventory_user",
+                    new=AsyncMock(return_value={"access": "dj-access", "refresh": "dj-refresh"}),
+                ):
+                    pub_auth = client3.post(
+                        "/oauth/authorize",
+                        data={
+                            "client_id": pub_data["client_id"],
+                            "redirect_uri": redirect_uri,
+                            "scope": "mcp:tools",
+                            "code_challenge": challenge,
+                            "code_challenge_method": "S256",
+                            "username": "bob",
+                            "password": "secret",
+                        },
+                        follow_redirects=False,
+                    )
+                pub_code = parse_qs(urlparse(pub_auth.headers["location"]).query)["code"][0]
+                pub_tok = client3.post(
+                    "/oauth/token",
+                    data={
+                        "grant_type": "authorization_code",
+                        "code": pub_code,
+                        "redirect_uri": redirect_uri,
+                        "client_id": pub_data["client_id"],
+                        "code_verifier": verifier,
+                    },
+                )
+                self.assertEqual(pub_tok.status_code, 200)
+                self.assertIn("access_token", pub_tok.json())
 
 
 if __name__ == "__main__":
