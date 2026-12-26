@@ -1035,6 +1035,17 @@ def invoice_delivery_report_view(request):
     )
 
     invoice_id_set = {r['id'] for r in rows}
+    customer_id_set = {r['customer_id'] for r in rows if r.get('customer_id')}
+    linked_customer_ids: set[int] = set()
+    if customer_id_set:
+        from .models import CustomerWABAGroup
+        linked_customer_ids = set(
+            CustomerWABAGroup.objects.filter(
+                customer_id__in=customer_id_set,
+                is_active=True,
+                waba_group__is_active=True,
+            ).values_list('customer_id', flat=True)
+        )
     delivery_by_invoice: dict[int, dict] = {}
 
     if invoice_id_set:
@@ -1131,6 +1142,11 @@ def invoice_delivery_report_view(request):
 
         dinfo = delivery_by_invoice.get(r['id'])
         dstatus = dinfo['delivery_status'] if dinfo else 'not_sent'
+
+        has_linked_group = bool(r.get('customer_id') and r['customer_id'] in linked_customer_ids)
+        has_real_dispatch = bool(dinfo and dstatus != 'skipped')
+        if not has_linked_group and not has_real_dispatch:
+            continue
 
         summary_all['total'] += 1
         summary_all[dstatus] = summary_all.get(dstatus, 0) + 1
