@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -133,6 +133,7 @@ export default function InvoiceDeliveryReport({
   const [statusFilter, setStatusFilter] = useState<'all' | 'sent' | 'not_sent_any' | 'pending' | 'failed' | 'skipped'>('all');
   const [retryingIds, setRetryingIds] = useState<Set<number>>(() => new Set());
   const [retryFeedback, setRetryFeedback] = useState<{ invoiceNumber: string; ok: boolean; text: string } | null>(null);
+  const autoRetriedKeyRef = useRef<string>('');
 
   const handleRetry = async (e: React.MouseEvent, item: DeliveryReportItem) => {
     e.stopPropagation();
@@ -203,6 +204,62 @@ export default function InvoiceDeliveryReport({
   });
 
   const report: DeliveryReportResponse | undefined = data?.data;
+
+  useEffect(() => {
+    if (!report || !Array.isArray(report.results) || report.results.length === 0) return;
+    const loadKey = `${effectiveFrom || ''}|${effectiveTo || ''}|${storeId ?? ''}|${search?.trim() || ''}`;
+    if (autoRetriedKeyRef.current === loadKey) return;
+
+    const retryable = report.results
+      .filter(
+        (item) =>
+          (item.delivery_status === 'failed' || item.delivery_status === 'logged_offline') &&
+          item.attempts < 5
+      )
+      .slice(0, 5);
+    if (retryable.length === 0) return;
+
+    autoRetriedKeyRef.current = loadKey;
+    let cancelled = false;
+
+    (async () => {
+      let retriedCount = 0;
+      for (const item of retryable) {
+        if (cancelled) break;
+        setRetryingIds((prev) => new Set(prev).add(item.id));
+        try {
+          const res = await wabaApi.autoDispatchPosInvoice(item.id, { force: true });
+          const dispatched = Number(res?.data?.dispatched_count ?? 0);
+          if (dispatched > 0 && !res?.data?.skipped) {
+            retriedCount += 1;
+          } else {
+            break;
+          }
+        } catch {
+          break;
+        } finally {
+          setRetryingIds((prev) => {
+            const next = new Set(prev);
+            next.delete(item.id);
+            return next;
+          });
+        }
+      }
+      if (!cancelled && retriedCount > 0) {
+        setRetryFeedback({
+          invoiceNumber: 'Auto-retry',
+          ok: true,
+          text: `Retried ${retriedCount} failed WhatsApp dispatch${retriedCount === 1 ? '' : 'es'}.`,
+        });
+        await queryClient.invalidateQueries({ queryKey: ['waba-invoice-delivery-report'] });
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [report, effectiveFrom, effectiveTo, storeId, search, queryClient]);
+
   if (isError) return null;
   if (!isLoading && (!report || report.summary.total === 0)) return null;
 
