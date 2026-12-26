@@ -750,29 +750,33 @@ def pos_invoice_auto_dispatch_view(request, invoice_id: int):
     if not dry_run:
         from datetime import timedelta
         from django.core.cache import cache
+        from .services import sync_intraflow_delivery_statuses
 
-        if auto_retry:
+        # Always refresh real sent/failed status from IntraFlow before retrying.
+        sync_intraflow_delivery_statuses(max_age_seconds=0)
+
+        existing_logs = list(
+            WABADispatchLog.objects.filter(
+                event_type__in=[WABADispatchLog.EVENT_POS_INVOICE, WABADispatchLog.EVENT_POS_PENDING],
+                dedupe_key__startswith=f'posinv:{invoice.id}:',
+            )
+            .order_by('-created_at')
+            .values('status', 'created_at')
+        )
+        if not existing_logs:
             existing_logs = list(
                 WABADispatchLog.objects.filter(
-                    event_type__in=[WABADispatchLog.EVENT_POS_INVOICE, WABADispatchLog.EVENT_POS_PENDING],
-                )
-                .filter(
-                    dedupe_key__startswith=f'posinv:{invoice.id}:'
+                    event_type=WABADispatchLog.EVENT_POS_PENDING,
+                    dedupe_key__startswith=f'pospending:{invoice.id}:',
                 )
                 .order_by('-created_at')
                 .values('status', 'created_at')
             )
-            if not existing_logs:
-                existing_logs = list(
-                    WABADispatchLog.objects.filter(
-                        event_type=WABADispatchLog.EVENT_POS_PENDING,
-                        dedupe_key__startswith=f'pospending:{invoice.id}:',
-                    )
-                    .order_by('-created_at')
-                    .values('status', 'created_at')
-                )
-            if any(str(l.get('status') or '').lower() in _WA_SENT_STATUSES for l in existing_logs):
-                return Response({'invoice_id': invoice.id, 'dispatched_count': 0, 'skipped': 'already_sent'})
+
+        if any(str(l.get('status') or '').lower() in _WA_SENT_STATUSES for l in existing_logs):
+            return Response({'invoice_id': invoice.id, 'dispatched_count': 0, 'skipped': 'already_sent'})
+
+        if auto_retry:
             if any(str(l.get('status') or '').lower() in {'queued', 'queued_intraflow'} for l in existing_logs):
                 return Response({'invoice_id': invoice.id, 'dispatched_count': 0, 'skipped': 'already_queued'})
             if existing_logs and existing_logs[0].get('created_at'):

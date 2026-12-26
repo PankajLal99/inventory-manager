@@ -1151,11 +1151,13 @@ def sync_intraflow_delivery_statuses(max_age_seconds: int = 10) -> dict[str, int
         return stats
 
     since = timezone.now() - timedelta(hours=48)
+        # Include waba_group__name so invite-link recipients can match by group_name too
     local_logs = list(
         WABADispatchLog.objects.filter(
             event_type__in=[WABADispatchLog.EVENT_POS_INVOICE, WABADispatchLog.EVENT_POS_PENDING],
             created_at__gte=since,
         )
+        .select_related('waba_group')
         .exclude(recipient='')
         .order_by('-created_at', '-id')
     )
@@ -1179,18 +1181,22 @@ def sync_intraflow_delivery_statuses(max_age_seconds: int = 10) -> dict[str, int
             continue
 
         cphone = str(item.get('customer_phone') or '').strip()
-        if not cphone:
+        gname = str(item.get('group_name') or '').strip().lower()
+        if not cphone and not gname:
             continue
         stats['checked'] += 1
 
-        # Match closest local log for same event_type and recipient prefix within 90s
+        # Match closest local log for same event_type within 90s by recipient prefix OR group_name
         best_log = None
         best_delta = 91.0
         for lr in local_logs:
             if lr.event_type != ev:
                 continue
             recip = str(lr.recipient or '').strip()
-            if not (recip == cphone or recip.startswith(cphone) or cphone.startswith(recip)):
+            local_gname = str(lr.waba_group.name if lr.waba_group_id and lr.waba_group else '').strip().lower()
+            phone_match = bool(cphone and recip and (recip == cphone or recip.startswith(cphone) or cphone.startswith(recip)))
+            name_match = bool(gname and local_gname and local_gname == gname)
+            if not (phone_match or name_match):
                 continue
             delta = abs((lr.created_at - dt).total_seconds())
             if delta < best_delta:
