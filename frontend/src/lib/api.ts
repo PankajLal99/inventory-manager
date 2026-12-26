@@ -636,7 +636,7 @@ export const wabaApi = {
   uploadPosInvoicePhoto: (invoiceId: number, pages: Blob[], opts: { force?: boolean; dryRun?: boolean } = {}) =>
     uploadWabaPhotoPages(`/waba/invoices/${invoiceId}/photo/`, pages, opts),
   /** Server-render and auto-dispatch a POS/Repair invoice (credit -> credit_invoice/mt_group, pending -> mt_group). */
-  autoDispatchPosInvoice: (invoiceId: number, opts: { force?: boolean; dryRun?: boolean } = {}) =>
+  autoDispatchPosInvoice: (invoiceId: number, opts: { force?: boolean; dryRun?: boolean; auto_retry?: boolean } = {}) =>
     api.post(`/waba/invoices/${invoiceId}/auto-dispatch/`, opts),
   /** Render customer Credit Ledger PNG(s) and send to bills group with Summary + Last 5 Transactions caption. */
   sendPaymentLedgerToBillsGroup: (customerId: number) =>

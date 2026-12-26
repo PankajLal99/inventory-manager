@@ -228,10 +228,17 @@ export default function InvoiceDeliveryReport({
         if (cancelled) break;
         setRetryingIds((prev) => new Set(prev).add(item.id));
         try {
-          const res = await wabaApi.autoDispatchPosInvoice(item.id, { force: true });
+          const res = await wabaApi.autoDispatchPosInvoice(item.id, { force: true, auto_retry: true });
           const dispatched = Number(res?.data?.dispatched_count ?? 0);
           if (dispatched > 0 && !res?.data?.skipped) {
             retriedCount += 1;
+          } else if (
+            res?.data?.skipped &&
+            ['already_sent', 'already_queued', 'auto_retry_cooldown', 'auto_retry_in_flight'].includes(
+              String(res.data.skipped)
+            )
+          ) {
+            continue;
           } else {
             break;
           }

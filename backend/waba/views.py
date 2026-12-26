@@ -741,9 +741,48 @@ def pos_invoice_auto_dispatch_view(request, invoice_id: int):
     data = request.data if isinstance(request.data, dict) else {}
     dry_run = bool(data.get('dry_run', False))
     force = bool(data.get('force', False))
+    auto_retry = bool(data.get('auto_retry', False))
     cfg = WABAConfig.get_manish_traders_config()
     if not cfg.is_enabled:
         return Response({'invoice_id': invoice.id, 'dispatched_count': 0, 'skipped': 'waba_disabled'})
+
+    # Prevent duplicate sends from multi-refresh, multiple open tabs, or rapid double-clicks.
+    if not dry_run:
+        from datetime import timedelta
+        from django.core.cache import cache
+
+        if auto_retry:
+            existing_logs = list(
+                WABADispatchLog.objects.filter(
+                    event_type__in=[WABADispatchLog.EVENT_POS_INVOICE, WABADispatchLog.EVENT_POS_PENDING],
+                )
+                .filter(
+                    dedupe_key__startswith=f'posinv:{invoice.id}:'
+                )
+                .order_by('-created_at')
+                .values('status', 'created_at')
+            )
+            if not existing_logs:
+                existing_logs = list(
+                    WABADispatchLog.objects.filter(
+                        event_type=WABADispatchLog.EVENT_POS_PENDING,
+                        dedupe_key__startswith=f'pospending:{invoice.id}:',
+                    )
+                    .order_by('-created_at')
+                    .values('status', 'created_at')
+                )
+            if any(str(l.get('status') or '').lower() in _WA_SENT_STATUSES for l in existing_logs):
+                return Response({'invoice_id': invoice.id, 'dispatched_count': 0, 'skipped': 'already_sent'})
+            if any(str(l.get('status') or '').lower() in {'queued', 'queued_intraflow'} for l in existing_logs):
+                return Response({'invoice_id': invoice.id, 'dispatched_count': 0, 'skipped': 'already_queued'})
+            if existing_logs and existing_logs[0].get('created_at'):
+                if (timezone.now() - existing_logs[0]['created_at']) < timedelta(minutes=5):
+                    return Response({'invoice_id': invoice.id, 'dispatched_count': 0, 'skipped': 'auto_retry_cooldown'})
+            if not cache.add(f'waba:auto_retry:lock:{invoice.id}', 1, timeout=180):
+                return Response({'invoice_id': invoice.id, 'dispatched_count': 0, 'skipped': 'auto_retry_in_flight'})
+        else:
+            if not cache.add(f'waba:dispatch:lock:{invoice.id}', 1, timeout=15):
+                return Response({'invoice_id': invoice.id, 'dispatched_count': 0, 'skipped': 'dispatch_in_flight'})
     rules = cfg.rules or {}
     allowed_pending_users = {
         str(u).strip().lower()
