@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import {
   CheckCircle2,
@@ -11,6 +11,7 @@ import {
   MessageSquare,
   Loader2,
   MinusCircle,
+  RotateCw,
 } from 'lucide-react';
 import { wabaApi } from '../../lib/api';
 import { formatAppDate, formatNumber } from '../../lib/utils';
@@ -126,9 +127,51 @@ export default function InvoiceDeliveryReport({
   search,
 }: Props) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [expanded, setExpanded] = useState(false);
   const [channelFilter, setChannelFilter] = useState<'all' | DeliveryChannel>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'sent' | 'not_sent_any' | 'pending' | 'failed' | 'skipped'>('all');
+  const [retryingIds, setRetryingIds] = useState<Set<number>>(() => new Set());
+  const [retryFeedback, setRetryFeedback] = useState<{ invoiceNumber: string; ok: boolean; text: string } | null>(null);
+
+  const handleRetry = async (e: React.MouseEvent, item: DeliveryReportItem) => {
+    e.stopPropagation();
+    if (retryingIds.has(item.id)) return;
+    setRetryFeedback(null);
+    setRetryingIds((prev) => new Set(prev).add(item.id));
+    try {
+      const res = await wabaApi.autoDispatchPosInvoice(item.id, { force: true });
+      const data = res?.data || {};
+      const dispatched = Number(data.dispatched_count ?? 0);
+      setRetryFeedback({
+        invoiceNumber: item.invoice_number,
+        ok: dispatched > 0 && !data.skipped,
+        text: data.skipped
+          ? `Skipped (${String(data.skipped)})`
+          : dispatched > 0
+            ? `Retried (${dispatched} dispatch${dispatched === 1 ? '' : 'es'})`
+            : 'No dispatch sent (check group mapping)',
+      });
+      await queryClient.invalidateQueries({ queryKey: ['waba-invoice-delivery-report'] });
+    } catch (err: any) {
+      const msg =
+        err?.response?.data?.error ||
+        err?.response?.data?.detail ||
+        err?.message ||
+        'Retry failed';
+      setRetryFeedback({
+        invoiceNumber: item.invoice_number,
+        ok: false,
+        text: String(msg),
+      });
+    } finally {
+      setRetryingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(item.id);
+        return next;
+      });
+    }
+  };
 
   const handleSummaryBadgeClick = (
     e: React.MouseEvent,
@@ -394,6 +437,26 @@ export default function InvoiceDeliveryReport({
           </div>
 
           {/* Detail table */}
+          {retryFeedback && (
+            <div
+              className={`rounded-lg border px-3 py-2 text-xs flex items-center justify-between gap-2 ${
+                retryFeedback.ok
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-amber-50 border-amber-200 text-amber-800'
+              }`}
+            >
+              <span>
+                <span className="font-mono font-semibold">{retryFeedback.invoiceNumber}</span>: {retryFeedback.text}
+              </span>
+              <button
+                type="button"
+                onClick={() => setRetryFeedback(null)}
+                className="text-[11px] font-semibold underline shrink-0"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
           <div className="max-h-96 overflow-auto rounded-lg border border-gray-200 bg-white">
             {filteredItems.length === 0 ? (
               <div className="px-4 py-6 text-center text-xs text-gray-500">
@@ -410,6 +473,7 @@ export default function InvoiceDeliveryReport({
                     <th className="text-right font-semibold px-3 py-2">Amount</th>
                     <th className="text-left font-semibold px-3 py-2">WA Status</th>
                     <th className="text-left font-semibold px-3 py-2">Group / Details</th>
+                    <th className="text-right font-semibold px-3 py-2">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
@@ -460,6 +524,21 @@ export default function InvoiceDeliveryReport({
                             <span className="text-amber-800" title={item.reason}>{item.reason}</span>
                           ) : (
                             <span className="text-gray-400">—</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 text-right whitespace-nowrap">
+                          {item.delivery_status !== 'sent' ? (
+                            <button
+                              type="button"
+                              disabled={retryingIds.has(item.id)}
+                              onClick={(e) => handleRetry(e, item)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-blue-200 bg-white text-blue-700 hover:bg-blue-50 disabled:opacity-50 disabled:cursor-not-allowed text-[11px] font-semibold transition-colors"
+                            >
+                              <RotateCw className={`h-3 w-3 ${retryingIds.has(item.id) ? 'animate-spin' : ''}`} />
+                              {retryingIds.has(item.id) ? 'Sending...' : 'Retry'}
+                            </button>
+                          ) : (
+                            <span className="text-gray-300">—</span>
                           )}
                         </td>
                       </tr>
