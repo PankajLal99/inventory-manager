@@ -776,16 +776,25 @@ def pos_invoice_auto_dispatch_view(request, invoice_id: int):
         if any(str(l.get('status') or '').lower() in _WA_SENT_STATUSES for l in existing_logs):
             return Response({'invoice_id': invoice.id, 'dispatched_count': 0, 'skipped': 'already_sent'})
 
+        if any(str(l.get('status') or '').lower() in {'queued', 'queued_intraflow'} for l in existing_logs):
+            return Response({'invoice_id': invoice.id, 'dispatched_count': 0, 'skipped': 'already_queued'})
+
         if auto_retry:
-            if any(str(l.get('status') or '').lower() in {'queued', 'queued_intraflow'} for l in existing_logs):
-                return Response({'invoice_id': invoice.id, 'dispatched_count': 0, 'skipped': 'already_queued'})
+            # Never allow auto-retry to bypass deduplication.
+            force = False
             if existing_logs and existing_logs[0].get('created_at'):
-                if (timezone.now() - existing_logs[0]['created_at']) < timedelta(minutes=5):
+                if (timezone.now() - existing_logs[0]['created_at']) < timedelta(minutes=15):
                     return Response({'invoice_id': invoice.id, 'dispatched_count': 0, 'skipped': 'auto_retry_cooldown'})
             if not cache.add(f'waba:auto_retry:lock:{invoice.id}', 1, timeout=180):
                 return Response({'invoice_id': invoice.id, 'dispatched_count': 0, 'skipped': 'auto_retry_in_flight'})
+            # Global burst guard: at most 1 auto-retry per 60s across all invoices & tabs.
+            if not cache.add('waba:auto_retry:global_lock', invoice.id, timeout=60):
+                return Response({'invoice_id': invoice.id, 'dispatched_count': 0, 'skipped': 'auto_retry_global_cooldown'})
         else:
-            if not cache.add(f'waba:dispatch:lock:{invoice.id}', 1, timeout=15):
+            if existing_logs and existing_logs[0].get('created_at'):
+                if (timezone.now() - existing_logs[0]['created_at']) < timedelta(seconds=30):
+                    return Response({'invoice_id': invoice.id, 'dispatched_count': 0, 'skipped': 'manual_retry_cooldown'})
+            if not cache.add(f'waba:dispatch:lock:{invoice.id}', 1, timeout=60):
                 return Response({'invoice_id': invoice.id, 'dispatched_count': 0, 'skipped': 'dispatch_in_flight'})
     rules = cfg.rules or {}
     allowed_pending_users = {

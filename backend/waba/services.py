@@ -376,7 +376,9 @@ def dispatch_to_intraflow(
         with urllib.request.urlopen(req, timeout=45) as resp:
             resp_body = json.loads(resp.read().decode('utf-8') or '{}')
             inner = resp_body.get('provider_response') if isinstance(resp_body.get('provider_response'), dict) else {}
-            if inner.get('queued') is False or inner.get('openwa_note'):
+            if resp_body.get('status') == 'duplicate_blocked':
+                log_row.status = 'skipped'
+            elif inner.get('queued') is False or inner.get('openwa_note'):
                 note_str = str(inner.get('openwa_note') or '')
                 log_row.status = 'skipped' if ('not in group' in note_str or 'not an admin' in note_str) else 'failed'
             else:

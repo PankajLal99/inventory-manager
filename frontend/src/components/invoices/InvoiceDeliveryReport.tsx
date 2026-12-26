@@ -216,7 +216,7 @@ export default function InvoiceDeliveryReport({
           (item.delivery_status === 'failed' || item.delivery_status === 'logged_offline') &&
           item.attempts < 5
       )
-      .slice(0, 5);
+      .slice(0, 1);
     if (retryable.length === 0) return;
 
     autoRetriedKeyRef.current = loadKey;
@@ -228,13 +228,13 @@ export default function InvoiceDeliveryReport({
         if (cancelled) break;
         setRetryingIds((prev) => new Set(prev).add(item.id));
         try {
-          const res = await wabaApi.autoDispatchPosInvoice(item.id, { force: true, auto_retry: true });
+          const res = await wabaApi.autoDispatchPosInvoice(item.id, { auto_retry: true });
           const dispatched = Number(res?.data?.dispatched_count ?? 0);
           if (dispatched > 0 && !res?.data?.skipped) {
             retriedCount += 1;
           } else if (
             res?.data?.skipped &&
-            ['already_sent', 'already_queued', 'auto_retry_cooldown', 'auto_retry_in_flight'].includes(
+            ['already_sent', 'already_queued', 'auto_retry_cooldown', 'auto_retry_in_flight', 'auto_retry_global_cooldown', 'manual_retry_cooldown'].includes(
               String(res.data.skipped)
             )
           ) {
