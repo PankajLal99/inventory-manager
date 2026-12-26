@@ -1113,3 +1113,120 @@ def notify_salary_group_payment(
             )
         )
     return logs
+
+
+def sync_intraflow_delivery_statuses(max_age_seconds: int = 10) -> dict[str, int]:
+    """Pull recent dispatch outcomes from IntraFlow and update local WABADispatchLog rows.
+
+    Matches IntraFlow `GET /api/v1/analytics/delivery-report` items to local
+    `WABADispatchLog` rows by recipient prefix (`customer_phone`) and closest timestamp.
+    """
+    from datetime import datetime, timedelta, timezone as dt_timezone
+    from django.core.cache import cache
+
+    stats = {'checked': 0, 'updated': 0}
+    cache_key = 'waba:intraflow_delivery_sync:ts'
+    if max_age_seconds > 0 and cache.get(cache_key):
+        return stats
+
+    base_url, pat = _intraflow_config()
+    if not base_url or not pat:
+        return stats
+
+    url = f'{base_url}/api/v1/analytics/delivery-report'
+    headers = {'Accept': 'application/json', 'Authorization': f'Bearer {pat}'}
+    req = urllib.request.Request(url, headers=headers, method='GET')
+    try:
+        with urllib.request.urlopen(req, timeout=4) as resp:
+            payload = json.loads(resp.read().decode('utf-8') or '{}')
+    except Exception as exc:
+        logger.warning('IntraFlow delivery-report sync failed: %s', exc)
+        return stats
+
+    if max_age_seconds > 0:
+        cache.set(cache_key, 1, timeout=max_age_seconds)
+
+    recent = payload.get('recent') if isinstance(payload, dict) else None
+    if not isinstance(recent, list) or not recent:
+        return stats
+
+    since = timezone.now() - timedelta(hours=48)
+    local_logs = list(
+        WABADispatchLog.objects.filter(
+            event_type__in=[WABADispatchLog.EVENT_POS_INVOICE, WABADispatchLog.EVENT_POS_PENDING],
+            created_at__gte=since,
+        )
+        .exclude(recipient='')
+        .order_by('-created_at', '-id')
+    )
+    if not local_logs:
+        return stats
+
+    for item in recent:
+        if not isinstance(item, dict):
+            continue
+        ev = str(item.get('event_type') or '').strip()
+        if ev not in {WABADispatchLog.EVENT_POS_INVOICE, WABADispatchLog.EVENT_POS_PENDING}:
+            continue
+        raw_ts = str(item.get('created_at') or '').strip()
+        if not raw_ts:
+            continue
+        try:
+            dt = datetime.fromisoformat(raw_ts.replace('Z', '+00:00'))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=dt_timezone.utc)
+        except ValueError:
+            continue
+
+        cphone = str(item.get('customer_phone') or '').strip()
+        if not cphone:
+            continue
+        stats['checked'] += 1
+
+        # Match closest local log for same event_type and recipient prefix within 90s
+        best_log = None
+        best_delta = 91.0
+        for lr in local_logs:
+            if lr.event_type != ev:
+                continue
+            recip = str(lr.recipient or '').strip()
+            if not (recip == cphone or recip.startswith(cphone) or cphone.startswith(recip)):
+                continue
+            delta = abs((lr.created_at - dt).total_seconds())
+            if delta < best_delta:
+                best_delta = delta
+                best_log = lr
+
+        if best_log is None:
+            continue
+
+        raw_status = str(item.get('status') or '').strip().lower()
+        note = str(item.get('note') or '').strip()
+        msg_id = str(item.get('id') or '').strip()
+
+        if raw_status == 'failed':
+            target_status = 'failed'
+        elif raw_status == 'skipped':
+            target_status = 'skipped'
+        elif raw_status in {'sent', 'delivered', 'read'} or (raw_status == 'queued' and not note):
+            target_status = 'sent'
+        else:
+            continue
+
+        pr = dict(best_log.provider_response) if isinstance(best_log.provider_response, dict) else {}
+        changed = False
+        if best_log.status != target_status:
+            best_log.status = target_status
+            changed = True
+        if note and pr.get('openwa_note') != note:
+            pr['openwa_note'] = note
+            changed = True
+        if msg_id and pr.get('intraflow_message_id') != msg_id:
+            pr['intraflow_message_id'] = msg_id
+            changed = True
+        if changed:
+            best_log.provider_response = pr
+            best_log.save(update_fields=['status', 'provider_response'])
+            stats['updated'] += 1
+
+    return stats

@@ -1035,6 +1035,9 @@ def invoice_delivery_report_view(request):
     )
 
     invoice_id_set = {r['id'] for r in rows}
+    if invoice_id_set:
+        from .services import sync_intraflow_delivery_statuses
+        sync_intraflow_delivery_statuses(max_age_seconds=10)
     customer_id_set = {r['customer_id'] for r in rows if r.get('customer_id')}
     linked_customer_ids: set[int] = set()
     if customer_id_set:
