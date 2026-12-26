@@ -1209,6 +1209,18 @@ def invoice_delivery_report_view(request):
             elif dstatus != status_filter:
                 continue
 
+        reason_text = dinfo['reason'] if dinfo else ''
+        if not dinfo and dstatus == 'not_sent':
+            total_val = Decimal(str(r.get('total') or 0))
+            if inv_type in {'cash', 'upi', 'mixed'}:
+                reason_text = f'Outside rule: {inv_type.upper()} sale (only credit invoices auto-send)'
+            elif inv_type == 'pending' and total_val <= Decimal('0'):
+                reason_text = 'Outside rule: ₹0 pending draft'
+            elif inv_type == 'pending' and is_repair:
+                reason_text = 'Outside rule: pending repair draft'
+            elif inv_type == 'pending':
+                reason_text = 'Outside rule: pending invoice not auto-dispatched'
+
         all_items.append(
             {
                 'id': r['id'],
@@ -1225,7 +1237,7 @@ def invoice_delivery_report_view(request):
                 'group_name': dinfo['group_name'] if dinfo else '',
                 'recipient': dinfo['recipient'] if dinfo else '',
                 'sent_at': dinfo['sent_at'] if dinfo else None,
-                'reason': dinfo['reason'] if dinfo else '',
+                'reason': reason_text,
                 'attempts': dinfo['attempts'] if dinfo else 0,
             }
         )
