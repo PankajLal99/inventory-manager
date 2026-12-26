@@ -11,6 +11,7 @@ from difflib import SequenceMatcher
 import asyncio
 import hmac
 import json
+import logging
 import os
 import re
 from typing import Any
@@ -39,6 +40,7 @@ WRITE_NON_DESTRUCTIVE = ToolAnnotations(readOnlyHint=False, destructiveHint=Fals
 WRITE_DESTRUCTIVE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False)
 
 _client = InventoryAPIClient()
+_logger = logging.getLogger("inventory_manager_mcp")
 
 
 def _transport_security() -> TransportSecuritySettings:
@@ -1575,7 +1577,20 @@ def build_http_app(transport: str = "streamable-http") -> Starlette:
                 )
             ctx_token = set_request_auth_context(user_ctx)
             try:
-                return await call_next(request)
+                response = await call_next(request)
+                if response.status_code >= 400:
+                    _logger.warning(
+                        "MCP HTTP %s %s %s | ua=%s proto=%s session=%s accept=%s ct=%s",
+                        response.status_code,
+                        request.method,
+                        path,
+                        request.headers.get("user-agent", "-"),
+                        request.headers.get("mcp-protocol-version", "-"),
+                        bool(request.headers.get("mcp-session-id")),
+                        request.headers.get("accept", "-"),
+                        request.headers.get("content-type", "-"),
+                    )
+                return response
             finally:
                 reset_request_auth_context(ctx_token)
 
