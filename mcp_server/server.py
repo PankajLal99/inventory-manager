@@ -534,77 +534,6 @@ def _describe_waba_link(ln: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _normalize_search_text(text: str) -> str:
-    return re.sub(r"[^a-z0-9\s]+", " ", (text or "").lower()).strip()
-
-
-def _similarity_score(query: str, candidate: str) -> float:
-    q = _normalize_search_text(query)
-    c = _normalize_search_text(candidate)
-    if not q or not c:
-        return 0.0
-    if q == c:
-        return 1.0
-    if q in c:
-        return 0.95
-    if c in q:
-        return 0.9
-    q_tokens = set(q.split())
-    c_tokens = set(c.split())
-    token_overlap = len(q_tokens & c_tokens) / max(1, len(q_tokens))
-    seq_ratio = SequenceMatcher(None, q, c).ratio()
-    best_token_ratio = 0.0
-    if q_tokens and c_tokens:
-        best_token_ratio = sum(
-            max(SequenceMatcher(None, qt, ct).ratio() for ct in c_tokens)
-            for qt in q_tokens
-        ) / len(q_tokens)
-    return round(max(seq_ratio, token_overlap * 0.9, best_token_ratio * 0.92), 3)
-
-
-_WABA_TAG_PURPOSES: dict[str, str] = {
-    "general": "General notifications / manual group link",
-    "attendance_checkin": "Staff attendance check-in / check-out alerts",
-    "stock_update": "Daily stock updates for linked categories & brands",
-    "credit_invoice": "POS / credit invoice bill photos",
-    "payment_reminder": "Payment due reminders & collection alerts",
-    "mt_group": "Manish Traders internal/MT group (attendance, invoices, internal updates)",
-    "salary": "Salary Book / payroll notifications",
-}
-
-
-def _describe_waba_link(ln: dict[str, Any]) -> dict[str, Any]:
-    tag = str(ln.get("tag") or "general").strip()
-    notify_checkin = bool(ln.get("notify_on_checkin"))
-    notify_invoice = bool(ln.get("notify_on_invoice"))
-    notify_reminder = bool(ln.get("notify_on_reminder"))
-    purposes: list[str] = []
-    if tag in _WABA_TAG_PURPOSES:
-        purposes.append(f"{tag}: {_WABA_TAG_PURPOSES[tag]}")
-    elif tag:
-        purposes.append(f"{tag}: custom routing tag")
-    if notify_checkin:
-        purposes.append("notify_on_checkin")
-    if notify_invoice:
-        purposes.append("notify_on_invoice")
-    if notify_reminder:
-        purposes.append("notify_on_reminder")
-    return {
-        "link_id": ln.get("id"),
-        "customer_id": ln.get("customer"),
-        "customer_name": ln.get("customer_name"),
-        "waba_group_id": ln.get("waba_group"),
-        "waba_group_name": ln.get("waba_group_name"),
-        "group_primary_tag": ln.get("group_primary_tag"),
-        "tag": tag,
-        "notify_on_checkin": notify_checkin,
-        "notify_on_invoice": notify_invoice,
-        "notify_on_reminder": notify_reminder,
-        "purposes": purposes,
-        "is_active": bool(ln.get("is_active", True)),
-    }
-
-
 @mcp.tool(annotations=READ_ONLY)
 async def get_whatsapp_overview(
     log_limit: int = 15,
@@ -1656,7 +1585,15 @@ def build_http_app(transport: str = "streamable-http") -> Starlette:
         CORSMiddleware,
         allow_origins=["*"],
         allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "X-API-Key", "Mcp-Session-Id"],
-        expose_headers=["Mcp-Session-Id"],
+        allow_headers=[
+            "Accept",
+            "Authorization",
+            "Content-Type",
+            "Last-Event-ID",
+            "Mcp-Session-Id",
+            "MCP-Protocol-Version",
+            "X-API-Key",
+        ],
+        expose_headers=["Mcp-Session-Id", "MCP-Protocol-Version"],
     )
     return app

@@ -525,6 +525,23 @@ class MCPServerHTTPTests(unittest.TestCase):
                 self.assertEqual(as_meta.status_code, 200)
                 self.assertTrue(as_meta.json()["token_endpoint"].endswith("/oauth/token"))
 
+                as_meta_mcp = client.get("/.well-known/oauth-authorization-server/mcp")
+                self.assertEqual(as_meta_mcp.status_code, 200)
+                self.assertTrue(as_meta_mcp.json()["token_endpoint"].endswith("/oauth/token"))
+
+                oidc_meta_mcp = client.get("/.well-known/openid-configuration/mcp")
+                self.assertEqual(oidc_meta_mcp.status_code, 200)
+
+                preflight = client.options(
+                    "/mcp",
+                    headers={
+                        "Origin": "https://chatgpt.com",
+                        "Access-Control-Request-Method": "POST",
+                        "Access-Control-Request-Headers": "authorization,content-type,mcp-protocol-version,last-event-id",
+                    },
+                )
+                self.assertEqual(preflight.status_code, 200)
+
                 with patch(
                     "mcp_server.oauth._authenticate_inventory_user",
                     new=AsyncMock(return_value={"access": "user-django-jwt", "refresh": "user-django-refresh"}),
