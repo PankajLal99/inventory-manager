@@ -168,7 +168,7 @@ class Command(BaseCommand):
                 if already_sent:
                     continue
                 pages = render_pos_invoice_pngs(inv, quantity_only=True)
-                logs = dispatch_pos_pending_images(inv, pages=pages, dry_run=dry_run, force=False)
+                logs = dispatch_pos_pending_images(inv, pages=pages, dry_run=dry_run, force=False, bypass_rate_cap=True)
                 if logs:
                     pending_sent += 1
 
@@ -202,6 +202,7 @@ class Command(BaseCommand):
                     pages=pages,
                     dry_run=dry_run,
                     force=False,
+                    bypass_rate_cap=True,
                 )
                 if logs:
                     ledger_sent += 1

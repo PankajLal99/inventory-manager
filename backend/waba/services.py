@@ -298,6 +298,7 @@ def dispatch_to_intraflow(
     image_filename: str = '',
     dry_run: bool = False,
     force: bool = False,
+    bypass_rate_cap: bool = False,
 ) -> WABADispatchLog:
     """Send a WhatsApp group message (or PNG image + caption) via IntraFlow and log it."""
     if dedupe_key and not force and not dry_run:
@@ -358,6 +359,8 @@ def dispatch_to_intraflow(
     if image_png_bytes:
         payload['image_base64'] = base64.b64encode(image_png_bytes).decode('ascii')
         payload['image_filename'] = image_filename or 'credit-invoice.png'
+    if bypass_rate_cap:
+        payload['bypass_rate_cap'] = True
 
     headers = {'Content-Type': 'application/json', 'Accept': 'application/json'}
     if pat:
@@ -849,6 +852,7 @@ def dispatch_credit_ledger_images(
     custom_caption: str | None = None,
     dry_run: bool = False,
     force: bool = True,
+    bypass_rate_cap: bool = False,
 ) -> list[WABADispatchLog]:
     """Send multi-page Credit Ledger PNG snapshots to the customer's linked WABAGroup(s) and log every page."""
     if not pages:
@@ -900,6 +904,7 @@ def dispatch_credit_ledger_images(
                     image_filename=f'credit-ledger-{credit_customer.id}-p{idx}.png',
                     dry_run=dry_run,
                     force=force,
+                    bypass_rate_cap=bypass_rate_cap,
                 )
             )
     return logs
@@ -980,6 +985,7 @@ def dispatch_pos_pending_images(
     waba_group_id: int | None = None,
     dry_run: bool = False,
     force: bool = False,
+    bypass_rate_cap: bool = False,
 ) -> list[WABADispatchLog]:
     """Send quantity-only Pending POS Invoice PNG(s) to the customer's linked `mt_group` WABAGroup(s) (1:1, never global broadcast)."""
     if not pages:
@@ -1019,6 +1025,7 @@ def dispatch_pos_pending_images(
                     image_filename=f'pending-{invoice.invoice_number}-p{idx}.png',
                     dry_run=dry_run,
                     force=force,
+                    bypass_rate_cap=bypass_rate_cap,
                 )
             )
     return logs
