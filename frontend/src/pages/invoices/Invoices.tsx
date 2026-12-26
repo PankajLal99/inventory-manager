@@ -35,6 +35,7 @@ import ErrorState from '../../components/ui/ErrorState';
 import Button from '../../components/ui/Button';
 import Pagination from '../../components/ui/Pagination';
 import { InvoiceCustomerWithTags } from '../../components/invoices/InvoiceTagEditor';
+import InvoiceDeliveryReport from '../../components/invoices/InvoiceDeliveryReport';
 import type { InvoiceTag } from '../../lib/invoiceTags';
 
 interface ExchangeSnapshot {
@@ -1046,6 +1047,15 @@ export default function Invoices() {
           </span>
         </p>
       )}
+
+      {/* WhatsApp Delivery Report (POS + Repair + Replacement) */}
+      <InvoiceDeliveryReport
+        dateFrom={dateFrom}
+        dateTo={dateTo}
+        pageDate={pageDate}
+        storeId={selectedStoreId}
+        search={search}
+      />
 
       {/* Loader when filters are updated (refetching in background) */}
       {isFetching && !isLoading && (

@@ -1,0 +1,403 @@
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useNavigate } from 'react-router-dom';
+import {
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  AlertTriangle,
+  XCircle,
+  Clock,
+  MessageSquare,
+  Loader2,
+  MinusCircle,
+} from 'lucide-react';
+import { wabaApi } from '../../lib/api';
+import { formatAppDate, formatNumber } from '../../lib/utils';
+
+type DeliveryChannel = 'pos' | 'repair' | 'replacement';
+type DeliveryStatus = 'sent' | 'failed' | 'skipped' | 'logged_offline' | 'pending' | 'dry_run' | 'not_sent';
+
+interface DeliveryBucket {
+  total: number;
+  sent: number;
+  not_sent: number;
+  failed: number;
+  skipped: number;
+  pending: number;
+  logged_offline: number;
+  dry_run: number;
+}
+
+interface DeliveryReportItem {
+  id: number;
+  invoice_number: string;
+  created_at: string | null;
+  store_name: string;
+  customer_name: string;
+  invoice_type: string;
+  status: string;
+  total: string;
+  channel: DeliveryChannel;
+  delivery_status: DeliveryStatus;
+  event_type: string | null;
+  group_name: string;
+  recipient: string;
+  sent_at: string | null;
+  reason: string;
+  attempts: number;
+}
+
+interface DeliveryReportResponse {
+  date_from: string | null;
+  date_to: string | null;
+  summary: DeliveryBucket;
+  by_channel: Record<DeliveryChannel, DeliveryBucket>;
+  results: DeliveryReportItem[];
+  count: number;
+}
+
+interface Props {
+  dateFrom?: string;
+  dateTo?: string;
+  pageDate?: string | null;
+  storeId?: number | null;
+  search?: string;
+}
+
+const CHANNEL_META: Record<DeliveryChannel, { label: string; className: string }> = {
+  pos: { label: 'POS', className: 'bg-blue-50 text-blue-700 border-blue-200' },
+  repair: { label: 'Repair', className: 'bg-purple-50 text-purple-700 border-purple-200' },
+  replacement: { label: 'Replacement', className: 'bg-indigo-50 text-indigo-700 border-indigo-200' },
+};
+
+const getStatusBadge = (status: DeliveryStatus) => {
+  switch (status) {
+    case 'sent':
+      return {
+        label: 'Sent',
+        className: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+        Icon: CheckCircle2,
+      };
+    case 'failed':
+      return {
+        label: 'Failed',
+        className: 'bg-red-50 text-red-700 border-red-200',
+        Icon: XCircle,
+      };
+    case 'skipped':
+      return {
+        label: 'Skipped',
+        className: 'bg-amber-50 text-amber-800 border-amber-200',
+        Icon: AlertTriangle,
+      };
+    case 'logged_offline':
+      return {
+        label: 'Offline',
+        className: 'bg-orange-50 text-orange-800 border-orange-200',
+        Icon: AlertTriangle,
+      };
+    case 'pending':
+      return {
+        label: 'Queued',
+        className: 'bg-blue-50 text-blue-700 border-blue-200',
+        Icon: Clock,
+      };
+    case 'dry_run':
+      return {
+        label: 'Dry Run',
+        className: 'bg-gray-100 text-gray-700 border-gray-200',
+        Icon: MinusCircle,
+      };
+    default:
+      return {
+        label: 'Not Sent',
+        className: 'bg-slate-100 text-slate-600 border-slate-200',
+        Icon: MinusCircle,
+      };
+  }
+};
+
+export default function InvoiceDeliveryReport({
+  dateFrom,
+  dateTo,
+  pageDate,
+  storeId,
+  search,
+}: Props) {
+  const navigate = useNavigate();
+  const [expanded, setExpanded] = useState(false);
+  const [channelFilter, setChannelFilter] = useState<'all' | DeliveryChannel>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'sent' | 'not_sent_any' | 'failed' | 'skipped'>('all');
+
+  const effectiveFrom = dateFrom || pageDate || undefined;
+  const effectiveTo = dateTo || pageDate || undefined;
+
+  const { data, isLoading, isError } = useQuery({
+    queryKey: ['waba-invoice-delivery-report', effectiveFrom, effectiveTo, storeId, search],
+    queryFn: () =>
+      wabaApi.invoiceDeliveryReport({
+        date_from: effectiveFrom,
+        date_to: effectiveTo,
+        store: storeId ?? undefined,
+        search: search?.trim() || undefined,
+      }),
+    enabled: Boolean(effectiveFrom || effectiveTo || search?.trim()),
+    staleTime: 30_000,
+  });
+
+  const report: DeliveryReportResponse | undefined = data?.data;
+  if (isError) return null;
+  if (!isLoading && (!report || report.summary.total === 0)) return null;
+
+  const summary = report?.summary;
+  const byChannel = report?.by_channel;
+  const notSentTotal = summary
+    ? summary.not_sent + summary.failed + summary.skipped + summary.logged_offline + summary.dry_run
+    : 0;
+
+  const filteredItems = (report?.results || []).filter((item) => {
+    if (channelFilter !== 'all' && item.channel !== channelFilter) return false;
+    if (statusFilter === 'sent') return item.delivery_status === 'sent';
+    if (statusFilter === 'not_sent_any') return item.delivery_status !== 'sent';
+    if (statusFilter === 'failed') return item.delivery_status === 'failed';
+    if (statusFilter === 'skipped') return item.delivery_status === 'skipped';
+    return true;
+  });
+
+  const dateLabel =
+    effectiveFrom && effectiveTo && effectiveFrom === effectiveTo
+      ? formatAppDate(effectiveFrom, { includeTime: false, empty: '' })
+      : effectiveFrom || effectiveTo
+        ? `${effectiveFrom ? formatAppDate(effectiveFrom, { includeTime: false, empty: '' }) : '...'} – ${effectiveTo ? formatAppDate(effectiveTo, { includeTime: false, empty: '' }) : '...'}`
+        : '';
+
+  return (
+    <div className="rounded-xl border border-gray-200 bg-white shadow-sm overflow-hidden">
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        className="w-full px-4 py-3 flex flex-wrap items-center justify-between gap-3 hover:bg-gray-50 transition-colors text-left"
+      >
+        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+          <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-gray-900">
+            <MessageSquare className="h-4 w-4 text-emerald-600 shrink-0" />
+            WhatsApp Delivery Report
+          </span>
+          {dateLabel && (
+            <span className="text-xs font-medium text-gray-500">({dateLabel})</span>
+          )}
+          {isLoading ? (
+            <Loader2 className="h-4 w-4 animate-spin text-gray-400" />
+          ) : summary ? (
+            <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                <CheckCircle2 className="h-3 w-3" />
+                Sent: {summary.sent}
+              </span>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+                Not Sent: {notSentTotal}
+              </span>
+              {summary.failed > 0 && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-50 text-red-700 border border-red-200">
+                  Failed: {summary.failed}
+                </span>
+              )}
+              {summary.skipped > 0 && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                  Skipped: {summary.skipped}
+                </span>
+              )}
+            </div>
+          ) : null}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {byChannel && (
+            <div className="hidden sm:flex items-center gap-1.5 text-[11px] font-medium">
+              {(['pos', 'repair', 'replacement'] as DeliveryChannel[]).map((ch) => {
+                const b = byChannel[ch];
+                if (!b || b.total === 0) return null;
+                return (
+                  <span
+                    key={ch}
+                    className={`px-2 py-0.5 rounded border ${CHANNEL_META[ch].className}`}
+                  >
+                    {CHANNEL_META[ch].label}: {b.sent}/{b.total}
+                  </span>
+                );
+              })}
+            </div>
+          )}
+          <span className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700">
+            {expanded ? 'Hide' : 'View Details'}
+            {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+          </span>
+        </div>
+      </button>
+
+      {expanded && summary && byChannel && (
+        <div className="border-t border-gray-200 bg-gray-50/40 px-4 py-3 space-y-3">
+          {/* Channel summary cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            {(['pos', 'repair', 'replacement'] as DeliveryChannel[]).map((ch) => {
+              const b = byChannel[ch];
+              const meta = CHANNEL_META[ch];
+              const chNotSent = b.not_sent + b.failed + b.skipped + b.logged_offline + b.dry_run;
+              const active = channelFilter === ch;
+              return (
+                <button
+                  key={ch}
+                  type="button"
+                  onClick={() => setChannelFilter((prev) => (prev === ch ? 'all' : ch))}
+                  className={`rounded-lg border px-3 py-2 text-left transition-all ${
+                    active
+                      ? 'bg-white border-blue-400 ring-1 ring-blue-300 shadow-sm'
+                      : 'bg-white border-gray-200 hover:border-gray-300'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={`px-1.5 py-0.5 rounded text-[11px] font-semibold border ${meta.className}`}>
+                      {meta.label}
+                    </span>
+                    <span className="text-xs font-semibold text-gray-500">Total: {b.total}</span>
+                  </div>
+                  <div className="mt-1.5 flex items-center gap-3 text-xs">
+                    <span className="font-semibold text-emerald-700">Sent: {b.sent}</span>
+                    <span className="font-semibold text-slate-600">Not Sent: {chNotSent}</span>
+                    {b.failed > 0 && <span className="font-semibold text-red-600">Failed: {b.failed}</span>}
+                    {b.skipped > 0 && <span className="font-semibold text-amber-700">Skipped: {b.skipped}</span>}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Filter pills */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              {([
+                ['all', `All (${report?.results.length ?? 0})`],
+                ['pos', `POS (${byChannel.pos.total})`],
+                ['repair', `Repair (${byChannel.repair.total})`],
+                ['replacement', `Replacement (${byChannel.replacement.total})`],
+              ] as const).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setChannelFilter(key)}
+                  className={`px-2.5 py-1 rounded-full border font-medium transition-colors ${
+                    channelFilter === key
+                      ? 'bg-gray-900 text-white border-gray-900'
+                      : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-100'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              {([
+                ['all', 'All Status'],
+                ['sent', `Sent (${summary.sent})`],
+                ['not_sent_any', `Not Sent (${notSentTotal})`],
+                ...(summary.failed > 0 ? [['failed', `Failed (${summary.failed})`] as const] : []),
+                ...(summary.skipped > 0 ? [['skipped', `Skipped (${summary.skipped})`] as const] : []),
+              ] as const).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setStatusFilter(key)}
+                  className={`px-2.5 py-1 rounded-full border font-medium transition-colors ${
+                    statusFilter === key
+                      ? 'bg-emerald-700 text-white border-emerald-700'
+                      : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-100'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Detail table */}
+          <div className="max-h-96 overflow-auto rounded-lg border border-gray-200 bg-white">
+            {filteredItems.length === 0 ? (
+              <div className="px-4 py-6 text-center text-xs text-gray-500">
+                No invoices match the selected delivery filter.
+              </div>
+            ) : (
+              <table className="w-full text-xs">
+                <thead className="bg-gray-50 text-gray-600 sticky top-0 border-b border-gray-200">
+                  <tr>
+                    <th className="text-left font-semibold px-3 py-2">Invoice #</th>
+                    <th className="text-left font-semibold px-3 py-2">Channel</th>
+                    <th className="text-left font-semibold px-3 py-2">Customer</th>
+                    <th className="text-left font-semibold px-3 py-2">Type</th>
+                    <th className="text-right font-semibold px-3 py-2">Amount</th>
+                    <th className="text-left font-semibold px-3 py-2">WA Status</th>
+                    <th className="text-left font-semibold px-3 py-2">Group / Details</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {filteredItems.map((item) => {
+                    const ch = CHANNEL_META[item.channel];
+                    const sb = getStatusBadge(item.delivery_status);
+                    const StatusIcon = sb.Icon;
+                    const amt = parseFloat(item.total || '0');
+                    return (
+                      <tr
+                        key={item.id}
+                        onClick={() => navigate(`/invoices/${item.id}`)}
+                        className="hover:bg-blue-50/40 cursor-pointer transition-colors"
+                      >
+                        <td className="px-3 py-2 font-mono font-semibold text-gray-900 whitespace-nowrap">
+                          {item.invoice_number}
+                        </td>
+                        <td className="px-3 py-2 whitespace-nowrap">
+                          <span className={`px-1.5 py-0.5 rounded text-[11px] font-semibold border ${ch.className}`}>
+                            {ch.label}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2 text-gray-800 max-w-[180px] truncate" title={item.customer_name}>
+                          {item.customer_name}
+                        </td>
+                        <td className="px-3 py-2 text-gray-600 uppercase text-[11px] whitespace-nowrap">
+                          {item.invoice_type || item.status}
+                        </td>
+                        <td className="px-3 py-2 text-right font-medium text-gray-900 whitespace-nowrap">
+                          ₹{formatNumber(Number.isFinite(amt) ? amt : 0)}
+                        </td>
+                        <td className="px-3 py-2 whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${sb.className}`}
+                            title={item.reason || undefined}
+                          >
+                            <StatusIcon className="h-3 w-3 shrink-0" />
+                            {sb.label}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2 text-gray-600 max-w-[260px] truncate">
+                          {item.delivery_status === 'sent' ? (
+                            <span title={`${item.group_name || item.recipient || ''}${item.sent_at ? ` @ ${formatAppDate(item.sent_at, { includeTime: true, empty: '' })}` : ''}`}>
+                              {item.group_name || 'WhatsApp Group'}
+                              {item.sent_at ? ` · ${formatAppDate(item.sent_at, { includeTime: true, empty: '' })}` : ''}
+                            </span>
+                          ) : item.reason ? (
+                            <span className="text-amber-800" title={item.reason}>{item.reason}</span>
+                          ) : (
+                            <span className="text-gray-400">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

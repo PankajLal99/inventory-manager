@@ -683,6 +683,15 @@ export const wabaApi = {
     api.get('/waba/stock-updates/dispatch/', { params }),
   dispatchStock: (data: { waba_group_id?: number; category_id?: number; brand_id?: number; dry_run?: boolean }) =>
     api.post('/waba/stock-updates/dispatch/', data),
+  invoiceDeliveryReport: (params?: {
+    date?: string;
+    date_from?: string;
+    date_to?: string;
+    store?: number | string;
+    search?: string;
+    channel?: 'all' | 'pos' | 'repair' | 'replacement';
+    status?: string;
+  }) => api.get('/waba/invoice-delivery-report/', { params }),
 };
 
 export const creditApi = {

@@ -939,3 +939,231 @@ def waba_dispatch_logs_view(request):
     if ev:
         qs = qs.filter(event_type=ev)
     return Response({'results': WABADispatchLogSerializer(qs[:50], many=True).data, 'count': qs.count()})
+
+
+_WA_SENT_STATUSES = {'sent', 'delivered', 'read', 'simulated', 'queued', 'queued_intraflow'}
+_WA_STATUS_PRIORITY = {
+    'sent': 6,
+    'failed': 5,
+    'logged_offline': 4,
+    'pending': 3,
+    'skipped': 2,
+    'dry_run': 1,
+    'not_sent': 0,
+}
+
+
+def _normalize_wa_delivery_status(raw_status: str | None) -> str:
+    s = str(raw_status or '').strip().lower()
+    if s in _WA_SENT_STATUSES:
+        return 'sent'
+    if s in {'failed', 'logged_offline', 'pending', 'skipped', 'dry_run'}:
+        return s
+    return 'not_sent'
+
+
+def _extract_invoice_id_from_dedupe_key(dedupe_key: str | None) -> int | None:
+    if not dedupe_key:
+        return None
+    parts = str(dedupe_key).split(':')
+    if len(parts) >= 2 and parts[0] in {'posinv', 'pospending'}:
+        try:
+            return int(parts[1])
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def invoice_delivery_report_view(request):
+    """Return WhatsApp delivery status report across POS, Repair, and Replacement invoices."""
+    from django.db.models import Q
+    from backend.core.emergency_mask import clamp_emergency_date_from
+
+    date_param = (request.query_params.get('date') or '').strip()
+    date_from = (request.query_params.get('date_from') or '').strip()
+    date_to = (request.query_params.get('date_to') or '').strip()
+    store_id = (request.query_params.get('store') or '').strip()
+    search = (request.query_params.get('search') or '').strip()
+    channel_filter = (request.query_params.get('channel') or 'all').strip().lower()
+    status_filter = (request.query_params.get('status') or 'all').strip().lower()
+
+    if date_param:
+        date_from = date_param
+        date_to = date_param
+
+    clamped_from = clamp_emergency_date_from(date_from or None)
+    if clamped_from is not None:
+        date_from = clamped_from.isoformat()
+
+    qs = (
+        Invoice.objects.select_related('store', 'customer', 'repair')
+        .exclude(invoice_type='defective')
+        .exclude(status='void')
+    )
+    if date_from:
+        qs = qs.filter(created_at__date__gte=date_from)
+    if date_to:
+        qs = qs.filter(created_at__date__lte=date_to)
+    if store_id:
+        try:
+            qs = qs.filter(store_id=int(store_id))
+        except (TypeError, ValueError):
+            pass
+    if search:
+        qs = qs.filter(Q(invoice_number__icontains=search) | Q(customer__name__icontains=search))
+
+    rows = list(
+        qs.order_by('-created_at', '-id').values(
+            'id',
+            'invoice_number',
+            'store_id',
+            'store__name',
+            'customer_id',
+            'customer__name',
+            'invoice_type',
+            'status',
+            'total',
+            'is_replacement_return',
+            'repair__id',
+            'created_at',
+        )[:1000]
+    )
+
+    invoice_id_set = {r['id'] for r in rows}
+    delivery_by_invoice: dict[int, dict] = {}
+
+    if invoice_id_set:
+        log_rows = (
+            WABADispatchLog.objects.filter(
+                event_type__in=[WABADispatchLog.EVENT_POS_INVOICE, WABADispatchLog.EVENT_POS_PENDING]
+            )
+            .order_by('-created_at', '-id')
+            .values(
+                'dedupe_key',
+                'event_type',
+                'status',
+                'recipient',
+                'waba_group__name',
+                'provider_response',
+                'created_at',
+            )
+        )
+        for lr in log_rows:
+            inv_id = _extract_invoice_id_from_dedupe_key(lr.get('dedupe_key'))
+            if inv_id is None or inv_id not in invoice_id_set:
+                continue
+            norm_status = _normalize_wa_delivery_status(lr.get('status'))
+            existing = delivery_by_invoice.get(inv_id)
+            pr = lr.get('provider_response') if isinstance(lr.get('provider_response'), dict) else {}
+            reason = str(
+                pr.get('reason')
+                or pr.get('openwa_note')
+                or pr.get('error')
+                or ''
+            )[:180]
+            if existing is None:
+                delivery_by_invoice[inv_id] = {
+                    'delivery_status': norm_status,
+                    'event_type': lr.get('event_type'),
+                    'group_name': lr.get('waba_group__name') or '',
+                    'recipient': lr.get('recipient') or '',
+                    'sent_at': timezone.localtime(lr['created_at']).isoformat() if lr.get('created_at') else None,
+                    'reason': reason,
+                    'attempts': 1,
+                }
+            else:
+                existing['attempts'] += 1
+                if _WA_STATUS_PRIORITY.get(norm_status, 0) > _WA_STATUS_PRIORITY.get(existing['delivery_status'], 0):
+                    existing['delivery_status'] = norm_status
+                    existing['event_type'] = lr.get('event_type')
+                    existing['group_name'] = lr.get('waba_group__name') or ''
+                    existing['recipient'] = lr.get('recipient') or ''
+                    existing['sent_at'] = (
+                        timezone.localtime(lr['created_at']).isoformat() if lr.get('created_at') else None
+                    )
+                    existing['reason'] = reason
+
+    def _empty_bucket():
+        return {
+            'total': 0,
+            'sent': 0,
+            'not_sent': 0,
+            'failed': 0,
+            'skipped': 0,
+            'pending': 0,
+            'logged_offline': 0,
+            'dry_run': 0,
+        }
+
+    summary_all = _empty_bucket()
+    summary_by_channel = {
+        'pos': _empty_bucket(),
+        'repair': _empty_bucket(),
+        'replacement': _empty_bucket(),
+    }
+
+    all_items = []
+    for r in rows:
+        inv_type = str(r.get('invoice_type') or '').strip().lower()
+        store_name = str(r.get('store__name') or '').strip()
+        is_replacement = bool(r.get('is_replacement_return'))
+        is_repair = bool(r.get('repair__id')) or store_name.lower() == 'repair' or inv_type in {'repair', 'pos_repair'}
+
+        if is_replacement:
+            channel = 'replacement'
+        elif is_repair:
+            channel = 'repair'
+        else:
+            channel = 'pos'
+
+        dinfo = delivery_by_invoice.get(r['id'])
+        dstatus = dinfo['delivery_status'] if dinfo else 'not_sent'
+
+        summary_all['total'] += 1
+        summary_all[dstatus] = summary_all.get(dstatus, 0) + 1
+        cb = summary_by_channel[channel]
+        cb['total'] += 1
+        cb[dstatus] = cb.get(dstatus, 0) + 1
+
+        if channel_filter in {'pos', 'repair', 'replacement'} and channel != channel_filter:
+            continue
+        if status_filter != 'all':
+            if status_filter == 'not_sent_any':
+                if dstatus == 'sent':
+                    continue
+            elif dstatus != status_filter:
+                continue
+
+        all_items.append(
+            {
+                'id': r['id'],
+                'invoice_number': r['invoice_number'],
+                'created_at': timezone.localtime(r['created_at']).isoformat() if r.get('created_at') else None,
+                'store_name': store_name,
+                'customer_name': r.get('customer__name') or 'Walk-in Customer',
+                'invoice_type': inv_type,
+                'status': r.get('status') or '',
+                'total': f"{Decimal(str(r.get('total') or 0)):.2f}",
+                'channel': channel,
+                'delivery_status': dstatus,
+                'event_type': dinfo['event_type'] if dinfo else None,
+                'group_name': dinfo['group_name'] if dinfo else '',
+                'recipient': dinfo['recipient'] if dinfo else '',
+                'sent_at': dinfo['sent_at'] if dinfo else None,
+                'reason': dinfo['reason'] if dinfo else '',
+                'attempts': dinfo['attempts'] if dinfo else 0,
+            }
+        )
+
+    return Response(
+        {
+            'date_from': date_from or None,
+            'date_to': date_to or None,
+            'summary': summary_all,
+            'by_channel': summary_by_channel,
+            'results': all_items,
+            'count': len(all_items),
+        }
+    )
