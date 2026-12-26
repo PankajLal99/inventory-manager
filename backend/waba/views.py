@@ -941,7 +941,8 @@ def waba_dispatch_logs_view(request):
     return Response({'results': WABADispatchLogSerializer(qs[:50], many=True).data, 'count': qs.count()})
 
 
-_WA_SENT_STATUSES = {'sent', 'delivered', 'read', 'simulated', 'queued', 'queued_intraflow'}
+_WA_SENT_STATUSES = {'sent', 'delivered', 'read', 'simulated'}
+_WA_PENDING_STATUSES = {'pending', 'queued', 'queued_intraflow'}
 _WA_STATUS_PRIORITY = {
     'sent': 6,
     'failed': 5,
@@ -957,7 +958,9 @@ def _normalize_wa_delivery_status(raw_status: str | None) -> str:
     s = str(raw_status or '').strip().lower()
     if s in _WA_SENT_STATUSES:
         return 'sent'
-    if s in {'failed', 'logged_offline', 'pending', 'skipped', 'dry_run'}:
+    if s in _WA_PENDING_STATUSES:
+        return 'pending'
+    if s in {'failed', 'logged_offline', 'skipped', 'dry_run'}:
         return s
     return 'not_sent'
 
@@ -1057,12 +1060,20 @@ def invoice_delivery_report_view(request):
             norm_status = _normalize_wa_delivery_status(lr.get('status'))
             existing = delivery_by_invoice.get(inv_id)
             pr = lr.get('provider_response') if isinstance(lr.get('provider_response'), dict) else {}
+            inner_pr = pr.get('provider_response') if isinstance(pr.get('provider_response'), dict) else {}
+            inner_errors = inner_pr.get('errors') if isinstance(inner_pr.get('errors'), list) else []
+            if inner_pr.get('queued') is False or inner_errors:
+                norm_status = 'failed'
             reason = str(
                 pr.get('reason')
                 or pr.get('openwa_note')
+                or inner_pr.get('openwa_note')
                 or pr.get('error')
+                or (inner_errors[0] if inner_errors else '')
                 or ''
             )[:180]
+            if norm_status == 'pending' and not reason:
+                reason = 'Queued in IntraFlow (delivery not confirmed)'
             if existing is None:
                 delivery_by_invoice[inv_id] = {
                     'delivery_status': norm_status,

@@ -128,7 +128,20 @@ export default function InvoiceDeliveryReport({
   const navigate = useNavigate();
   const [expanded, setExpanded] = useState(false);
   const [channelFilter, setChannelFilter] = useState<'all' | DeliveryChannel>('all');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'sent' | 'not_sent_any' | 'failed' | 'skipped'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'sent' | 'not_sent_any' | 'pending' | 'failed' | 'skipped'>('all');
+
+  const handleSummaryBadgeClick = (
+    e: React.MouseEvent,
+    target: 'sent' | 'not_sent_any' | 'pending' | 'failed' | 'skipped'
+  ) => {
+    e.stopPropagation();
+    if (expanded && statusFilter === target) {
+      setStatusFilter('all');
+    } else {
+      setStatusFilter(target);
+      setExpanded(true);
+    }
+  };
 
   const effectiveFrom = dateFrom || pageDate || undefined;
   const effectiveTo = dateTo || pageDate || undefined;
@@ -153,13 +166,14 @@ export default function InvoiceDeliveryReport({
   const summary = report?.summary;
   const byChannel = report?.by_channel;
   const notSentTotal = summary
-    ? summary.not_sent + summary.failed + summary.skipped + summary.logged_offline + summary.dry_run
+    ? summary.not_sent + summary.failed + summary.skipped + summary.pending + summary.logged_offline + summary.dry_run
     : 0;
 
   const filteredItems = (report?.results || []).filter((item) => {
     if (channelFilter !== 'all' && item.channel !== channelFilter) return false;
     if (statusFilter === 'sent') return item.delivery_status === 'sent';
     if (statusFilter === 'not_sent_any') return item.delivery_status !== 'sent';
+    if (statusFilter === 'pending') return item.delivery_status === 'pending';
     if (statusFilter === 'failed') return item.delivery_status === 'failed';
     if (statusFilter === 'skipped') return item.delivery_status === 'skipped';
     return true;
@@ -174,10 +188,17 @@ export default function InvoiceDeliveryReport({
 
   return (
     <div className="rounded-xl border border-gray-200 bg-white shadow-sm overflow-hidden">
-      <button
-        type="button"
+      <div
+        role="button"
+        tabIndex={0}
         onClick={() => setExpanded((v) => !v)}
-        className="w-full px-4 py-3 flex flex-wrap items-center justify-between gap-3 hover:bg-gray-50 transition-colors text-left"
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setExpanded((v) => !v);
+          }
+        }}
+        className="w-full px-4 py-3 flex flex-wrap items-center justify-between gap-3 hover:bg-gray-50 transition-colors text-left cursor-pointer"
       >
         <div className="flex flex-wrap items-center gap-2.5 min-w-0">
           <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-gray-900">
@@ -191,22 +212,73 @@ export default function InvoiceDeliveryReport({
             <Loader2 className="h-4 w-4 animate-spin text-gray-400" />
           ) : summary ? (
             <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+              <button
+                type="button"
+                onClick={(e) => handleSummaryBadgeClick(e, 'sent')}
+                aria-pressed={statusFilter === 'sent'}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border transition-all cursor-pointer ${
+                  statusFilter === 'sent'
+                    ? 'bg-emerald-600 text-white border-emerald-600 ring-2 ring-emerald-200'
+                    : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                }`}
+              >
                 <CheckCircle2 className="h-3 w-3" />
                 Sent: {summary.sent}
-              </span>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+              </button>
+              <button
+                type="button"
+                onClick={(e) => handleSummaryBadgeClick(e, 'not_sent_any')}
+                aria-pressed={statusFilter === 'not_sent_any'}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border transition-all cursor-pointer ${
+                  statusFilter === 'not_sent_any'
+                    ? 'bg-slate-700 text-white border-slate-700 ring-2 ring-slate-200'
+                    : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
+                }`}
+              >
                 Not Sent: {notSentTotal}
-              </span>
+              </button>
+              {summary.pending > 0 && (
+                <button
+                  type="button"
+                  onClick={(e) => handleSummaryBadgeClick(e, 'pending')}
+                  aria-pressed={statusFilter === 'pending'}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border transition-all cursor-pointer ${
+                    statusFilter === 'pending'
+                      ? 'bg-blue-600 text-white border-blue-600 ring-2 ring-blue-200'
+                      : 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'
+                  }`}
+                >
+                  <Clock className="h-3 w-3" />
+                  Queued: {summary.pending}
+                </button>
+              )}
               {summary.failed > 0 && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-50 text-red-700 border border-red-200">
+                <button
+                  type="button"
+                  onClick={(e) => handleSummaryBadgeClick(e, 'failed')}
+                  aria-pressed={statusFilter === 'failed'}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border transition-all cursor-pointer ${
+                    statusFilter === 'failed'
+                      ? 'bg-red-600 text-white border-red-600 ring-2 ring-red-200'
+                      : 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
+                  }`}
+                >
                   Failed: {summary.failed}
-                </span>
+                </button>
               )}
               {summary.skipped > 0 && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                <button
+                  type="button"
+                  onClick={(e) => handleSummaryBadgeClick(e, 'skipped')}
+                  aria-pressed={statusFilter === 'skipped'}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border transition-all cursor-pointer ${
+                    statusFilter === 'skipped'
+                      ? 'bg-amber-600 text-white border-amber-600 ring-2 ring-amber-200'
+                      : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                  }`}
+                >
                   Skipped: {summary.skipped}
-                </span>
+                </button>
               )}
             </div>
           ) : null}
@@ -234,7 +306,7 @@ export default function InvoiceDeliveryReport({
             {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
           </span>
         </div>
-      </button>
+      </div>
 
       {expanded && summary && byChannel && (
         <div className="border-t border-gray-200 bg-gray-50/40 px-4 py-3 space-y-3">
@@ -243,7 +315,7 @@ export default function InvoiceDeliveryReport({
             {(['pos', 'repair', 'replacement'] as DeliveryChannel[]).map((ch) => {
               const b = byChannel[ch];
               const meta = CHANNEL_META[ch];
-              const chNotSent = b.not_sent + b.failed + b.skipped + b.logged_offline + b.dry_run;
+              const chNotSent = b.not_sent + b.failed + b.skipped + b.pending + b.logged_offline + b.dry_run;
               const active = channelFilter === ch;
               return (
                 <button
@@ -301,6 +373,7 @@ export default function InvoiceDeliveryReport({
                 ['all', 'All Status'],
                 ['sent', `Sent (${summary.sent})`],
                 ['not_sent_any', `Not Sent (${notSentTotal})`],
+                ...(summary.pending > 0 ? [['pending', `Queued (${summary.pending})`] as const] : []),
                 ...(summary.failed > 0 ? [['failed', `Failed (${summary.failed})`] as const] : []),
                 ...(summary.skipped > 0 ? [['skipped', `Skipped (${summary.skipped})`] as const] : []),
               ] as const).map(([key, label]) => (
