@@ -3377,6 +3377,8 @@ def apply_pos_trade_in_line(request, *, invoice_item_id, return_tag, store_id, s
             invoice.status = 'paid'
         elif invoice.paid_amount > Decimal('0.00'):
             invoice.status = 'partial'
+        elif invoice.status == 'credit' or invoice.invoice_type == 'credit':
+            invoice.status = 'credit'
         else:
             invoice.status = 'draft'
         invoice.save()
@@ -3486,6 +3488,8 @@ def apply_pos_trade_in_line(request, *, invoice_item_id, return_tag, store_id, s
             invoice.status = 'paid'
         elif invoice.paid_amount > Decimal('0.00'):
             invoice.status = 'partial'
+        elif invoice.status == 'credit' or invoice.invoice_type == 'credit':
+            invoice.status = 'credit'
         else:
             invoice.status = 'draft'
         invoice.save()
@@ -8394,6 +8398,8 @@ def replacement_return(request):
         invoice.status = 'paid'
     elif invoice.paid_amount > Decimal('0.00'):
         invoice.status = 'partial'
+    elif invoice.status == 'credit' or invoice.invoice_type == 'credit':
+        invoice.status = 'credit'
     else:
         invoice.status = 'draft'
     
@@ -8582,6 +8588,8 @@ def replacement_defective(request):
         invoice.status = 'paid'
     elif invoice.paid_amount > Decimal('0.00'):
         invoice.status = 'partial'
+    elif invoice.status == 'credit' or invoice.invoice_type == 'credit':
+        invoice.status = 'credit'
     else:
         invoice.status = 'draft'
     
@@ -9692,6 +9700,8 @@ def replacement_credit_note(request, invoice_id):
                 invoice.status = 'paid'
             elif invoice.paid_amount > Decimal('0.00'):
                 invoice.status = 'partial'
+            elif invoice.status == 'credit' or invoice.invoice_type == 'credit':
+                invoice.status = 'credit'
             else:
                 invoice.status = 'draft'
             invoice.save()
