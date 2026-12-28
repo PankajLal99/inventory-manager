@@ -37,8 +37,13 @@ export default function EmojiFilterBar({
           <button
             key={opt.id}
             type="button"
-            onClick={() => onChange(active ? '' : opt.id)}
-            title={`Filter by ${opt.label} (${opt.emoji})`}
+            onClick={() => {
+              onChange(active ? '' : opt.id);
+              if (navigator?.clipboard?.writeText) {
+                navigator.clipboard.writeText(opt.emoji).catch(() => {});
+              }
+            }}
+            title={`Click to filter & copy ${opt.label} (${opt.emoji})`}
             aria-pressed={active}
             className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
               active

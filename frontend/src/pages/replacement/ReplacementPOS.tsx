@@ -1825,10 +1825,41 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
           )}
 
           <div className="bg-white rounded-2xl shadow-lg border border-gray-100 p-6 lg:sticky lg:top-4">
-            <div className="flex items-center gap-2 mb-5 pb-4 border-b border-gray-200">
+            <div className="flex items-center gap-2 mb-4 pb-3 border-b border-gray-200">
               <FileText className="h-5 w-5 text-blue-600" />
               <h2 className="text-xl font-bold text-gray-900">Return Summary &amp; Bifurcation</h2>
             </div>
+            {basket.length > 0 && (() => {
+              let returnedQty = 0;
+              let defectiveQty = 0;
+              let unknownQty = 0;
+              let untaggedQty = 0;
+              for (const row of basket) {
+                const q = basketLineQty(row);
+                if (row.return_tag === 'returned') returnedQty += q;
+                else if (row.return_tag === 'defective') defectiveQty += q;
+                else if (row.return_tag === 'unknown') unknownQty += q;
+                else untaggedQty += q;
+              }
+              return (
+                <div className="flex flex-wrap items-center gap-1.5 mb-4">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                    🟢 {formatNumber(returnedQty, 0)}
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-red-50 text-red-700 border border-red-200">
+                    🔴 {formatNumber(defectiveQty, 0)}
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                    🟡 {formatNumber(unknownQty, 0)}
+                  </span>
+                  {untaggedQty > 0 && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-gray-100 text-gray-600 border border-gray-300">
+                      ⚪ {formatNumber(untaggedQty, 0)}
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
             <div className="space-y-2.5 mb-5">
               {derivedStoreLabel && (
                 <div className="flex justify-between items-start gap-2 py-1.5 border-b border-gray-100">
@@ -1893,7 +1924,9 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                     <strong>₹{formatNumber(totalAcceptedCredit)}</strong> ={' '}
                     <strong className="text-emerald-700">₹{formatNumber(totalExtraMargin)} extra</strong> goes to Invoices &amp; Dashboard Replacement Profit.{' '}
                     {selectedCustomer
-                      ? `₹${formatNumber(totalAcceptedCredit)} is reduced in ${selectedCustomer.name}'s ledger.`
+                      ? settlementType === 'credit'
+                        ? `₹${formatNumber(totalAcceptedCredit)} is reduced in ${selectedCustomer.name}'s ledger.`
+                        : `₹${formatNumber(totalAcceptedCredit)} is refunded via ${settlementType.toUpperCase()} (customer ledger unchanged).`
                       : ''}
                   </div>
                 </div>

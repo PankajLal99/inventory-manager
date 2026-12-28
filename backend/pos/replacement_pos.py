@@ -635,6 +635,15 @@ def _replacement_pos_create_body(request):
 
         line_total = (qty * accepted).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
 
+        orig_cost = orig.purchase_price
+        if orig_cost is None or orig_cost <= 0:
+            try:
+                barcode_obj = resolve_invoice_item_barcode(orig, scanned_override=None, relink=False)
+                if barcode_obj:
+                    orig_cost = barcode_obj.get_purchase_price()
+            except Exception:
+                orig_cost = orig.purchase_price
+
         InvoiceItem.objects.create(
             invoice=invoice,
             product=orig.product,
@@ -647,7 +656,7 @@ def _replacement_pos_create_body(request):
             discount_amount=Decimal('0.00'),
             tax_amount=Decimal('0.00'),
             line_total=line_total,
-            purchase_price=orig.purchase_price,
+            purchase_price=orig_cost,
             replaced_quantity=Decimal('0.000'),
             original_invoice=orig.invoice,
             original_invoice_item=orig,

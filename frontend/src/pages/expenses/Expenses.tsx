@@ -171,6 +171,17 @@ export default function Expenses() {
     return [];
   }, [customerGroupsData]);
 
+  // Default Borrower Group filter to MTSHOP so shop boys show as a clean list
+  useEffect(() => {
+    if (borrowerGroupFilter || customerGroups.length === 0) return;
+    const mtShopGroup = customerGroups.find(
+      (g: any) => String(g?.name || '').trim().toUpperCase() === 'MTSHOP'
+    );
+    if (mtShopGroup?.id) {
+      setBorrowerGroupFilter(String(mtShopGroup.id));
+    }
+  }, [customerGroups, borrowerGroupFilter]);
+
   const { data: borrowerSuggestionsData, isLoading: borrowerSuggestionsLoading, isError: borrowerSuggestionsError } = useQuery({
     queryKey: ['expense-borrower-suggestions', debouncedBorrowerName, borrowerGroupFilter],
     queryFn: async () => {

@@ -686,6 +686,8 @@ export default function CreditLedgerDetail() {
       hasCredit?: boolean;
       entryId?: number;
       isManual?: boolean;
+      sourcePosInvoiceId?: number | null;
+      creditInvoiceId?: number | null;
       entryType?: string;
       rawAmount?: string | number;
       rawDate?: string;
@@ -732,6 +734,8 @@ export default function CreditLedgerDetail() {
         hasCredit: !!credit,
         entryId: row.id,
         isManual: !!row.is_manual,
+        sourcePosInvoiceId: row.source_pos_invoice ?? null,
+        creditInvoiceId: row.invoice ?? null,
         entryType: row.entry_type,
         rawAmount: row.amount,
         rawDate: row.event_at || row.created_at,
@@ -2389,6 +2393,26 @@ export default function CreditLedgerDetail() {
                                       <Trash2 className="h-3.5 w-3.5" />
                                     </button>
                                   </div>
+                                ) : r.sourcePosInvoiceId ? (
+                                  <button
+                                    type="button"
+                                    className="p-1 rounded hover:opacity-80"
+                                    style={{ color: ledgerTheme.secondary }}
+                                    title="Edit synced POS / QR invoice"
+                                    onClick={() => navigate(`/invoices/${r.sourcePosInvoiceId}/edit`)}
+                                  >
+                                    <Pencil className="h-3.5 w-3.5" />
+                                  </button>
+                                ) : r.creditInvoiceId ? (
+                                  <button
+                                    type="button"
+                                    className="p-1 rounded hover:opacity-80"
+                                    style={{ color: ledgerTheme.secondary }}
+                                    title="Edit credit invoice"
+                                    onClick={() => navigate(`/credit-invoices/${r.creditInvoiceId}?edit=1`)}
+                                  >
+                                    <Pencil className="h-3.5 w-3.5" />
+                                  </button>
                                 ) : null}
                               </td>
                             ) : null}

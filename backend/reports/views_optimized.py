@@ -326,12 +326,21 @@ def optimized_dashboard_kpis(request):
             invoice__is_replacement_return=True,
             entry_type='credit',
             payment_mode='mixed',
-            created_at__date__gte=date_from,
-            created_at__date__lte=date_to,
+        )
+        .annotate(
+            _rep_eff_date=Coalesce(
+                F('invoice__replacement_date'),
+                TruncDate('created_at'),
+            )
+        )
+        .filter(
+            _rep_eff_date__gte=date_from,
+            _rep_eff_date__lte=date_to,
         )
         .exclude(invoice_id__in=replacement_mixed_inv_ids_from_payments)
         .select_related('invoice', 'invoice__store')
     )
+    replacement_mixed_store_meta = {}
     for e in replacement_mixed_ledger_qs:
         cash_part = _decimal_or_zero(e.cash_amount)
         upi_part = _decimal_or_zero(e.upi_amount)
@@ -343,6 +352,11 @@ def optimized_dashboard_kpis(request):
         if sid:
             replacement_mixed_cash_by_store[sid] += cash_part
             replacement_mixed_upi_by_store[sid] += upi_part
+            if e.invoice.store and sid not in replacement_mixed_store_meta:
+                replacement_mixed_store_meta[sid] = (
+                    e.invoice.store.name or '',
+                    getattr(e.invoice.store, 'shop_type', '') or '',
+                )
 
     manual_ledger_qs = LedgerEntry.objects.filter(
         invoice__isnull=True,
@@ -467,6 +481,15 @@ def optimized_dashboard_kpis(request):
         cash_merged[sid]['shop_type'] = v['shop_type'] or cash_merged[sid]['shop_type']
         cash_merged[sid]['from_invoice_cash'] -= _decimal_or_zero(v['amount'])
     for sid, amt in replacement_mixed_cash_by_store.items():
+        if not cash_merged[sid]['store_name'] and sid in replacement_mixed_store_meta:
+            sname, stype = replacement_mixed_store_meta[sid]
+            cash_merged[sid]['store_name'] = sname
+            cash_merged[sid]['shop_type'] = stype
+        elif not cash_merged[sid]['store_name']:
+            srow = replacement_cash_invoice_by_store.get(sid) or replacement_upi_invoice_by_store.get(sid)
+            if srow:
+                cash_merged[sid]['store_name'] = srow.get('store_name', '')
+                cash_merged[sid]['shop_type'] = srow.get('shop_type', '')
         cash_merged[sid]['from_mixed_cash'] -= _decimal_or_zero(amt)
 
     upi_merged = defaultdict(
@@ -493,6 +516,15 @@ def optimized_dashboard_kpis(request):
         upi_merged[sid]['shop_type'] = v['shop_type'] or upi_merged[sid]['shop_type']
         upi_merged[sid]['from_invoice_upi'] -= _decimal_or_zero(v['amount'])
     for sid, amt in replacement_mixed_upi_by_store.items():
+        if not upi_merged[sid]['store_name'] and sid in replacement_mixed_store_meta:
+            sname, stype = replacement_mixed_store_meta[sid]
+            upi_merged[sid]['store_name'] = sname
+            upi_merged[sid]['shop_type'] = stype
+        elif not upi_merged[sid]['store_name']:
+            srow = replacement_upi_invoice_by_store.get(sid) or replacement_cash_invoice_by_store.get(sid)
+            if srow:
+                upi_merged[sid]['store_name'] = srow.get('store_name', '')
+                upi_merged[sid]['shop_type'] = srow.get('shop_type', '')
         upi_merged[sid]['from_mixed_upi'] -= _decimal_or_zero(amt)
 
     cash_by_store = _serialize_merged_rows(cash_merged, 'from_invoice_cash', 'from_mixed_cash')

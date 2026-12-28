@@ -3,12 +3,30 @@ from decimal import Decimal
 
 
 def effective_sold_unit_price(invoice_item) -> Decimal:
-    """Unit price the customer was charged (manual sell price, else catalog unit on the line)."""
+    """Unit price the customer was charged (manual, catalog unit, barcode selling price, or line_total/qty)."""
     mu = invoice_item.manual_unit_price
     if mu is not None and mu > 0:
         return mu
     if invoice_item.unit_price and invoice_item.unit_price > 0:
         return invoice_item.unit_price
+
+    # Fallback for unpriced/pending lines where manual & unit prices are 0/null
+    try:
+        from .views import resolve_invoice_item_barcode
+
+        barcode_obj = resolve_invoice_item_barcode(invoice_item, scanned_override=None, relink=False)
+        if barcode_obj:
+            selling = barcode_obj.get_selling_price()
+            if selling and selling > 0:
+                return Decimal(str(selling))
+    except Exception:
+        pass
+
+    qty = invoice_item.quantity or Decimal('0')
+    line_total = invoice_item.line_total or Decimal('0')
+    if qty > 0 and line_total > 0:
+        return line_total / qty
+
     return Decimal('0.00')
 
 

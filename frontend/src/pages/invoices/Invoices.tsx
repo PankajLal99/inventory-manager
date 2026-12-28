@@ -637,9 +637,11 @@ export default function Invoices() {
         if (cost != null && Number.isFinite(cost)) {
           costedCount += 1;
           newCostTotal += cost;
+          const rawQty = (snap as { quantity?: string | number | null }).quantity;
+          const qty = rawQty != null && rawQty !== '' ? parseAmount(rawQty) : 1;
           const profit = snap.exchange_profit != null && snap.exchange_profit !== ''
             ? parseAmount(snap.exchange_profit)
-            : charged - cost;
+            : (charged - cost) * (Number.isFinite(qty) && qty > 0 ? qty : 1);
           swapProfitTotal += profit;
         } else if (snap.exchange_profit != null && snap.exchange_profit !== '') {
           swapProfitTotal += parseAmount(snap.exchange_profit);
@@ -850,14 +852,32 @@ export default function Invoices() {
                     </span>
                   </p>
                   {overallPendingSummary && (
-                    <div className="mt-2 pt-2 border-t border-gray-100">
-                      <p className="text-xs font-medium text-gray-500">Overall Pending (All Dates · POS)</p>
-                      <p className="text-lg font-bold text-amber-700 leading-tight mt-0.5">
-                        {overallPendingCount}{' '}
-                        <span className="text-sm font-semibold text-gray-600">
-                          (₹{formatNumber(overallPendingAmount)})
-                        </span>
-                      </p>
+                    <div className="mt-2 pt-2 border-t border-gray-100 space-y-1">
+                      <div>
+                        <p className="text-xs font-medium text-gray-500">Overall Pending (All Dates · POS)</p>
+                        <p className="text-lg font-bold text-amber-700 leading-tight mt-0.5">
+                          {overallPendingCount}{' '}
+                          <span className="text-sm font-semibold text-gray-600">
+                            (₹{formatNumber(overallPendingAmount)}
+                            {Number((overallPendingSummary as any).total_quantity || 0) > 0
+                              ? ` · ${formatNumber(Number((overallPendingSummary as any).total_quantity), 0)} pcs`
+                              : ''}
+                            )
+                          </span>
+                        </p>
+                      </div>
+                      {Number((overallPendingSummary as any).rp_count || 0) > 0 && (
+                        <div>
+                          <p className="text-[11px] font-medium text-purple-600">Pending RP (Returns)</p>
+                          <p className="text-sm font-bold text-purple-700 leading-tight">
+                            {Number((overallPendingSummary as any).rp_count)}{' '}
+                            <span className="text-xs font-semibold text-gray-600">
+                              (₹{formatNumber(Number((overallPendingSummary as any).rp_total_amount || 0))} ·{' '}
+                              {formatNumber(Number((overallPendingSummary as any).rp_total_quantity || 0), 0)} pcs)
+                            </span>
+                          </p>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

@@ -14,6 +14,7 @@ import Modal from '../../components/ui/Modal';
 import PageHeader from '../../components/ui/PageHeader';
 import Card from '../../components/ui/Card';
 import EmojiFilterBar from '../../components/ui/EmojiFilterBar';
+import EmojiQuickInsert from '../../components/ui/EmojiQuickInsert';
 import LoadingState from '../../components/ui/LoadingState';
 import EmptyState from '../../components/ui/EmptyState';
 import ErrorState from '../../components/ui/ErrorState';
@@ -753,6 +754,14 @@ export default function Customers() {
                 }}
                 required
                 placeholder="Enter customer name"
+              />
+              <EmojiQuickInsert
+                value={formData.name}
+                onChange={(next) => {
+                  setFormData({ ...formData, name: next });
+                  if (!editingCustomer) setNameSearchQuery(next);
+                }}
+                label="Tap emoji:"
               />
               {!editingCustomer && existingCustomers.length > 0 && (
                 <div className="mt-2 p-3 bg-yellow-50 border border-yellow-200 rounded-md">

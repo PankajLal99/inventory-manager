@@ -811,6 +811,20 @@ def ledger_entry_list_create(request):
             # Invoice-linked entries always affect ledger balance.
             if _entry_affects_customer_balance(entry):
                 _apply_ledger_entry_balance(entry)
+            # Propagate edit to any mirrored Shop Boy (InternalLedgerEntry) row
+            try:
+                mirrored_rows = list(InternalLedgerEntry.objects.filter(source_ledger_entry_id=entry.id))
+                for m in mirrored_rows:
+                    _reverse_ledger_entry_balance(m)
+                    m.entry_type = entry.entry_type
+                    m.amount = entry.amount
+                    if entry.description is not None:
+                        m.description = entry.description
+                    m.created_at = entry.created_at
+                    m.save(update_fields=['entry_type', 'amount', 'description', 'created_at'])
+                    _apply_ledger_entry_balance(m)
+            except Exception:
+                pass
             if entry.invoice_id is None and entry.entry_type == 'credit':
                 sync_main_ledger_payment(entry, request.user)
                 if (entry.payment_mode or '').strip().lower() in {'cash', 'upi', 'mix', 'mixed'}:
@@ -911,6 +925,20 @@ def ledger_entry_retrieve_update_destroy(request, entry_id):
             entry = serializer.save()
             if _entry_affects_customer_balance(entry):
                 _apply_ledger_entry_balance(entry)
+            # Propagate edit to any mirrored Shop Boy (InternalLedgerEntry) row
+            try:
+                mirrored_rows = list(InternalLedgerEntry.objects.filter(source_ledger_entry_id=entry.id))
+                for m in mirrored_rows:
+                    _reverse_ledger_entry_balance(m)
+                    m.entry_type = entry.entry_type
+                    m.amount = entry.amount
+                    if entry.description is not None:
+                        m.description = entry.description
+                    m.created_at = entry.created_at
+                    m.save(update_fields=['entry_type', 'amount', 'description', 'created_at'])
+                    _apply_ledger_entry_balance(m)
+            except Exception:
+                pass
             if entry.invoice_id is None and entry.entry_type == 'credit':
                 sync_main_ledger_payment(entry, request.user)
                 if (entry.payment_mode or '').strip().lower() in {'cash', 'upi', 'mix', 'mixed'}:
@@ -934,6 +962,22 @@ def ledger_entry_retrieve_update_destroy(request, entry_id):
             _apply_ledger_entry_balance(entry)  # Restore on validation error
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     if request.method == 'DELETE':
+        # Propagate delete to any mirrored Shop Boy (InternalLedgerEntry) row
+        try:
+            mirrored_rows = list(InternalLedgerEntry.objects.filter(source_ledger_entry_id=entry.id))
+            for m in mirrored_rows:
+                m_id = m.id
+                _reverse_ledger_entry_balance(m)
+                m.delete()
+                try:
+                    from backend.salary_book.services.mtshop_advances import (
+                        void_advance_for_internal_entry,
+                    )
+                    void_advance_for_internal_entry(m_id, updated_by=request.user)
+                except Exception:
+                    pass
+        except Exception:
+            pass
         if entry.invoice_id is None and entry.entry_type == 'credit':
             unsync_main_ledger_payment(entry)
         if _entry_affects_customer_balance(entry):
@@ -1665,6 +1709,26 @@ def internal_ledger_entry_retrieve_update_destroy(request, entry_id):
         if serializer.is_valid():
             entry = serializer.save()
             _apply_ledger_entry_balance(entry)
+            # Propagate edit to linked Main LedgerEntry if present
+            if entry.source_ledger_entry_id:
+                try:
+                    main_entry = LedgerEntry.objects.filter(pk=entry.source_ledger_entry_id).first()
+                    if main_entry is not None:
+                        old_main_affects = _entry_affects_customer_balance(main_entry)
+                        if old_main_affects:
+                            _reverse_ledger_entry_balance(main_entry)
+                        main_entry.entry_type = entry.entry_type
+                        main_entry.amount = entry.amount
+                        if entry.description is not None:
+                            main_entry.description = entry.description
+                        main_entry.created_at = entry.created_at
+                        main_entry.save(update_fields=['entry_type', 'amount', 'description', 'created_at'])
+                        if _entry_affects_customer_balance(main_entry):
+                            _apply_ledger_entry_balance(main_entry)
+                        if main_entry.invoice_id is None and main_entry.entry_type == 'credit':
+                            sync_main_ledger_payment(main_entry, request.user)
+                except Exception:
+                    pass
             _apply_internal_entry_payment_mode_and_notify(entry, partial_data, request.user, is_update=True)
             invoice_map = resolve_invoices_for_internal_entries([entry])
             return Response(InternalLedgerEntrySerializer(entry, context={'invoice_map': invoice_map}).data)
@@ -1672,8 +1736,20 @@ def internal_ledger_entry_retrieve_update_destroy(request, entry_id):
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     if request.method == 'DELETE':
         entry_id = entry.id
+        src_main_id = entry.source_ledger_entry_id
         _reverse_ledger_entry_balance(entry)
         entry.delete()
+        if src_main_id:
+            try:
+                main_entry = LedgerEntry.objects.filter(pk=src_main_id).first()
+                if main_entry is not None:
+                    if main_entry.invoice_id is None and main_entry.entry_type == 'credit':
+                        unsync_main_ledger_payment(main_entry)
+                    if _entry_affects_customer_balance(main_entry):
+                        _reverse_ledger_entry_balance(main_entry)
+                    main_entry.delete()
+            except Exception:
+                pass
         try:
             from backend.salary_book.services.mtshop_advances import (
                 void_advance_for_internal_entry,

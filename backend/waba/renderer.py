@@ -450,7 +450,8 @@ def render_pos_invoice_pngs(invoice, *, quantity_only: bool = False) -> list[byt
     total_pcs = sum((g['qty'] for g in grouped), Decimal('0'))
     total_amt = Decimal(str(invoice.total or 0))
 
-    if not quantity_only and not is_repair and (is_replacement or (getattr(invoice, 'invoice_type', None) or '').strip().lower() == 'credit'):
+    inv_type_norm = (getattr(invoice, 'invoice_type', None) or '').strip().lower()
+    if not quantity_only and (is_replacement or inv_type_norm == 'credit'):
         docs = _render_pos_credit_invoice_docs(
             invoice=invoice,
             grouped=grouped,

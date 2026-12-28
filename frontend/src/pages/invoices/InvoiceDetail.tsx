@@ -2050,8 +2050,7 @@ export default function InvoiceDetail() {
         ? `₹ ${escapeHtml(formatAmountINR(Math.abs(n)))} (Cr)`
         : `₹ ${escapeHtml(formatAmountINR(n))}`;
 
-    // Temporarily hide Old Balance / Total Outstanding on A4 invoice
-    const showLedgerBalances = false;
+    const showLedgerBalances = true;
     const totalLabel = tradeInCreditAmount > 0 ? 'Net Total' : 'Total';
 
     const summaryBlock = `

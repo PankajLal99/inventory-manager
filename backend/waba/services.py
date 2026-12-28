@@ -551,6 +551,7 @@ def notify_attendance_event(
             fallback_phone='',
             dry_run=dry_run,
             force=force,
+            bypass_rate_cap=True,
         )
         logs.append(log_row)
     return logs
@@ -1112,6 +1113,7 @@ def notify_salary_group_payment(
                 fallback_phone=getattr(customer, 'phone', '') or '',
                 dry_run=dry_run,
                 force=True,
+                bypass_rate_cap=True,
             )
         )
     return logs
@@ -1152,11 +1154,21 @@ def sync_intraflow_delivery_statuses(max_age_seconds: int = 10) -> dict[str, int
     if not isinstance(recent, list) or not recent:
         return stats
 
+    sync_events = {
+        WABADispatchLog.EVENT_POS_INVOICE,
+        WABADispatchLog.EVENT_POS_PENDING,
+        WABADispatchLog.EVENT_INVOICE,
+        WABADispatchLog.EVENT_LEDGER,
+        WABADispatchLog.EVENT_STOCK,
+        WABADispatchLog.EVENT_CHECKIN,
+        WABADispatchLog.EVENT_CHECKOUT,
+        WABADispatchLog.EVENT_REMINDER,
+    }
     since = timezone.now() - timedelta(hours=48)
-        # Include waba_group__name so invite-link recipients can match by group_name too
+    # Include waba_group__name so invite-link recipients can match by group_name too
     local_logs = list(
         WABADispatchLog.objects.filter(
-            event_type__in=[WABADispatchLog.EVENT_POS_INVOICE, WABADispatchLog.EVENT_POS_PENDING],
+            event_type__in=sync_events,
             created_at__gte=since,
         )
         .select_related('waba_group')
@@ -1170,7 +1182,7 @@ def sync_intraflow_delivery_statuses(max_age_seconds: int = 10) -> dict[str, int
         if not isinstance(item, dict):
             continue
         ev = str(item.get('event_type') or '').strip()
-        if ev not in {WABADispatchLog.EVENT_POS_INVOICE, WABADispatchLog.EVENT_POS_PENDING}:
+        if ev not in sync_events:
             continue
         raw_ts = str(item.get('created_at') or '').strip()
         if not raw_ts:

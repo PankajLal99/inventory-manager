@@ -5,6 +5,7 @@ import { productsApi, catalogApi } from '../../lib/api';
 import Button from '../../components/ui/Button';
 import Input from '../../components/ui/Input';
 import Modal from '../../components/ui/Modal';
+import EmojiQuickInsert from '../../components/ui/EmojiQuickInsert';
 import { Plus, Image as ImageIcon, Trash2 } from 'lucide-react';
 
 const MAX_IMAGE_FILE_BYTES = 8 * 1024 * 1024;
@@ -424,6 +425,11 @@ export default function ProductForm({ productId, onClose, onProductCreated, init
             disabled={false}
             placeholder="Enter product name"
             className="w-full"
+          />
+          <EmojiQuickInsert
+            value={formData.name}
+            onChange={(next) => setFormData({ ...formData, name: next })}
+            label="Tap emoji:"
           />
         </div>
 

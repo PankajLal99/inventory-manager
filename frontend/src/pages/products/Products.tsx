@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { productsApi, inventoryApi, catalogApi, purchasingApi } from '../../lib/api';
 import { auth } from '../../lib/auth';
-import { getStockInfo } from '../../lib/utils';
+import { getStockInfo, formatAppDate } from '../../lib/utils';
 import ProductName from '../../components/ProductName';
 import { Plus, Edit, Barcode, AlertTriangle, TrendingDown, Package, Trash2, Printer, Eye, Loader2, Filter, Tag, RotateCcw, CheckCircle, XCircle, ShoppingCart, Coins, FileText, X, Image as ImageIcon, Download } from 'lucide-react';
 import Button from '../../components/ui/Button';
@@ -1386,7 +1386,7 @@ export default function Products() {
       case 'returned':
         return ['S.No', 'Name', 'Short Code', 'Brand', 'Category', 'Status', 'Actions'];
       case 'defective':
-        return ['', 'S.No', 'Name', 'Short Code', 'Brand', 'Category', 'Actions'];
+        return ['', 'S.No', 'Name', 'Short Code', 'Brand', 'Category', 'Invoice Date', 'Actions'];
       case 'in-cart':
         return ['S.No', 'Name', 'Brand', 'Category', 'Quantity', 'Status', 'Actions'];
       default:
@@ -2247,6 +2247,14 @@ export default function Products() {
                         {/* Category */}
                         <td className="px-6 py-3 whitespace-nowrap text-sm text-gray-500">
                           {product.category_name || '-'}
+                        </td>
+                        {/* Invoice Date */}
+                        <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-600 tabular-nums">
+                          {barcode.invoice_date
+                            ? formatAppDate(barcode.invoice_date)
+                            : barcode.defective_move_out_info?.sent_date
+                              ? formatAppDate(barcode.defective_move_out_info.sent_date)
+                              : '-'}
                         </td>
                         {/* Actions */}
                         <td className="px-6 py-3 whitespace-nowrap">

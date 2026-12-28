@@ -62,18 +62,20 @@ def _get_barcode_supplier_id(barcode_obj):
 
 def _compute_overall_pending_summary():
     """
-    Compute all-time count and amount of pending POS invoices (excluding repair,
-    replacement-return, and void invoices) without any date filter.
+    Compute all-time count, quantity, and amount of pending POS invoices (excluding repair,
+    replacement-return, and void invoices) plus a separate summary for pending RP
+    (replacement-return) invoices, without any date filter.
     Cached in Redis for 60s to keep invoice_list fast.
     """
     from django.core.cache import cache
 
-    cache_key = 'pos:overall_pending_summary:v1'
+    cache_key = 'pos:overall_pending_summary:v2'
     cached = cache.get(cache_key)
     if cached is not None:
         return cached
 
     money_field = DecimalField(max_digits=18, decimal_places=2)
+    qty_field = DecimalField(max_digits=18, decimal_places=3)
     pending_qs = (
         Invoice.objects
         .filter(
@@ -95,7 +97,7 @@ def _compute_overall_pending_summary():
         F('quantity') * effective_pending_purchase_price,
         output_field=money_field,
     )
-    total_amount = (
+    pending_agg = (
         InvoiceItem.objects
         .filter(
             invoice__in=pending_qs,
@@ -105,13 +107,40 @@ def _compute_overall_pending_summary():
             Q(manual_unit_price__isnull=True) | Q(manual_unit_price__lte=0),
             Q(unit_price__isnull=True) | Q(unit_price__lte=0),
         )
-        .aggregate(total=Sum(pending_item_amount_expr, output_field=money_field))
-        .get('total') or Decimal('0.00')
+        .aggregate(
+            total=Sum(pending_item_amount_expr, output_field=money_field),
+            total_qty=Sum('quantity', output_field=qty_field),
+        )
+    )
+    total_amount = pending_agg.get('total') or Decimal('0.00')
+    total_quantity = pending_agg.get('total_qty') or Decimal('0.000')
+
+    # Separate summary for pending RP (replacement-return) invoices
+    rp_pending_qs = (
+        Invoice.objects
+        .filter(
+            invoice_type='pending',
+            repair__isnull=True,
+            is_replacement_return=True,
+        )
+        .exclude(status='void')
+    )
+    rp_count = rp_pending_qs.count()
+    rp_total_amount = rp_pending_qs.aggregate(total=Sum('total', output_field=money_field)).get('total') or Decimal('0.00')
+    rp_total_quantity = (
+        InvoiceItem.objects
+        .filter(invoice__in=rp_pending_qs, quantity__gt=0)
+        .aggregate(total_qty=Sum('quantity', output_field=qty_field))
+        .get('total_qty') or Decimal('0.000')
     )
 
     result = {
         'count': count,
         'total_amount': str(total_amount),
+        'total_quantity': str(total_quantity),
+        'rp_count': rp_count,
+        'rp_total_amount': str(rp_total_amount),
+        'rp_total_quantity': str(rp_total_quantity),
     }
     cache.set(cache_key, result, 60)
     return result
@@ -193,8 +222,12 @@ def _compute_replacement_profit_summary(
         Value(Decimal('0.00')),
         output_field=money_field,
     )
-    cost_recovered_expr = ExpressionWrapper(
-        F('quantity') * purchase_rate_expr,
+    cost_recovered_expr = Case(
+        When(replacement_return_tag='defective', then=Value(Decimal('0.00'))),
+        default=ExpressionWrapper(
+            F('quantity') * purchase_rate_expr,
+            output_field=money_field,
+        ),
         output_field=money_field,
     )
 
@@ -275,7 +308,8 @@ def _compute_replacement_profit_summary(
                     pass
             elif s.get('charge_unit_price') is not None and s.get('purchase_cost') is not None:
                 try:
-                    exchange_profit_total += Decimal(str(s['charge_unit_price'])) - Decimal(str(s['purchase_cost']))
+                    qty = Decimal(str(s.get('quantity') or 1))
+                    exchange_profit_total += (Decimal(str(s['charge_unit_price'])) - Decimal(str(s['purchase_cost']))) * qty
                 except Exception:
                     pass
 
@@ -424,7 +458,11 @@ def annotate_invoice_list_profit(queryset, profile='invoice_list'):
             When(
                 _items_count__gt=0,
                 then=ExpressionWrapper(
-                    F('_items_paid_agg') - F('_items_total_agg'),
+                    (
+                        F('_items_paid_agg')
+                        - Coalesce(F('trade_in_credit'), Value(Decimal('0.00')), output_field=money_field)
+                    )
+                    - F('_items_total_agg'),
                     output_field=money_field,
                 ),
             ),
@@ -6971,7 +7009,9 @@ def update_invoice_totals(invoice):
     
     subtotal = sum(item.line_total for item in items)
     invoice.subtotal = subtotal
-    invoice.total = subtotal - invoice.discount_amount + invoice.tax_amount
+    gross_total = subtotal - invoice.discount_amount + invoice.tax_amount
+    trade_in_credit = getattr(invoice, 'trade_in_credit', None) or Decimal('0.00')
+    invoice.total = max(gross_total - trade_in_credit, Decimal('0.00'))
     if invoice.invoice_type == 'defective':
         # Move-out invoices are not sales. Keep paid in sync with total so a
         # newly added barcode increases the total instead of creating a due.
@@ -7299,13 +7339,46 @@ def expense_detail(request, pk):
         )
 
     if request.method == 'DELETE':
+        exp_id = expense.id
+        # Remove mirrored Shop Boy ledger entry if one was created for this expense
+        try:
+            from backend.parties.models import InternalLedgerEntry
+            from backend.parties.views import _reverse_ledger_entry_balance
+            mirrored = list(InternalLedgerEntry.objects.filter(description__contains=f'(Expense #{exp_id})'))
+            for m in mirrored:
+                m_id = m.id
+                _reverse_ledger_entry_balance(m)
+                m.delete()
+                try:
+                    from backend.salary_book.services.mtshop_advances import void_advance_for_internal_entry
+                    void_advance_for_internal_entry(m_id, updated_by=request.user)
+                except Exception:
+                    pass
+        except Exception:
+            logger.exception('Failed deleting mirrored ledger entry for expense=%s', exp_id)
         expense.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     partial = request.method == 'PATCH'
     serializer = ExpenseSerializer(expense, data=request.data, partial=partial)
     if serializer.is_valid():
-        serializer.save(last_updated_by=request.user)
+        updated_expense = serializer.save(last_updated_by=request.user)
+        try:
+            from backend.parties.models import InternalLedgerEntry
+            from backend.parties.views import _apply_ledger_entry_balance, _reverse_ledger_entry_balance
+            mirrored = list(InternalLedgerEntry.objects.filter(description__contains=f'(Expense #{updated_expense.id})'))
+            if mirrored:
+                for m in mirrored:
+                    _reverse_ledger_entry_balance(m)
+                    m.amount = updated_expense.amount
+                    if updated_expense.description:
+                        m.description = f'{updated_expense.expense_type or "Expense"}: {updated_expense.description} (Expense #{updated_expense.id})'
+                    m.save(update_fields=['amount', 'description'])
+                    _apply_ledger_entry_balance(m)
+            else:
+                _sync_expense_to_shop_boy_ledger(updated_expense, request.data, request.user)
+        except Exception:
+            logger.exception('Failed syncing updated expense=%s to Shop Boys ledger', updated_expense.id)
         return Response(serializer.data)
     return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
