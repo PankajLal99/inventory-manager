@@ -13,7 +13,6 @@ import { printLabelsFromResponse } from '../../utils/printBarcodes';
 import Input from '../../components/ui/Input';
 import Select from '../../components/ui/Select';
 import Card from '../../components/ui/Card';
-import EmojiFilterBar from '../../components/ui/EmojiFilterBar';
 import Modal from '../../components/ui/Modal';
 import ProductForm from './ProductForm';
 import ProductExportModal from './ProductExportModal';
@@ -1792,15 +1791,6 @@ export default function Products() {
             Sold
           </button>
           <button
-            onClick={() => applyProductTab('unknown')}
-            className={`px-4 py-2 rounded-lg transition-colors font-medium ${tagFilter === 'unknown'
-              ? 'bg-yellow-600 text-white'
-              : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-              }`}
-          >
-            Unknown
-          </button>
-          <button
             onClick={() => applyProductTab('returned')}
             className={`px-4 py-2 rounded-lg transition-colors font-medium ${tagFilter === 'returned'
               ? 'bg-purple-600 text-white'
@@ -2124,9 +2114,6 @@ export default function Products() {
               <option key={supplier.id} value={supplier.id.toString()}>{supplier.name}</option>
             ))}
           </Select>
-        </div>
-        <div className="mt-3 pt-3 border-t border-gray-100">
-          <EmojiFilterBar value={emojiFilter} onChange={setEmojiFilter} />
         </div>
       </Card>
 
