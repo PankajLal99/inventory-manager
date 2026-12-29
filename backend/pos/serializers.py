@@ -399,6 +399,9 @@ class InvoiceItemSerializer(serializers.ModelSerializer):
     original_sold_date = serializers.DateTimeField(
         source='original_invoice.created_at', read_only=True, allow_null=True
     )
+    original_store_name = serializers.CharField(
+        source='original_invoice.store.name', read_only=True, allow_null=True
+    )
     actual_sold_unit_price = serializers.SerializerMethodField()
     original_is_pending_cleared = serializers.SerializerMethodField()
     product_purchase_date = serializers.SerializerMethodField()
@@ -443,7 +446,7 @@ class InvoiceItemSerializer(serializers.ModelSerializer):
             'replaced_by', 'available_quantity', 'original_invoice', 'original_invoice_item',
             'product_purchase_date', 'original_sold_date', 'original_purchase_date',
             'replacement_return_tag', 'accepted_return_price', 'original_sold_unit_price', 'actual_sold_unit_price',
-            'original_is_pending_cleared', 'original_sold_line_total', 'original_invoice_number', 'original_customer_name',
+            'original_is_pending_cleared', 'original_sold_line_total', 'original_invoice_number', 'original_customer_name', 'original_store_name',
         ]
 
 

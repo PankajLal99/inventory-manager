@@ -780,26 +780,26 @@ def global_search(request):
                 sale_items.sort(key=lambda pair: (pair[0].created_at, pair[1].id), reverse=True)
                 repl_items.sort(key=lambda pair: (pair[0].created_at, pair[1].id), reverse=True)
 
-                if sale_items:
-                    s_inv, s_ii = sale_items[0]
+                sale_history = []
+                for s_inv, s_ii in sale_items:
                     u_price = s_ii.manual_unit_price if s_ii.manual_unit_price is not None else s_ii.unit_price
-                    entry['sale_summary'] = {
+                    sale_history.append({
                         'invoice_id': s_inv.id,
                         'invoice_number': s_inv.invoice_number,
                         'sold_date': s_inv.created_at.isoformat() if s_inv.created_at else None,
                         'customer_name': s_inv.customer.name if s_inv.customer else None,
                         'invoice_type_display': s_inv.get_invoice_type_display(),
                         'sold_price': str(u_price) if u_price is not None else None,
-                    }
-                else:
-                    entry['sale_summary'] = None
+                    })
+                entry['sale_history'] = sale_history
+                entry['sale_summary'] = sale_history[0] if sale_history else None
 
-                if repl_items:
-                    r_inv, r_ii = repl_items[0]
+                replacement_history = []
+                for r_inv, r_ii in repl_items:
                     r_date = r_inv.replacement_date.isoformat() if r_inv.replacement_date else (
                         r_inv.created_at.isoformat() if r_inv.created_at else None
                     )
-                    entry['replacement_summary'] = {
+                    replacement_history.append({
                         'invoice_id': r_inv.id,
                         'invoice_number': r_inv.invoice_number,
                         'replacement_date': r_date,
@@ -809,9 +809,9 @@ def global_search(request):
                         'accepted_return_price': str(r_ii.accepted_return_price) if r_ii.accepted_return_price is not None else None,
                         'replacement_mode': r_inv.replacement_mode or None,
                         'status': r_inv.status,
-                    }
-                else:
-                    entry['replacement_summary'] = None
+                    })
+                entry['replacement_history'] = replacement_history
+                entry['replacement_summary'] = replacement_history[0] if replacement_history else None
 
                 if b.tag == 'in-cart':
                     if b.id in rep_locks:

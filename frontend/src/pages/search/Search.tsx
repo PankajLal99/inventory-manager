@@ -1029,94 +1029,124 @@ export default function Search() {
                           </div>
                         )}
 
-                        {/* Sold summary (shown even if later replaced/returned!) */}
+                        {/* Sold history (all non-void sales, latest first) */}
                         {(() => {
-                          const sale = item.sale_summary || (item.tag === 'sold' && (item.invoice_number || item.invoice_id) ? {
-                            invoice_id: item.invoice_id,
-                            invoice_number: item.invoice_number,
-                            sold_date: item.invoice_date,
-                            customer_name: item.customer_name,
-                            invoice_type_display: item.invoice_type_display,
-                            sold_price: item.sold_price,
-                          } : null);
-                          if (!sale) return null;
+                          const sales: any[] =
+                            Array.isArray(item.sale_history) && item.sale_history.length > 0
+                              ? item.sale_history
+                              : item.sale_summary
+                                ? [item.sale_summary]
+                                : item.tag === 'sold' && (item.invoice_number || item.invoice_id)
+                                  ? [{
+                                      invoice_id: item.invoice_id,
+                                      invoice_number: item.invoice_number,
+                                      sold_date: item.invoice_date,
+                                      customer_name: item.customer_name,
+                                      invoice_type_display: item.invoice_type_display,
+                                      sold_price: item.sold_price,
+                                    }]
+                                  : [];
+                          if (!sales.length) return null;
                           return (
-                            <div className="mt-2 pt-2 border-t border-gray-100 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-4 gap-y-1 text-xs bg-amber-50/50 rounded-md px-2.5 py-2">
-                              <div>
-                                <span className="text-gray-500 font-medium">Sold Invoice: </span>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    if (sale.invoice_id) navigateToResult(`/invoices/${sale.invoice_id}`);
-                                  }}
-                                  className="font-semibold text-blue-600 hover:underline"
+                            <div className="mt-2 pt-2 border-t border-gray-100 space-y-1.5">
+                              {sales.map((sale: any, idx: number) => (
+                                <div
+                                  key={`${sale.invoice_id || sale.invoice_number || idx}`}
+                                  className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-4 gap-y-1 text-xs bg-amber-50/50 rounded-md px-2.5 py-2"
                                 >
-                                  {sale.invoice_number || `#${sale.invoice_id}`}
-                                </button>
-                              </div>
-                              <div>
-                                <span className="text-gray-500 font-medium">Sold Date: </span>
-                                <span className="text-gray-800 font-semibold">
-                                  {sale.sold_date ? formatAppDate(sale.sold_date, { includeTime: false, empty: '—' }) : '—'}
-                                </span>
-                              </div>
-                              <div className="truncate">
-                                <span className="text-gray-500 font-medium">Sold To: </span>
-                                <span className="text-gray-800 font-semibold">{sale.customer_name || 'Walk-in'}</span>
-                              </div>
-                              <div>
-                                <span className="text-gray-500 font-medium">Sold Price: </span>
-                                <span className="text-gray-800 font-semibold">
-                                  {sale.sold_price != null ? `₹${formatNumber(sale.sold_price)}` : '—'}
-                                  {sale.invoice_type_display ? ` (${sale.invoice_type_display})` : ''}
-                                </span>
-                              </div>
+                                  <div>
+                                    <span className="text-gray-500 font-medium">Sold Invoice: </span>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        if (sale.invoice_id) navigateToResult(`/invoices/${sale.invoice_id}`);
+                                      }}
+                                      className="font-semibold text-blue-600 hover:underline"
+                                    >
+                                      {sale.invoice_number || `#${sale.invoice_id}`}
+                                    </button>
+                                  </div>
+                                  <div>
+                                    <span className="text-gray-500 font-medium">Sold Date: </span>
+                                    <span className="text-gray-800 font-semibold">
+                                      {sale.sold_date ? formatAppDate(sale.sold_date, { includeTime: false, empty: '—' }) : '—'}
+                                    </span>
+                                  </div>
+                                  <div className="truncate">
+                                    <span className="text-gray-500 font-medium">Sold To: </span>
+                                    <span className="text-gray-800 font-semibold">{sale.customer_name || 'Walk-in'}</span>
+                                  </div>
+                                  <div>
+                                    <span className="text-gray-500 font-medium">Sold Price: </span>
+                                    <span className="text-gray-800 font-semibold">
+                                      {sale.sold_price != null ? `₹${formatNumber(sale.sold_price)}` : '—'}
+                                      {sale.invoice_type_display ? ` (${sale.invoice_type_display})` : ''}
+                                    </span>
+                                  </div>
+                                </div>
+                              ))}
                             </div>
                           );
                         })()}
 
-                        {/* Replacement / Return summary */}
-                        {item.replacement_summary && (
-                          <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-4 gap-y-1 text-xs bg-indigo-50/70 border border-indigo-100 rounded-md px-2.5 py-2">
-                            <div>
-                              <span className="text-indigo-600 font-medium">Replaced Inv: </span>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  navigateToResult(`/invoices/${item.replacement_summary.invoice_id}`);
-                                }}
-                                className="font-semibold text-indigo-800 hover:underline"
-                              >
-                                {item.replacement_summary.invoice_number}
-                              </button>
+                        {/* Replacement / Return history (all non-void replacements, latest first) */}
+                        {(() => {
+                          const repls: any[] =
+                            Array.isArray(item.replacement_history) && item.replacement_history.length > 0
+                              ? item.replacement_history
+                              : item.replacement_summary
+                                ? [item.replacement_summary]
+                                : [];
+                          if (!repls.length) return null;
+                          return (
+                            <div className="mt-2 space-y-1.5">
+                              {repls.map((rep: any, idx: number) => (
+                                <div
+                                  key={`${rep.invoice_id || rep.invoice_number || idx}`}
+                                  className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-4 gap-y-1 text-xs bg-indigo-50/70 border border-indigo-100 rounded-md px-2.5 py-2"
+                                >
+                                  <div>
+                                    <span className="text-indigo-600 font-medium">Replaced Inv: </span>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        navigateToResult(`/invoices/${rep.invoice_id}`);
+                                      }}
+                                      className="font-semibold text-indigo-800 hover:underline"
+                                    >
+                                      {rep.invoice_number}
+                                    </button>
+                                  </div>
+                                  <div>
+                                    <span className="text-indigo-600 font-medium">Replaced Date: </span>
+                                    <span className="text-indigo-950 font-semibold">
+                                      {rep.replacement_date
+                                        ? formatAppDate(rep.replacement_date, { includeTime: false, empty: '—' })
+                                        : '—'}
+                                    </span>
+                                  </div>
+                                  <div className="truncate">
+                                    <span className="text-indigo-600 font-medium">Return By / Ledger: </span>
+                                    <span className="text-indigo-950 font-semibold">
+                                      {rep.customer_name || '—'}
+                                    </span>
+                                  </div>
+                                  <div>
+                                    <span className="text-indigo-600 font-medium">Accepted: </span>
+                                    <span className="text-indigo-950 font-semibold">
+                                      {rep.accepted_return_price != null
+                                        ? `₹${formatNumber(rep.accepted_return_price)}`
+                                        : '—'}
+                                      {rep.return_tag ? ` · ${rep.return_tag}` : ''}
+                                    </span>
+                                  </div>
+                                </div>
+                              ))}
                             </div>
-                            <div>
-                              <span className="text-indigo-600 font-medium">Replaced Date: </span>
-                              <span className="text-indigo-950 font-semibold">
-                                {item.replacement_summary.replacement_date
-                                  ? formatAppDate(item.replacement_summary.replacement_date, { includeTime: false, empty: '—' })
-                                  : '—'}
-                              </span>
-                            </div>
-                            <div className="truncate">
-                              <span className="text-indigo-600 font-medium">Return By / Ledger: </span>
-                              <span className="text-indigo-950 font-semibold">
-                                {item.replacement_summary.customer_name || '—'}
-                              </span>
-                            </div>
-                            <div>
-                              <span className="text-indigo-600 font-medium">Accepted: </span>
-                              <span className="text-indigo-950 font-semibold">
-                                {item.replacement_summary.accepted_return_price != null
-                                  ? `₹${formatNumber(item.replacement_summary.accepted_return_price)}`
-                                  : '—'}
-                                {item.replacement_summary.return_tag ? ` · ${item.replacement_summary.return_tag}` : ''}
-                              </span>
-                            </div>
-                          </div>
-                        )}
+                          );
+                        })()}
 
                         {/* In-Cart lock info */}
                         {item.tag === 'in-cart' && item.in_cart_info && (

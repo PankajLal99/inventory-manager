@@ -4323,53 +4323,121 @@ export default function InvoiceDetail() {
                     </span>
                     <span className="text-xs text-gray-500">Enter accepted rate per unit (≤ sold rate)</span>
                   </div>
-                  <div className="divide-y divide-gray-200 max-h-72 overflow-y-auto">
+                  <div className="divide-y divide-gray-200 max-h-80 overflow-y-auto">
                     {replItems.map((it: any) => {
                       const qty = parseFloat(String(it.quantity ?? '1')) || 0;
+                      const origCost = parseFloat(String(it.purchase_price ?? it.product_purchase_price ?? '0')) || 0;
                       const origSold = parseFloat(String(it.original_sold_unit_price ?? it.unit_price ?? '0')) || 0;
                       const actualSold = it.actual_sold_unit_price != null ? parseFloat(String(it.actual_sold_unit_price)) || 0 : origSold;
                       const maxAllowed = Math.max(origSold, actualSold);
+                      const margin = maxAllowed - origCost;
                       const rawVal = replLinePrices[it.id] ?? '';
                       const rateNum = parseFloat(rawVal) || 0;
-                      const lineTotal = qty * Math.max(0, rateNum);
                       const isOverMax = maxAllowed > 0 && rateNum > maxAllowed + 0.001;
                       const barcodeLabel = it.barcode_value || it.sold_barcode_value || '';
+                      const fmtDate = (d: string | null | undefined) => {
+                        if (!d) return null;
+                        const dt = new Date(d);
+                        if (Number.isNaN(dt.getTime())) return null;
+                        return dt.toLocaleDateString('en-GB');
+                      };
+                      const purchasedStr = fmtDate(it.product_purchase_date);
+                      const soldStr = fmtDate(it.original_sold_date);
+                      const tagStr = String(it.replacement_return_tag || '').toLowerCase();
+                      const tagBadgeCls =
+                        tagStr === 'defective'
+                          ? 'bg-red-50 border-red-200 text-red-700'
+                          : tagStr === 'unknown'
+                            ? 'bg-amber-50 border-amber-200 text-amber-800'
+                            : 'bg-emerald-50 border-emerald-200 text-emerald-700';
+
                       return (
-                        <div key={it.id} className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white">
-                          <div className="min-w-0 flex-1">
-                            <div className="text-sm font-medium text-gray-900 truncate">{it.product_name || 'Item'}</div>
-                            <div className="text-xs text-gray-500 flex flex-wrap gap-2 mt-0.5">
-                              {barcodeLabel && <span className="font-mono bg-gray-100 px-1.5 py-0.5 rounded">{barcodeLabel}</span>}
-                              <span>Qty: <strong>{qty}</strong></span>
-                              <span>Sold: <strong>₹{formatNumber(maxAllowed)}</strong></span>
-                              {it.replacement_return_tag && (
-                                <span className="uppercase font-semibold text-blue-700">{it.replacement_return_tag}</span>
+                        <div key={it.id} className="p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white">
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <div className="text-sm font-bold text-red-900 leading-snug">
+                              {it.product_name || 'Item'}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                              {barcodeLabel && (
+                                <span className="font-mono font-semibold bg-gray-100 border border-gray-200 text-gray-800 px-2 py-0.5 rounded">
+                                  {barcodeLabel}
+                                </span>
+                              )}
+                              {it.original_invoice_number && (
+                                <span className="font-mono bg-white border border-gray-200 text-gray-700 px-2 py-0.5 rounded">
+                                  {it.original_invoice_number}
+                                </span>
+                              )}
+                              {qty > 1 && (
+                                <span className="bg-gray-100 text-gray-700 px-2 py-0.5 rounded font-medium">
+                                  Qty {qty}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                              {purchasedStr && (
+                                <span className="bg-sky-50 border border-sky-200 text-sky-900 px-2 py-0.5 rounded">
+                                  Purchased <strong>{purchasedStr}</strong>
+                                </span>
+                              )}
+                              {soldStr && (
+                                <span className="bg-sky-50 border border-sky-200 text-sky-900 px-2 py-0.5 rounded">
+                                  Sold <strong>{soldStr}</strong>
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                              {it.original_customer_name && (
+                                <span className="bg-indigo-50 border border-indigo-200 text-indigo-800 px-2 py-0.5 rounded">
+                                  Buyer <strong>{it.original_customer_name}</strong>
+                                </span>
+                              )}
+                              {it.original_store_name && (
+                                <span className="bg-slate-100 border border-slate-200 text-slate-700 px-2 py-0.5 rounded">
+                                  Store <strong>{it.original_store_name}</strong>
+                                </span>
                               )}
                             </div>
                           </div>
-                          <div className="flex items-center gap-3 flex-shrink-0">
-                            <div className="w-28">
-                              <label className="block text-[11px] text-gray-500 mb-0.5">Accepted Rate (₹)</label>
+
+                          <div className="flex flex-wrap items-stretch gap-2 flex-shrink-0">
+                            <div className="border border-gray-200 rounded-lg px-2.5 py-1.5 text-center min-w-[78px] flex flex-col justify-center">
+                              <div className="text-[10px] font-semibold uppercase text-gray-500">Orig. Cost</div>
+                              <div className="text-sm font-bold text-gray-900">₹{formatNumber(origCost)}</div>
+                            </div>
+                            <div className="border border-gray-200 rounded-lg px-2.5 py-1.5 text-center min-w-[86px] flex flex-col justify-center">
+                              <div className="text-[10px] font-semibold uppercase text-gray-500">Sold Price</div>
+                              <div className="text-sm font-bold text-gray-900">₹{formatNumber(maxAllowed)}</div>
+                              <div className={`text-[10px] font-semibold ${margin >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+                                Margin ₹{formatNumber(margin)}
+                              </div>
+                            </div>
+                            {tagStr && (
+                              <div className={`border rounded-lg px-2.5 py-1.5 text-center flex flex-col justify-center min-w-[74px] ${tagBadgeCls}`}>
+                                <div className="text-[10px] font-semibold uppercase opacity-80">Tag</div>
+                                <div className="text-xs font-bold uppercase">{tagStr}</div>
+                              </div>
+                            )}
+                            <div className="border border-gray-200 rounded-lg px-2.5 py-1.5 w-32 flex flex-col justify-center">
+                              <label className="block text-[10px] font-semibold uppercase text-gray-500 text-right mb-0.5">
+                                Accepted (₹)
+                              </label>
                               <Input
                                 type="number"
                                 step="0.01"
                                 min="0"
                                 max={maxAllowed > 0 ? maxAllowed : undefined}
-                                placeholder="0.00"
+                                placeholder="0"
                                 value={rawVal}
                                 onChange={(e) => {
                                   const v = e.target.value;
                                   setReplLinePrices((prev) => ({ ...prev, [it.id]: v }));
                                 }}
-                                className={`h-8 text-sm font-semibold ${isOverMax ? 'border-red-500 bg-red-50' : ''}`}
+                                className={`h-8 text-sm font-bold text-right ${isOverMax ? 'border-red-500 bg-red-50' : ''}`}
                               />
-                              {isOverMax && (
-                                <span className="text-[10px] text-red-600">Max ₹{formatNumber(maxAllowed)}</span>
-                              )}
-                            </div>
-                            <div className="w-24 text-right">
-                              <div className="text-[11px] text-gray-500">Line Total</div>
-                              <div className="text-sm font-bold text-gray-900">₹{formatNumber(lineTotal)}</div>
+                              <div className={`text-[10px] text-right mt-0.5 ${isOverMax ? 'text-red-600 font-semibold' : 'text-gray-400'}`}>
+                                {isOverMax ? `Max ₹${formatNumber(maxAllowed)}` : `≤ ₹${formatNumber(maxAllowed)}`}
+                              </div>
                             </div>
                           </div>
                         </div>
