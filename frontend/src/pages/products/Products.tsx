@@ -1407,7 +1407,7 @@ export default function Products() {
       case 'new':
         return ['S.No', 'Name', 'Brand', 'Category', 'Total Stock', 'Status', 'Actions', 'Low Stock Limit'];
       case 'sold':
-        return ['S.No', 'Name', 'Short Code', 'Brand', 'Category', 'Status', 'Actions'];
+        return ['S.No', 'Name', 'Brand', 'Category', 'Quantity', 'Status', 'Actions'];
       case 'unknown':
         return ['S.No', 'Name', 'Short Code', 'Brand', 'Category', 'Status', 'Actions'];
       case 'returned':
@@ -2329,7 +2329,7 @@ export default function Products() {
               )}
             </div>
           </div>
-        ) : (tagFilter === 'sold' || tagFilter === 'unknown' || tagFilter === 'returned') ? (
+        ) : (tagFilter === 'unknown' || tagFilter === 'returned') ? (
           <>
             <Table headers={getTableHeaders(tagFilter)}>
               {filteredProducts.length > 0 ? (() => {
@@ -2339,7 +2339,7 @@ export default function Products() {
                 if (barcodes.length === 0) return [];
 
                 const statusVariant: 'info' | 'warning' = tagFilter === 'unknown' ? 'warning' : 'info';
-                const statusLabel = tagFilter === 'sold' ? 'Sold' : tagFilter === 'unknown' ? 'Unknown' : 'Returned';
+                const statusLabel = tagFilter === 'unknown' ? 'Unknown' : 'Returned';
 
                 return barcodes.map((barcode: any, index: number) => {
                   serial += 1;
@@ -2382,16 +2382,6 @@ export default function Products() {
                             <Eye className="h-3.5 w-3.5" />
                           </button>
                             {renderProductImageAction(product)}
-                          {tagFilter === 'sold' && !isRetailUser && (
-                            <button
-                              onClick={() => handleDeleteProduct(product.id, product.name)}
-                              className="flex items-center justify-center w-8 h-8 text-red-600 bg-red-50 border border-red-200 rounded-md hover:bg-red-100 hover:border-red-300 hover:text-red-700 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
-                              title="Delete Product"
-                              disabled={deleteProductMutation.isPending}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          )}
                         </div>
                       </td>
                     </tr>
@@ -2403,11 +2393,9 @@ export default function Products() {
                   <td colSpan={getTableHeaders(tagFilter).length} className="px-6 py-8 text-center text-gray-500">
                     {productsList.length === 0
                       ? listEmptyMessage
-                      : tagFilter === 'sold'
-                        ? 'No sold products found.'
-                        : tagFilter === 'unknown'
-                          ? 'No unknown products found.'
-                          : 'No returned products found.'}
+                      : tagFilter === 'unknown'
+                        ? 'No unknown products found.'
+                        : 'No returned products found.'}
                   </td>
                 </tr>
               )}
@@ -2558,7 +2546,7 @@ export default function Products() {
                         </td>
                       ) : null;
                     case 'Quantity':
-                      return (currentTagFilter === 'unknown' || currentTagFilter === 'returned' || currentTagFilter === 'defective' || currentTagFilter === 'in-cart') ? (
+                      return (currentTagFilter === 'sold' || currentTagFilter === 'unknown' || currentTagFilter === 'returned' || currentTagFilter === 'defective' || currentTagFilter === 'in-cart') ? (
                         <td key={cellKey} className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                           <span className="font-medium">{product.barcodeCount || 0}</span>
                         </td>

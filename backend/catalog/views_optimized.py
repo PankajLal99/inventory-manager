@@ -378,7 +378,7 @@ def _optimized_product_list_internal(request):
                     purchase__deleted_at__isnull=True,
                 ).values('product_id').annotate(wh=Sum('warehouse_quantity'))
             }
-    elif is_lite and page_results and tag in ('sold', 'unknown', 'returned'):
+    elif is_lite and page_results and tag in ('unknown', 'returned'):
         page_product_ids = [p.id for p in page_results if getattr(p, 'id', None)]
         if page_product_ids:
             bc_rows = (
