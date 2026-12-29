@@ -480,6 +480,45 @@ export default function Invoices() {
   const invoices: Invoice[] = data?.data?.results || data?.data?.results || data?.data || [];
   const rawData = data?.data && typeof data.data === 'object' ? data.data : null;
   const pageDate = rawData && 'page_date' in rawData ? (rawData.page_date as string) : null;
+  const isNonRepairStoreSelected =
+    defaultStore != null && String((defaultStore as any).shop_type || '').toLowerCase() !== 'repair';
+  const repairEffFrom = (!useFilteredMode && pageDate) ? pageDate : effectiveDateFrom;
+  const repairEffTo = (!useFilteredMode && pageDate) ? pageDate : effectiveDateTo;
+  const shouldFetchRepairProfit =
+    canSeeTotalColumn &&
+    !showExchange &&
+    !showReplacement &&
+    !isNonRepairStoreSelected &&
+    Boolean(repairEffFrom || repairEffTo || isSearching);
+
+  const { data: deliveredRepairData } = useQuery({
+    queryKey: [
+      'invoices-delivered-repair-profit',
+      repairEffFrom || '',
+      repairEffTo || '',
+      defaultStore?.id ?? 'all',
+      search.trim(),
+    ],
+    queryFn: async () => {
+      const params: Record<string, any> = {
+        repair_status: 'delivered',
+        unpaginated: 'true',
+      };
+      if (repairEffFrom && repairEffTo && repairEffFrom === repairEffTo) {
+        params.delivery_date = repairEffFrom;
+      } else {
+        if (repairEffFrom) params.date_from = repairEffFrom;
+        if (repairEffTo) params.date_to = repairEffTo;
+      }
+      if (defaultStore?.id) params.store = defaultStore.id;
+      if (search.trim()) params.search = search.trim();
+      const res = await posApi.repair.invoices.list(params);
+      return res.data;
+    },
+    enabled: shouldFetchRepairProfit,
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
   const paginationInfo = rawData && 'count' in rawData ? {
     totalItems: rawData.count as number,
     totalPages: (rawData.total_pages as number) ?? 1,
@@ -603,16 +642,27 @@ export default function Invoices() {
   const wholesaleCreditQty = sumQty(wholesaleCreditInvoices);
   const creditDifference = retailCreditDifference + wholesaleCreditDifference;
 
-  const replacementProfitSummary = rawData?.replacement_profit_summary || null;
-  const standaloneReplRefunded = parseAmount(replacementProfitSummary?.standalone_refunded_total);
-  const standaloneReplCostRecovered = parseAmount(replacementProfitSummary?.standalone_cost_recovered_total);
-  const replacementMarginImpact = parseAmount(replacementProfitSummary?.replacement_margin_impact);
-  const standaloneReplItemsCount = Number(replacementProfitSummary?.items_count || 0);
-  const exchangeProfitTotal = parseAmount(replacementProfitSummary?.exchange_profit_total);
-  const exchangeItemsCount = Number(replacementProfitSummary?.exchange_items_count || 0);
-  const repairProfitSummary = rawData?.repair_profit_summary || null;
-  const repairProfit = parseAmount(repairProfitSummary?.repair_profit);
-  const repairProfitCount = Number(repairProfitSummary?.count || 0);
+  const deliveredRepairRaw: any[] = Array.isArray(deliveredRepairData?.results)
+    ? deliveredRepairData.results
+    : Array.isArray(deliveredRepairData)
+      ? deliveredRepairData
+      : [];
+  const deliveredRepairList = shouldFetchRepairProfit
+    ? deliveredRepairRaw.filter((inv) => {
+        if (!repairEffFrom && !repairEffTo) return true;
+        if (repairEffFrom && repairEffTo && repairEffFrom === repairEffTo) return true;
+        const d = inv?.repair?.delivery_date ? String(inv.repair.delivery_date).slice(0, 10) : '';
+        if (!d) return false;
+        if (repairEffFrom && d < repairEffFrom) return false;
+        if (repairEffTo && d > repairEffTo) return false;
+        return true;
+      })
+    : [];
+  const repairProfit = deliveredRepairList.reduce(
+    (s, inv) => s + (parseAmount(inv?.computed_paid) - parseAmount(inv?.computed_total)),
+    0,
+  );
+  const repairProfitCount = deliveredRepairList.length;
   const replacementCostTotal = showReplacement
     ? -filteredInvoices.reduce((s, inv) => s + invoiceDisplayTotal(inv), 0)
     : 0;
@@ -620,7 +670,7 @@ export default function Invoices() {
     ? -filteredInvoices.reduce((s, inv) => s + invoiceDisplayPaid(inv), 0)
     : 0;
   const replacementMarginTotal = replacementPaidTotal - replacementCostTotal;
-  const combinedProfit = paidDifference + creditDifference + replacementMarginImpact + repairProfit;
+  const combinedProfit = paidDifference + creditDifference + repairProfit;
 
   // Exchange-only bifurcation (computed strictly from exchange_snapshots, never mixed with whole-invoice costing)
   const exchangeBifurcation = (() => {
@@ -1482,31 +1532,11 @@ export default function Invoices() {
                       </TableRow>
                     </>
                   )}
-                  <TableRow className="bg-red-50/70 border-t border-gray-200 font-medium">
-                    <TableCell colSpan={5}>
-                      <span>Replacement Profit Less (−)</span>
-                      <span className="ml-2 text-xs text-red-700/80 font-normal">
-                        ({standaloneReplItemsCount} item{standaloneReplItemsCount === 1 ? '' : 's'})
-                        {standaloneReplRefunded > 0
-                          ? ` — Refunded -₹${formatNumber(standaloneReplRefunded)} · Cost recovered -₹${formatNumber(standaloneReplCostRecovered)}`
-                          : ' — Total replacement of this date (Cost − Refunded)'}
-                      </span>
-                      {exchangeItemsCount > 0 && (
-                        <span className="ml-2 text-xs text-indigo-700 font-normal">
-                          · Swap Profit ({exchangeItemsCount}): {formatSignedINR(exchangeProfitTotal)}
-                        </span>
-                      )}
-                    </TableCell>
-                    <TableCell align="right" className={replacementMarginImpact < 0 ? 'text-red-600 font-semibold' : 'text-gray-800 font-semibold'}>
-                      {formatSignedINR(replacementMarginImpact)}
-                    </TableCell>
-                    <TableCell>{' '}</TableCell>
-                  </TableRow>
                   <TableRow className="bg-purple-50/70 border-t border-gray-200 font-medium">
                     <TableCell colSpan={5}>
                       <span>Repairing Profit</span>
                       <span className="ml-2 text-xs text-purple-800/80 font-normal">
-                        ({repairProfitCount} job{repairProfitCount === 1 ? '' : 's'}) — Done &amp; Delivered repair jobs
+                        ({repairProfitCount} job{repairProfitCount === 1 ? '' : 's'}) — Delivered repair jobs
                       </span>
                     </TableCell>
                     <TableCell align="right" className={repairProfit < 0 ? 'text-red-600' : 'text-purple-800'}>
@@ -1518,7 +1548,7 @@ export default function Invoices() {
                     <TableCell colSpan={5}>
                       <span>Grand Total Profit</span>
                       <span className="ml-2 text-xs text-gray-600 font-normal">
-                        — Retail + Wholesale Credit + Repairing − Replacement
+                        — Retail + Wholesale Credit + Repairing
                       </span>
                     </TableCell>
                     <TableCell align="right" className={combinedProfit < 0 ? 'text-red-600' : 'text-emerald-700'}>
@@ -1754,26 +1784,13 @@ export default function Invoices() {
                   <span className={wholesaleCreditDifference < 0 ? 'text-red-600' : 'text-orange-800'}>{formatSignedINR(wholesaleCreditDifference)}</span>
                 </div>
                 <div className="flex justify-between items-center">
-                  <span className="text-gray-700">
-                    Replacement Profit Less (−) ({standaloneReplItemsCount} item{standaloneReplItemsCount === 1 ? '' : 's'})
-                    {standaloneReplRefunded > 0 && (
-                      <span className="block text-[11px] text-red-700 font-normal">
-                        Refunded -₹{formatNumber(standaloneReplRefunded)} · Cost -₹{formatNumber(standaloneReplCostRecovered)}
-                      </span>
-                    )}
-                  </span>
-                  <span className={replacementMarginImpact < 0 ? 'text-red-600 font-semibold' : 'text-gray-800'}>
-                    {formatSignedINR(replacementMarginImpact)}
-                  </span>
-                </div>
-                <div className="flex justify-between items-center">
                   <span className="text-gray-700">Repairing Profit ({repairProfitCount} job{repairProfitCount === 1 ? '' : 's'})</span>
                   <span className={repairProfit < 0 ? 'text-red-600' : 'text-purple-800'}>{formatSignedINR(repairProfit)}</span>
                 </div>
                 <div className="flex justify-between items-center pt-2 border-t border-gray-200 font-semibold">
                   <span className="text-gray-700">
                     Grand Total Profit
-                    <span className="block text-[11px] text-gray-500 font-normal">Retail + Wholesale Credit + Repairing − Replacement</span>
+                    <span className="block text-[11px] text-gray-500 font-normal">Retail + Wholesale Credit + Repairing</span>
                   </span>
                   <span className={combinedProfit < 0 ? 'text-red-600' : 'text-emerald-700'}>{formatSignedINR(combinedProfit)}</span>
                 </div>
