@@ -347,8 +347,21 @@ def _apply_replacement_pos_checkout(
         if barcode_obj:
             # For pending drafts created after immediate-return was enabled, the
             # barcode/stock return was already applied at draft creation.
+            # Also if the barcode was already resold on a newer invoice after the
+            # pending draft was created, do NOT overwrite the newer sale's 'sold' tag.
+            resold_after_pending = (
+                invoice.replacement_mode == 'pending'
+                and InvoiceItem.objects.filter(
+                    barcode=barcode_obj,
+                    invoice__is_replacement_return=False,
+                    invoice_id__gt=invoice.id,
+                )
+                .exclude(invoice__status='void')
+                .exists()
+            )
             already_applied_on_pending = (
-                invoice.replacement_mode == 'pending' and barcode_obj.tag != 'sold'
+                invoice.replacement_mode == 'pending'
+                and (barcode_obj.tag != 'sold' or resold_after_pending)
             )
             if not already_applied_on_pending:
                 ok, msg = validate_barcode_for_replacement(barcode_obj)
