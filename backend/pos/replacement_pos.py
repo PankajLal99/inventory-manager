@@ -854,6 +854,63 @@ def replacement_pos_finalize(request, pk):
     invoice.created_at = replacement_effective_at
     invoice.save(update_fields=['replacement_date', 'created_at'])
 
+    lines_data = request.data.get('lines')
+    if isinstance(lines_data, list) and lines_data:
+        by_item_id = {
+            item.id: item
+            for item in invoice.items.select_related('original_invoice_item', 'original_invoice_item__invoice').all()
+        }
+        for raw_line in lines_data:
+            if not isinstance(raw_line, dict):
+                return Response({'error': 'Each line must be an object.'}, status=status.HTTP_400_BAD_REQUEST)
+            try:
+                item_id = int(raw_line.get('invoice_item_id'))
+            except (TypeError, ValueError):
+                return Response({'error': 'invoice_item_id must be an integer.'}, status=status.HTTP_400_BAD_REQUEST)
+            item = by_item_id.get(item_id)
+            if not item:
+                return Response(
+                    {'error': f'Invoice item {item_id} does not belong to this invoice.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            try:
+                accepted = _parse_decimal(
+                    raw_line.get('accepted_return_price'),
+                    'accepted_return_price',
+                )
+                if accepted < Decimal('0'):
+                    raise ValueError('accepted_return_price cannot be negative.')
+            except ValueError as e:
+                return Response({'error': str(e), 'message': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+            accepted_q = accepted.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+            ceil_u_q = (
+                item.original_sold_unit_price
+                if item.original_sold_unit_price is not None
+                else item.unit_price or Decimal('0.00')
+            ).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+            actual_q = (
+                item.actual_sold_unit_price.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                if item.actual_sold_unit_price is not None
+                else None
+            )
+            max_allowed = max(ceil_u_q, actual_q) if actual_q is not None else ceil_u_q
+            if max_allowed > Decimal('0.00') and accepted_q > max_allowed:
+                return Response(
+                    {
+                        'error': 'Accepted price cannot exceed original/actual sold unit price for each line.',
+                        'message': 'Accepted price cannot exceed original/actual sold unit price for each line.',
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            item.manual_unit_price = accepted_q
+            item.accepted_return_price = accepted_q
+            item.line_total = (item.quantity * accepted_q).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+            item.save(update_fields=['manual_unit_price', 'accepted_return_price', 'line_total'])
+
+        update_invoice_totals(invoice)
+
     try:
         _apply_replacement_pos_checkout(
             invoice, request, settlement_type,

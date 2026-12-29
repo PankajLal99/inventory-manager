@@ -328,7 +328,13 @@ export const posApi = {
       create: (data: any) => api.post('/pos/replacement-pos/create/', data),
       finalize: (
         id: number,
-        data: { settlement_invoice_type: string; replacement_date?: string; cash_amount?: string | null; upi_amount?: string | null }
+        data: {
+          settlement_invoice_type: string;
+          replacement_date?: string;
+          cash_amount?: string | null;
+          upi_amount?: string | null;
+          lines?: Array<{ invoice_item_id: number; accepted_return_price: string }>;
+        }
       ) =>
         api.post(`/pos/replacement-pos/${id}/finalize/`, data),
       listCarts: () => api.get('/pos/replacement-pos/carts/'),

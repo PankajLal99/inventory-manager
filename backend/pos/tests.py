@@ -2477,6 +2477,47 @@ class ReplacementPosAPITests(APITestCase):
         self.barcode.refresh_from_db()
         self.assertEqual(self.barcode.tag, 'returned')
 
+    def test_replacement_pos_finalize_pending_with_line_rates_credits_ledger(self):
+        create_url = reverse('replacement-pos-create')
+        r = self.client.post(
+            create_url,
+            {
+                'mode': 'pending',
+                'customer': self.customer.id,
+                'lines': [
+                    {
+                        'original_invoice_item_id': self.line.id,
+                        'return_tag': 'returned',
+                        'accepted_return_price': '0',
+                    }
+                ],
+            },
+            format='json',
+        )
+        self.assertEqual(r.status_code, status.HTTP_201_CREATED, r.data)
+        inv_id = r.data['id']
+        item_id = r.data['items'][0]['id']
+
+        finalize_url = reverse('replacement-pos-finalize', kwargs={'pk': inv_id})
+        fin = self.client.post(
+            finalize_url,
+            {
+                'settlement_invoice_type': 'credit',
+                'lines': [
+                    {
+                        'invoice_item_id': item_id,
+                        'accepted_return_price': '80.00',
+                    }
+                ],
+            },
+            format='json',
+        )
+        self.assertEqual(fin.status_code, status.HTTP_200_OK, fin.data)
+        self.assertEqual(fin.data['status'], 'credit')
+        self.assertEqual(Decimal(str(fin.data['total'])), Decimal('80.00'))
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.credit_balance, Decimal('80.00'))
+
     def test_replacement_pos_create_instant_restores_barcode_and_credit(self):
         url = reverse('replacement-pos-create')
         body = {
