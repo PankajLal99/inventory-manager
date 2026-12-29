@@ -1293,13 +1293,13 @@ export default function Invoices() {
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center gap-1.5">
-                        {invoice.credit_customer_id && (
+                        {(invoice.credit_customer_id !== undefined ? invoice.credit_customer_id : invoice.customer) && (
                           <Button
                             variant="outline"
                             size="sm"
                             onClick={(e) => {
                               e.stopPropagation();
-                              navigate(`/credit-ledger/${invoice.credit_customer_id}`);
+                              navigate(`/credit-ledger/${invoice.credit_customer_id ?? invoice.customer}`);
                             }}
                             className="gap-1.5"
                             title="Open customer credit ledger"
@@ -1664,14 +1664,14 @@ export default function Invoices() {
                           <div className="text-sm font-semibold text-green-600">₹{formatNumber(invoiceDisplayPaid(invoice))}</div>
                         </div>
                       </div>
-                      {invoice.credit_customer_id && (
+                      {(invoice.credit_customer_id !== undefined ? invoice.credit_customer_id : invoice.customer) && (
                         <div className="mt-3 pt-2 border-t border-gray-100 flex justify-end">
                           <Button
                             variant="outline"
                             size="sm"
                             onClick={(e) => {
                               e.stopPropagation();
-                              navigate(`/credit-ledger/${invoice.credit_customer_id}`);
+                              navigate(`/credit-ledger/${invoice.credit_customer_id ?? invoice.customer}`);
                             }}
                             className="gap-1.5"
                           >

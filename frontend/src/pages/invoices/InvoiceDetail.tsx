@@ -2786,11 +2786,11 @@ export default function InvoiceDetail() {
 
               {/* Secondary Actions */}
               <div className="flex flex-col sm:flex-row gap-2 sm:justify-end">
-                {inv.credit_customer_id && (
+                {(inv.credit_customer_id !== undefined ? inv.credit_customer_id : inv.customer) && (
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => navigate(`/credit-ledger/${inv.credit_customer_id}`)}
+                    onClick={() => navigate(`/credit-ledger/${inv.credit_customer_id ?? inv.customer}`)}
                     className="w-full sm:w-auto"
                   >
                     <BookOpen className="h-4 w-4 mr-2" />
