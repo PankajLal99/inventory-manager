@@ -16,6 +16,7 @@ import {
   BarChart3,
   ArrowLeftRight,
   ArrowRight,
+  BookOpen,
 } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { DateRangePreset, formatAppDate, formatNumber, isMtShopCustomer, MT_SHOP_BADGE_CLASS, MT_SHOP_MOBILE_CARD_CLASS, MT_SHOP_TABLE_ROW_CLASS } from '../../lib/utils';
@@ -1291,6 +1292,21 @@ export default function Invoices() {
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center gap-1.5">
+                        {invoice.customer && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              navigate(`/credit-ledger/${invoice.customer}`);
+                            }}
+                            className="gap-1.5"
+                            title="Open customer credit ledger"
+                          >
+                            <BookOpen className="h-4 w-4 flex-shrink-0" />
+                            <span>View Ledger</span>
+                          </Button>
+                        )}
                         <Button
                           variant="outline"
                           size="sm"
@@ -1647,6 +1663,22 @@ export default function Invoices() {
                           <div className="text-sm font-semibold text-green-600">₹{formatNumber(invoiceDisplayPaid(invoice))}</div>
                         </div>
                       </div>
+                      {invoice.customer && (
+                        <div className="mt-3 pt-2 border-t border-gray-100 flex justify-end">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              navigate(`/credit-ledger/${invoice.customer}`);
+                            }}
+                            className="gap-1.5"
+                          >
+                            <BookOpen className="h-4 w-4 flex-shrink-0" />
+                            <span>View Ledger</span>
+                          </Button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>
