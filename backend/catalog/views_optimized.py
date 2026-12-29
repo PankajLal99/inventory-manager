@@ -378,6 +378,26 @@ def _optimized_product_list_internal(request):
                     purchase__deleted_at__isnull=True,
                 ).values('product_id').annotate(wh=Sum('warehouse_quantity'))
             }
+    elif is_lite and page_results and tag in ('sold', 'unknown', 'returned'):
+        page_product_ids = [p.id for p in page_results if getattr(p, 'id', None)]
+        if page_product_ids:
+            bc_rows = (
+                Barcode.objects.filter(
+                    product_id__in=page_product_ids,
+                    tag__in=barcode_tags,
+                    purchase__deleted_at__isnull=True,
+                )
+                .exclude(purchase__status='draft')
+                .values('id', 'product_id', 'barcode', 'short_code', 'tag')
+                .order_by('id')
+            )
+            for row in bc_rows:
+                lite_barcodes_by_product.setdefault(row['product_id'], []).append({
+                    'id': row['id'],
+                    'barcode': row['barcode'],
+                    'short_code': row['short_code'],
+                    'tag': row['tag'],
+                })
 
     context = {
         'request': request,
