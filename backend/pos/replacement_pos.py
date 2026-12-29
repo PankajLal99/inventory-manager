@@ -685,7 +685,7 @@ def _replacement_pos_create_body(request):
                 raise ValueError('Actual sold price override is only allowed on pending-cleared bills.')
             actual_q = actual_raw.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
         else:
-            actual_q = ceil_u_q if orig_pending_cleared else None
+            actual_q = ceil_u_q if (orig_pending_cleared and mode == 'instant') else None
 
         max_allowed = max(ceil_u_q, actual_q) if (orig_pending_cleared and actual_q is not None) else ceil_u_q
 
