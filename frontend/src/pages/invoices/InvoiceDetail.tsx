@@ -2790,7 +2790,13 @@ export default function InvoiceDetail() {
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => navigate(`/credit-ledger/${inv.credit_customer_id ?? inv.customer}`)}
+                    onClick={() =>
+                      navigate(
+                        inv.credit_customer_id
+                          ? `/credit-ledger/${inv.credit_customer_id}`
+                          : `/credit-ledger/${inv.customer}?from_pos_customer=1`
+                      )
+                    }
                     className="w-full sm:w-auto"
                   >
                     <BookOpen className="h-4 w-4 mr-2" />

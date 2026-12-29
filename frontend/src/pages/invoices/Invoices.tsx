@@ -1299,7 +1299,11 @@ export default function Invoices() {
                             size="sm"
                             onClick={(e) => {
                               e.stopPropagation();
-                              navigate(`/credit-ledger/${invoice.credit_customer_id ?? invoice.customer}`);
+                              navigate(
+                                invoice.credit_customer_id
+                                  ? `/credit-ledger/${invoice.credit_customer_id}`
+                                  : `/credit-ledger/${invoice.customer}?from_pos_customer=1`
+                              );
                             }}
                             className="gap-1.5"
                             title="Open customer credit ledger"
@@ -1671,7 +1675,11 @@ export default function Invoices() {
                             size="sm"
                             onClick={(e) => {
                               e.stopPropagation();
-                              navigate(`/credit-ledger/${invoice.credit_customer_id ?? invoice.customer}`);
+                              navigate(
+                                invoice.credit_customer_id
+                                  ? `/credit-ledger/${invoice.credit_customer_id}`
+                                  : `/credit-ledger/${invoice.customer}?from_pos_customer=1`
+                              );
                             }}
                             className="gap-1.5"
                           >

@@ -282,6 +282,8 @@ export default function CreditLedgerDetail() {
     }
   }, [searchParams, customerId]);
 
+  const fromPosCustomer = searchParams.get('from_pos_customer') === '1';
+
   const { data: customers = [] } = useQuery({
     queryKey: ['credit-ledger-customers', ''],
     queryFn: async () => {
@@ -289,6 +291,16 @@ export default function CreditLedgerDetail() {
       return res.data || [];
     },
   });
+
+  useEffect(() => {
+    if (!fromPosCustomer || !customerId || (customers as any[]).length === 0) return;
+    const matched = (customers as any[]).find(
+      (c) => String(c.linked_customer) === String(customerId)
+    );
+    if (matched) {
+      navigate(`/credit-ledger/${matched.id}`, { replace: true });
+    }
+  }, [fromPosCustomer, customerId, customers, navigate]);
 
   const customerMeta = useMemo(
     () => (customers as any[]).find((c) => String(c.id) === String(customerId)),
@@ -311,7 +323,7 @@ export default function CreditLedgerDetail() {
       });
       return res.data;
     },
-    enabled: !!customerId,
+    enabled: !!customerId && !fromPosCustomer,
   });
 
   const selectedCustomer = statement?.customer || customerMeta;
