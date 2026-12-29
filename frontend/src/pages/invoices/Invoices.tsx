@@ -15,6 +15,7 @@ import {
   Loader2,
   BarChart3,
   ArrowLeftRight,
+  ArrowRight,
 } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { DateRangePreset, formatAppDate, formatNumber, isMtShopCustomer, MT_SHOP_BADGE_CLASS, MT_SHOP_MOBILE_CARD_CLASS, MT_SHOP_TABLE_ROW_CLASS } from '../../lib/utils';
@@ -532,6 +533,21 @@ export default function Invoices() {
   const overallPendingSummary = rawData?.overall_pending_summary || null;
   const overallPendingCount = Number(overallPendingSummary?.count || 0);
   const overallPendingAmount = parseAmount(overallPendingSummary?.total_amount);
+
+  const viewPendingInvoices = (mode: 'filtered' | 'overall' | 'rp') => {
+    setInvoiceTypeFilter('pending');
+    setCurrentPage(1);
+    if (mode === 'filtered') {
+      return;
+    }
+    setSearch('');
+    setEmojiFilter('');
+    setShowExchange(false);
+    setShowReplacement(mode === 'rp');
+    setSelectedStoreId(null);
+    setDatePreset('custom');
+    setDateRange({ startDate: '', endDate: '' });
+  };
   const totalInvoices = filteredInvoices.length;
   const paidInvoices = filteredInvoices.filter(inv => inv.status === 'paid').length;
   // Footer totals should exclude pending type, draft status, and replacement-return rows.
@@ -848,8 +864,19 @@ export default function Invoices() {
           </Card>
             <Card>
               <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-gray-600">Pending Invoice Amount</p>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-medium text-gray-600">Pending Invoice Amount</p>
+                    <button
+                      type="button"
+                      onClick={() => viewPendingInvoices('filtered')}
+                      title="View pending invoices in current filter"
+                      aria-label="View pending invoices in current filter"
+                      className="inline-flex items-center gap-0.5 text-xs font-medium text-amber-700 hover:text-amber-900 hover:underline shrink-0"
+                    >
+                      View <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                   <p className="text-2xl font-bold text-gray-900 mt-1 leading-tight">
                     ₹{formatNumber(totalPendingInvoiceAmount)}{' '}
                     <span className="text-base font-semibold text-gray-500" title="Product quantity on pending invoices">
@@ -859,7 +886,18 @@ export default function Invoices() {
                   {overallPendingSummary && (
                     <div className="mt-2 pt-2 border-t border-gray-100 space-y-1">
                       <div>
-                        <p className="text-xs font-medium text-gray-500">Overall Pending (All Dates · POS)</p>
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs font-medium text-gray-500">Overall Pending (All Dates · POS)</p>
+                          <button
+                            type="button"
+                            onClick={() => viewPendingInvoices('overall')}
+                            title="View all pending POS invoices contributing to this"
+                            aria-label="View all pending POS invoices"
+                            className="inline-flex items-center gap-0.5 text-xs font-medium text-amber-700 hover:text-amber-900 hover:underline shrink-0"
+                          >
+                            <ArrowRight className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                         <p className="text-lg font-bold text-amber-700 leading-tight mt-0.5">
                           {overallPendingCount}{' '}
                           <span className="text-sm font-semibold text-gray-600">
@@ -873,7 +911,18 @@ export default function Invoices() {
                       </div>
                       {Number((overallPendingSummary as any).rp_count || 0) > 0 && (
                         <div>
-                          <p className="text-[11px] font-medium text-purple-600">Pending RP (Returns)</p>
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-[11px] font-medium text-purple-600">Pending RP (Returns)</p>
+                            <button
+                              type="button"
+                              onClick={() => viewPendingInvoices('rp')}
+                              title="View pending RP (replacement-return) invoices contributing to this"
+                              aria-label="View pending RP invoices"
+                              className="inline-flex items-center gap-0.5 text-[11px] font-medium text-purple-700 hover:text-purple-900 hover:underline shrink-0"
+                            >
+                              <ArrowRight className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
                           <p className="text-sm font-bold text-purple-700 leading-tight">
                             {Number((overallPendingSummary as any).rp_count)}{' '}
                             <span className="text-xs font-semibold text-gray-600">
