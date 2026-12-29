@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import CreditDocColorPicker from '../CreditDocColorPicker';
+import EmojiClipboardBar from '../ui/EmojiClipboardBar';
 import { hydrateLedgerExportSplitFromServer } from '../../pages/credit/ledgerExportSettings';
 import { hydrateInvoiceExportSplitFromServer } from '../../pages/invoices/invoiceExportSettings';
 
@@ -96,28 +97,31 @@ export default function CreditLayout() {
             </div>
           </div>
 
-          <nav className="hidden md:flex items-center gap-1">
-            {navItems.map(({ path, label, icon: Icon }) => {
-              const active =
-                path === '/pos-credit'
-                  ? pathname === '/pos-credit'
-                  : isActive(pathname, path);
-              return (
-                <Link
-                  key={path}
-                  to={path}
-                  className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
-                    active
-                      ? 'bg-amber-100 text-amber-900'
-                      : 'text-gray-600 hover:bg-amber-50 hover:text-amber-900'
-                  }`}
-                >
-                  <Icon className="h-4 w-4" />
-                  {label}
-                </Link>
-              );
-            })}
-          </nav>
+          <div className="flex items-center justify-center gap-3">
+            <EmojiClipboardBar />
+            <nav className="hidden md:flex items-center gap-1">
+              {navItems.map(({ path, label, icon: Icon }) => {
+                const active =
+                  path === '/pos-credit'
+                    ? pathname === '/pos-credit'
+                    : isActive(pathname, path);
+                return (
+                  <Link
+                    key={path}
+                    to={path}
+                    className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
+                      active
+                        ? 'bg-amber-100 text-amber-900'
+                        : 'text-gray-600 hover:bg-amber-50 hover:text-amber-900'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" />
+                    {label}
+                  </Link>
+                );
+              })}
+            </nav>
+          </div>
 
           <div className="flex items-center gap-2">
             <button

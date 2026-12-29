@@ -13,6 +13,7 @@ import PrintSettingsModal from '../PrintSettings';
 import ThermalPrintSettingsModal from '../ThermalPrintSettings';
 import ProductNameColorRulesSettingsModal from '../ProductNameColorRulesSettings';
 import ShortcutsHelpModal from '../ShortcutsHelpModal';
+import EmojiClipboardBar from '../ui/EmojiClipboardBar';
 import {
   LayoutDashboard,
   Package,
@@ -596,24 +597,29 @@ export default function Layout() {
         }`}>
         {/* Top Navigation Bar */}
         <div className="sticky top-0 z-30 bg-white/80 backdrop-blur-md border-b border-gray-200/50 shadow-sm">
-          <div className="flex items-center justify-between h-16 px-6">
+          <div className="flex items-center justify-between h-16 px-3 sm:px-6 gap-2">
             {/* Left side - Mobile menu & Page title */}
-            <div className="flex items-center space-x-4">
+            <div className="flex-1 flex items-center space-x-4 min-w-0">
               <button
                 onClick={() => setSidebarOpen(true)}
                 className="lg:hidden text-gray-600 hover:text-gray-900 transition-colors p-2 rounded-lg hover:bg-gray-100"
               >
                 <Menu className="h-5 w-5" />
               </button>
-              <div className="hidden lg:block">
-                <h2 className="text-xl font-semibold text-gray-900">
+              <div className="hidden lg:block min-w-0">
+                <h2 className="text-xl font-semibold text-gray-900 truncate">
                   {getPageTitle()}
                 </h2>
               </div>
             </div>
 
+            {/* Center - Emoji Clipboard Bar */}
+            <div className="shrink-0 flex items-center justify-center">
+              <EmojiClipboardBar />
+            </div>
+
             {/* Right side - Actions & User menu */}
-            <div className="flex items-center space-x-3">
+            <div className="flex-1 flex items-center justify-end space-x-2 sm:space-x-3 min-w-0">
               {/* QR Code Scanner Button */}
               <button
                 onClick={() => setScannerOpen(true)}

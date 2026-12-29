@@ -9,7 +9,6 @@ import Table, { TableRow, TableCell } from '../../components/ui/Table';
 import Button from '../../components/ui/Button';
 import Modal from '../../components/ui/Modal';
 import Input from '../../components/ui/Input';
-import EmojiQuickInsert from '../../components/ui/EmojiQuickInsert';
 import Card from '../../components/ui/Card';
 import PageHeader from '../../components/ui/PageHeader';
 import LoadingState from '../../components/ui/LoadingState';
@@ -1922,14 +1921,6 @@ export default function Purchases() {
                 placeholder="Type to search products..."
                 className="pl-10"
               />
-              <EmojiQuickInsert
-                value={productFilterSearch}
-                onChange={(next) => {
-                  setProductFilterSearch(next);
-                  setShowProductFilterDropdown(true);
-                }}
-                label="Tap emoji:"
-              />
               {showProductFilterDropdown && (
                 <div className="absolute z-10 w-full mt-1 bg-white border border-gray-300 rounded-lg shadow-lg max-h-60 overflow-auto">
                   <div
@@ -2706,14 +2697,6 @@ export default function Purchases() {
                     if (productSearch.trim().length > 0) setShowProductDropdown(true);
                   }}
                   className="pl-10"
-                />
-                <EmojiQuickInsert
-                  value={productSearch}
-                  onChange={(next) => {
-                    setProductSearch(next);
-                    setShowProductDropdown(next.trim().length > 0);
-                  }}
-                  label="Tap emoji:"
                 />
 
                 {/* Product Dropdown */}

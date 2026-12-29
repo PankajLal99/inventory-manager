@@ -6,6 +6,7 @@ import SalaryBookSplash from '../../pages/salary-book/components/SalaryBookSplas
 import { SalaryBookTutorialProvider } from '../../pages/salary-book/tutorial/SalaryBookTutorial';
 import { isSalaryBookTutorialRunning } from '../../pages/salary-book/tutorial/activeFlag';
 import { cx } from '../../pages/salary-book/ui/tokens';
+import EmojiClipboardBar from '../ui/EmojiClipboardBar';
 import {
   Home,
   Users,
@@ -249,14 +250,15 @@ export default function SalaryBookLayout() {
 
         <div className="flex-1 min-w-0 flex flex-col">
           <header className="bg-white/95 backdrop-blur border-b border-slate-200 sticky top-0 z-30 lg:hidden pt-[env(safe-area-inset-top)]">
-            <div className="max-w-lg mx-auto w-full px-4 h-14 flex items-center justify-between">
+            <div className="max-w-lg mx-auto w-full px-3 sm:px-4 h-14 flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <div className="font-semibold text-slate-900">Salary Book</div>
+                <div className="font-semibold text-slate-900 truncate">Salary Book</div>
                 <div className="text-xs text-slate-500 truncate">{user?.username || '…'}</div>
               </div>
+              <EmojiClipboardBar className="shrink-0" />
               <Link
                 to="/salary-book/profile"
-                className="h-10 w-10 rounded-full bg-emerald-700 text-white text-sm font-semibold flex items-center justify-center"
+                className="h-10 w-10 shrink-0 rounded-full bg-emerald-700 text-white text-sm font-semibold flex items-center justify-center"
                 aria-label="Open profile"
               >
                 {initials(user)}
