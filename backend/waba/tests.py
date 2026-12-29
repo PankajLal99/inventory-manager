@@ -509,3 +509,50 @@ class WabaAndMcpIntegrationTests(TestCase):
         )
         self.assertEqual(len(logs_bal), 1)
         self.assertEqual(logs_bal[0].message_text, "*BAL-250.50*")
+
+    def test_pending_replacement_auto_dispatch_routes_to_mt_group(self):
+        from unittest.mock import patch
+        from django.contrib.auth import get_user_model
+        from rest_framework.test import APIClient
+        from backend.locations.models import Store
+        from backend.pos.models import Invoice
+        from backend.waba.models import WABAConfig
+
+        User = get_user_model()
+        user = User.objects.create_user(username="waba_repl_test", password="pw")
+        store = Store.objects.create(name="Wholesale", shop_type="wholesale")
+        cust = Customer.objects.create(name="Repl Party", phone="9811122334")
+        grp = WABAGroup.objects.create(
+            name="MT Pending Group",
+            tag="mt_group",
+            group_jid="120363888888888888@g.us",
+        )
+        CustomerWABAGroup.objects.create(
+            customer=cust, waba_group=grp, tag="mt_group", is_active=True
+        )
+        cfg = WABAConfig.get_manish_traders_config()
+        cfg.is_enabled = True
+        cfg.rules = {**(cfg.rules or {}), "replacement_pos_enabled": True}
+        cfg.save()
+        inv = Invoice.objects.create(
+            invoice_number="INV-REPL-PEND-1",
+            store=store,
+            customer=cust,
+            status="draft",
+            invoice_type="pending",
+            is_replacement_return=True,
+            replacement_mode="pending",
+            created_by=user,
+        )
+
+        client = APIClient()
+        client.force_authenticate(user=user)
+        with patch("backend.waba.renderer.render_pos_invoice_pngs", return_value=[TINY_PNG]):
+            resp = client.post(
+                f"/api/v1/waba/invoices/{inv.id}/auto-dispatch/",
+                {"dry_run": True},
+                format="json",
+            )
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(resp.data["mode"], "pending_mt_group")
+        self.assertEqual(resp.data["dispatched_count"], 1)

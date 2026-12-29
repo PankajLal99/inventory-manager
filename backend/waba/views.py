@@ -6,6 +6,7 @@ import base64
 from datetime import date
 from decimal import Decimal
 
+from django.db.models import Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -1237,15 +1238,12 @@ def invoice_delivery_report_view(request):
 
         reason_text = dinfo['reason'] if dinfo else ''
         if not dinfo and dstatus == 'not_sent':
-            total_val = Decimal(str(r.get('total') or 0))
             if inv_type in {'cash', 'upi', 'mixed'}:
                 reason_text = f'Outside rule: {inv_type.upper()} sale (only credit invoices auto-send)'
-            elif inv_type == 'pending' and total_val <= Decimal('0'):
-                reason_text = 'Outside rule: ₹0 pending draft'
             elif inv_type == 'pending' and is_repair:
                 reason_text = 'Outside rule: pending repair draft'
             elif inv_type == 'pending':
-                reason_text = 'Outside rule: pending invoice not auto-dispatched'
+                reason_text = 'Pending invoice not auto-dispatched'
 
         all_items.append(
             {
