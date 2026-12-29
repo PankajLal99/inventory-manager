@@ -1470,16 +1470,15 @@ export default function InvoiceDetail() {
       const groupKey = `group_${group.productId}_${groupIndex} `;
       const parentPrice = parentGroupPrices[groupKey];
 
-      // Check if parent price is set
-      if (!parentPrice || parseFloat(parentPrice.toString()) <= 0) {
-        return false;
-      }
-
-      // Check each item in the group (individual item prices override parent price)
+      // Check each active item in the group (individual item prices override parent price)
       for (const item of group.items) {
         const itemPrice = checkoutPrices[item.id];
-        // If item has individual price, use it; otherwise use parent price
-        const effectivePrice = itemPrice ?? parentPrice;
+        const effectivePrice =
+          itemPrice && parseFloat(itemPrice.toString()) > 0
+            ? itemPrice
+            : parentPrice && parseFloat(parentPrice.toString()) > 0
+              ? parentPrice
+              : (item.manual_unit_price || item.unit_price || '0').toString();
         if (!effectivePrice || parseFloat(effectivePrice.toString()) <= 0) {
           return false;
         }
@@ -1609,8 +1608,8 @@ export default function InvoiceDetail() {
       const groupedItems = groupItemsByProduct(inv.items);
       groupedItems.forEach((group, groupIndex) => {
         const groupKey = `group_${group.productId}_${groupIndex} `;
-        const firstItem = group.items[0];
-        const basePrice = (firstItem.manual_unit_price || firstItem.unit_price || '0').toString();
+        const pricedItem = group.items.find((gi: any) => (parseFloat(gi.manual_unit_price || gi.unit_price || '0') || 0) > 0) || group.items[0];
+        const basePrice = (pricedItem.manual_unit_price || pricedItem.unit_price || '0').toString();
         initialParentPrices[groupKey] = basePrice;
       });
     }
@@ -1643,8 +1642,8 @@ export default function InvoiceDetail() {
       const groupedItems = groupItemsByProduct(inv.items);
       groupedItems.forEach((group, groupIndex) => {
         const groupKey = `group_${group.productId}_${groupIndex} `;
-        const firstItem = group.items[0];
-        const basePrice = (firstItem.manual_unit_price || firstItem.unit_price || '0').toString();
+        const pricedItem = group.items.find((gi: any) => (parseFloat(gi.manual_unit_price || gi.unit_price || '0') || 0) > 0) || group.items[0];
+        const basePrice = (pricedItem.manual_unit_price || pricedItem.unit_price || '0').toString();
         initialParentPrices[groupKey] = basePrice;
       });
     }
@@ -4697,9 +4696,10 @@ export default function InvoiceDetail() {
                               const p = parseFloat(checkoutPrices[item.id] ?? rawParentPrice ?? fallbackPrice) || 0;
                               return sum + q * p;
                             }, 0);
-                            const parentPrice = rawParentPrice !== undefined
-                              ? rawParentPrice
-                              : (totalQuantity > 0 ? (lineTotal / totalQuantity).toString() : fallbackPrice);
+                            const parentPrice =
+                              rawParentPrice !== undefined && (rawParentPrice === '' || parseFloat(rawParentPrice) > 0 || lineTotal <= 0)
+                                ? rawParentPrice
+                                : (totalQuantity > 0 ? (lineTotal / totalQuantity).toString() : fallbackPrice);
                             const barcodes = activeBarcodes;
 
                             return (
@@ -5180,9 +5180,10 @@ export default function InvoiceDetail() {
                           const p = parseFloat(checkoutPrices[item.id] ?? rawParentPrice ?? fallbackPrice) || 0;
                           return sum + q * p;
                         }, 0);
-                        const parentPrice = rawParentPrice !== undefined
-                          ? rawParentPrice
-                          : (totalQuantity > 0 ? (lineTotal / totalQuantity).toString() : fallbackPrice);
+                        const parentPrice =
+                          rawParentPrice !== undefined && (rawParentPrice === '' || parseFloat(rawParentPrice) > 0 || lineTotal <= 0)
+                            ? rawParentPrice
+                            : (totalQuantity > 0 ? (lineTotal / totalQuantity).toString() : fallbackPrice);
 
                         return (
                           <div key={groupKey} className="bg-white">
