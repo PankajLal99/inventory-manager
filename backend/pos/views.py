@@ -4780,6 +4780,26 @@ def invoice_detail(request, pk):
                 update_invoice_totals(invoice)
                 invoice.refresh_from_db()
 
+            if (
+                not invoice_type_changed
+                and invoice.invoice_type == 'credit'
+                and invoice.status == 'credit'
+                and invoice.customer_id
+                and invoice.total != old_total
+            ):
+                from .invoice_credit_service import (
+                    reconcile_ledger_after_credit_invoice_total_change,
+                    remove_invoice_ledger_entries_and_restore_customer,
+                )
+                if invoice.total > Decimal('0.00'):
+                    reconcile_ledger_after_credit_invoice_total_change(
+                        invoice, request.user, note='Invoice detail edit (reconcile ledger)'
+                    )
+                else:
+                    remove_invoice_ledger_entries_and_restore_customer(
+                        invoice, request.user, note='Invoice detail edit to zero total'
+                    )
+
             # After totals recalc for credit type-change, keep paid/due consistent with cleared payments.
             if invoice_type_changed and invoice.invoice_type == 'credit':
                 invoice.paid_amount = (
@@ -6046,6 +6066,7 @@ def invoice_update(request, pk):
             {'error': 'Void invoices cannot be updated'},
             status=status.HTTP_400_BAD_REQUEST
         )
+    old_status = invoice.status
     # Capture old line items for audit log (before we delete them)
     old_items_for_audit = []
     for inv_item in invoice.items.select_related('product').all():
@@ -6188,10 +6209,14 @@ def invoice_update(request, pk):
                 'quantity': str(cart_item.quantity),
                 'unit_price': str(cart_item.manual_unit_price or cart_item.unit_price or '0'),
             })
+        from backend.parties.models import LedgerEntry
+
         invoice.subtotal = subtotal
         invoice.discount_amount = discount_total
         invoice.tax_amount = tax_total
-        invoice.total = subtotal - discount_total + tax_total
+        gross_total = subtotal - discount_total + tax_total
+        trade_in_credit = getattr(invoice, 'trade_in_credit', None) or Decimal('0.00')
+        invoice.total = max(gross_total - trade_in_credit, Decimal('0.00'))
 
         # Keep payment rows and invoice summary in sync after item edits.
         if invoice.invoice_type in ('cash', 'upi', 'mixed') and invoice.status in ('paid', 'partial'):
@@ -6200,8 +6225,33 @@ def invoice_update(request, pk):
                 invoice.paid_amount = synced_paid_amount
 
         invoice.due_amount = invoice.total - invoice.paid_amount
-        invoice.status = 'paid' if invoice.due_amount <= Decimal('0.00') else 'partial'
+        has_credit_ledger = (
+            invoice.invoice_type == 'credit'
+            and (old_status == 'credit' or LedgerEntry.objects.filter(invoice=invoice).exists())
+        )
+        if invoice.invoice_type == 'pending' and old_status == 'draft':
+            invoice.status = 'draft'
+        elif invoice.invoice_type == 'credit' and old_status == 'draft' and not has_credit_ledger:
+            invoice.status = 'draft'
+        elif has_credit_ledger:
+            invoice.status = 'credit'
+        else:
+            invoice.status = 'paid' if invoice.due_amount <= Decimal('0.00') else 'partial'
         invoice.save()
+
+        if has_credit_ledger and invoice.customer_id:
+            from .invoice_credit_service import (
+                reconcile_ledger_after_credit_invoice_total_change,
+                remove_invoice_ledger_entries_and_restore_customer,
+            )
+            if invoice.total > Decimal('0.00'):
+                reconcile_ledger_after_credit_invoice_total_change(
+                    invoice, request.user, note='Invoice edit (reconcile ledger)'
+                )
+            else:
+                remove_invoice_ledger_entries_and_restore_customer(
+                    invoice, request.user, note='Invoice edit to zero total'
+                )
     # Do not call update_invoice_totals here: for draft pending it would zero totals;
     # we have already set subtotal/total/due_amount from the new items above.
     invoice.refresh_from_db()

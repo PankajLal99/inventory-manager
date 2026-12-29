@@ -880,11 +880,14 @@ def dispatch_credit_ledger_images(
 
     total = len(pages)
     bal = Decimal(str(getattr(credit_customer, 'balance', 0) or 0)).quantize(Decimal('0.01'))
-    bal_str = str(int(bal)) if bal == bal.to_integral_value() else f'{bal:.2f}'
+    abs_bal = abs(bal)
+    abs_bal_str = str(int(abs_bal)) if abs_bal == abs_bal.to_integral_value() else f'{abs_bal:.2f}'
     if custom_caption is not None:
         base_caption = custom_caption
+    elif bal < 0:
+        base_caption = f'*ADVANCE-{abs_bal_str}*'
     else:
-        base_caption = f'*BAL-{bal_str}*'
+        base_caption = f'*BAL-{abs_bal_str}*'
     today_str = timezone.localdate().isoformat()
     logs: list[WABADispatchLog] = []
     for grp in groups:

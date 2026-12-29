@@ -3998,3 +3998,184 @@ class InvoiceListReplacementProfitTests(APITestCase):
             format='json',
         )
         self.assertEqual(patch_staff.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_credit_invoice_update_reconciles_main_and_internal_ledger(self):
+        from backend.parties.models import Customer, CustomerGroup, InternalLedgerEntry, LedgerEntry
+        from backend.parties.internal_ledger_utils import create_internal_ledger_entry_if_mtshop
+        from backend.waba.models import CustomerWABAGroup, WABAConfig, WABAGroup
+
+        admin_user = self.user
+        self.client.force_authenticate(user=admin_user)
+
+        cfg = WABAConfig.get_manish_traders_config()
+        cfg.is_enabled = True
+        cfg.save(update_fields=['is_enabled'])
+
+        mt_group, _ = CustomerGroup.objects.get_or_create(name='MTSHOP')
+        mt_cust = Customer.objects.create(
+            name='SAM MT SHOP TEST',
+            phone=f'9{uuid.uuid4().int % 900000000 + 100000000}',
+            customer_group=mt_group,
+        )
+        waba_grp = WABAGroup.objects.create(
+            name='MT TEST GRP',
+            tag='credit_invoice',
+            group_jid=f'120363{uuid.uuid4().int % 900000000000 + 100000000000}@g.us',
+        )
+        CustomerWABAGroup.objects.create(
+            customer=mt_cust, waba_group=waba_grp, tag='credit_invoice', notify_on_invoice=True, is_active=True
+        )
+
+        # Create a credit invoice with initial total 220.00 and matching ledger entries
+        non_tracked = Product.objects.create(
+            name='Other - Test Item',
+            sku=f'SKU-{uuid.uuid4().hex[:8]}',
+            track_inventory=False,
+        )
+        inv = Invoice.objects.create(
+            invoice_number=f'SAM-{uuid.uuid4().hex[:6].upper()}',
+            store=self.store,
+            customer=mt_cust,
+            status='credit',
+            invoice_type='credit',
+            subtotal=Decimal('220.00'),
+            total=Decimal('220.00'),
+            due_amount=Decimal('220.00'),
+            created_by=admin_user,
+        )
+        InvoiceItem.objects.create(
+            invoice=inv,
+            product=non_tracked,
+            quantity=Decimal('1.000'),
+            unit_price=Decimal('220.00'),
+            line_total=Decimal('220.00'),
+        )
+        le = LedgerEntry.objects.create(
+            customer=mt_cust,
+            invoice=inv,
+            entry_type='debit',
+            amount=Decimal('220.00'),
+            description=f'Credit Invoice {inv.invoice_number}',
+            created_by=admin_user,
+        )
+        create_internal_ledger_entry_if_mtshop(
+            mt_cust,
+            'debit',
+            Decimal('220.00'),
+            f'Credit Invoice {inv.invoice_number}',
+            admin_user,
+            source_ledger_entry_id=le.id,
+        )
+        mt_cust.credit_balance = Decimal('-220.00')
+        mt_cust.save(update_fields=['credit_balance'])
+
+        # Edit invoice via invoice_edit -> update cart item price to 150.00 -> invoice_update
+        edit_resp = self.client.post(reverse('invoice-edit', kwargs={'pk': inv.id}), {}, format='json')
+        self.assertEqual(edit_resp.status_code, status.HTTP_200_OK, edit_resp.data)
+        edit_cart_id = edit_resp.data['cart_id']
+        cart_item = CartItem.objects.get(cart_id=edit_cart_id)
+        cart_item.unit_price = Decimal('150.00')
+        cart_item.manual_unit_price = Decimal('150.00')
+        cart_item.save()
+
+        update_resp = self.client.post(
+            reverse('invoice-update', kwargs={'pk': inv.id}),
+            {'cart_id': edit_cart_id},
+            format='json',
+        )
+        self.assertEqual(update_resp.status_code, status.HTTP_200_OK, update_resp.data)
+
+        inv.refresh_from_db()
+        mt_cust.refresh_from_db()
+        self.assertEqual(inv.status, 'credit')
+        self.assertEqual(inv.total, Decimal('150.00'))
+        self.assertEqual(mt_cust.credit_balance, Decimal('-150.00'))
+
+        # Main ledger has single 150.00 debit for this invoice
+        main_entries = list(LedgerEntry.objects.filter(invoice=inv))
+        self.assertEqual(len(main_entries), 1)
+        self.assertEqual(main_entries[0].entry_type, 'debit')
+        self.assertEqual(main_entries[0].amount, Decimal('150.00'))
+
+        # Internal ledger net balance for this customer is 150.00 debit (-150.00)
+        internal_entries = list(InternalLedgerEntry.objects.filter(customer=mt_cust).order_by('id'))
+        net_internal = sum(
+            e.amount if e.entry_type == 'credit' else -e.amount for e in internal_entries
+        )
+        self.assertEqual(net_internal, Decimal('-150.00'))
+
+    def test_replacement_pos_pending_draft_allows_zero_or_empty_accepted_price(self):
+        from backend.parties.models import Customer
+
+        self.client.force_authenticate(user=self.user)
+        cust = Customer.objects.create(
+            name=f'ReplDraftCust{uuid.uuid4().hex[:6]}',
+            phone=f'9{uuid.uuid4().int % 900000000 + 100000000}',
+        )
+        orig_inv = Invoice.objects.create(
+            invoice_number=f'INV-RD-{uuid.uuid4().hex[:8]}',
+            store=self.store,
+            customer=cust,
+            status='paid',
+            invoice_type='cash',
+            subtotal=Decimal('520.00'),
+            total=Decimal('520.00'),
+            paid_amount=Decimal('520.00'),
+            created_by=self.user,
+        )
+        bc = Barcode.objects.create(
+            product=self.product,
+            barcode=f'RDBC{uuid.uuid4().hex[:8].upper()}',
+            short_code=f'RD{uuid.uuid4().hex[:6].upper()}',
+            tag='sold',
+        )
+        orig_item = InvoiceItem.objects.create(
+            invoice=orig_inv,
+            product=self.product,
+            barcode=bc,
+            sold_barcode_value=bc.barcode,
+            quantity=Decimal('1.000'),
+            unit_price=Decimal('520.00'),
+            line_total=Decimal('520.00'),
+            purchase_price=Decimal('455.00'),
+        )
+
+        # Instant mode still rejects 0 accepted_return_price
+        instant_resp = self.client.post(
+            reverse('replacement-pos-create'),
+            {
+                'customer': cust.id,
+                'mode': 'instant',
+                'settlement_invoice_type': 'cash',
+                'lines': [
+                    {
+                        'original_invoice_item_id': orig_item.id,
+                        'return_tag': 'returned',
+                        'accepted_return_price': '0',
+                    }
+                ],
+            },
+            format='json',
+        )
+        self.assertEqual(instant_resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Pending draft mode allows 0 / empty accepted_return_price
+        pending_resp = self.client.post(
+            reverse('replacement-pos-create'),
+            {
+                'customer': cust.id,
+                'mode': 'pending',
+                'lines': [
+                    {
+                        'original_invoice_item_id': orig_item.id,
+                        'return_tag': 'returned',
+                        'accepted_return_price': '0',
+                    }
+                ],
+            },
+            format='json',
+        )
+        self.assertEqual(pending_resp.status_code, status.HTTP_201_CREATED, pending_resp.data)
+        self.assertEqual(pending_resp.data['status'], 'draft')
+        self.assertEqual(pending_resp.data['invoice_type'], 'pending')
+        self.assertEqual(Decimal(str(pending_resp.data['total'])), Decimal('0.00'))

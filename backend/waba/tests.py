@@ -479,3 +479,33 @@ class WabaAndMcpIntegrationTests(TestCase):
         full_chunks = _chunk(full_rows, 15)
         full_picked = _select_latest_ledger_rows(full_rows, full_chunks[-1])
         self.assertEqual([r["idx"] for r in full_picked], [16, 17, 18, 19, 20])
+
+    def test_credit_ledger_caption_uses_advance_when_negative(self):
+        from backend.waba.services import dispatch_credit_ledger_images
+
+        cust = Customer.objects.create(name="ADV CAPTION TEST", phone="9876502222", is_active=True)
+        cc = CreditCustomer.objects.create(name="ADV CAPTION TEST", linked_customer=cust, is_active=True)
+        grp = WABAGroup.objects.create(
+            name="ADV LEDGER GRP",
+            tag="credit_invoice",
+            group_jid="120363777777777777@g.us",
+        )
+        CustomerWABAGroup.objects.create(
+            customer=cust, waba_group=grp, tag="credit_invoice", notify_on_invoice=True, is_active=True
+        )
+
+        # Negative balance -> *ADVANCE-<amount>*
+        cc.balance = Decimal("-500.00")
+        logs_adv = dispatch_credit_ledger_images(
+            cc, pages=[TINY_PNG], waba_group_id=grp.id, dry_run=True
+        )
+        self.assertEqual(len(logs_adv), 1)
+        self.assertEqual(logs_adv[0].message_text, "*ADVANCE-500*")
+
+        # Positive balance -> *BAL-<amount>*
+        cc.balance = Decimal("250.50")
+        logs_bal = dispatch_credit_ledger_images(
+            cc, pages=[TINY_PNG], waba_group_id=grp.id, dry_run=True
+        )
+        self.assertEqual(len(logs_bal), 1)
+        self.assertEqual(logs_bal[0].message_text, "*BAL-250.50*")

@@ -477,9 +477,17 @@ def _replacement_pos_create_body(request):
             raise ValueError('return_tag must be returned, unknown, or defective.')
 
         acc = row.get('accepted_return_price')
-        acc_dec = _parse_decimal(acc, 'accepted_return_price')
-        if acc_dec <= Decimal('0'):
-            raise ValueError('accepted_return_price must be greater than zero.')
+        if acc in (None, ''):
+            if mode == 'pending':
+                acc_dec = Decimal('0.00')
+            else:
+                raise ValueError('accepted_return_price must be greater than zero.')
+        else:
+            acc_dec = _parse_decimal(acc, 'accepted_return_price')
+            if acc_dec < Decimal('0'):
+                raise ValueError('accepted_return_price cannot be negative.')
+            if mode == 'instant' and acc_dec <= Decimal('0'):
+                raise ValueError('accepted_return_price must be greater than zero.')
 
         actual_raw = row.get('actual_sold_unit_price')
         actual_dec = None

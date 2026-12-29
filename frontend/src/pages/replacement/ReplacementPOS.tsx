@@ -513,11 +513,16 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
     () =>
       basket.length > 0 &&
       basket.every((r) => {
-        const acc = parseFloat(String(r.accepted_return_price ?? '').trim());
+        const raw = String(r.accepted_return_price ?? '').trim();
+        if (mode === 'pending' && raw === '') return true;
+        const acc = parseFloat(raw);
         const maxAllowed = effectiveMaxUnitForLine(r, isOwnerAdmin);
-        return Number.isFinite(acc) && acc > 0 && (maxAllowed <= 0 || acc <= maxAllowed);
+        if (!Number.isFinite(acc)) return false;
+        if (mode === 'instant' && acc <= 0) return false;
+        if (mode === 'pending' && acc < 0) return false;
+        return maxAllowed <= 0 || acc <= maxAllowed;
       }),
-    [basket, isOwnerAdmin]
+    [basket, isOwnerAdmin, mode]
   );
 
   const totalQty = useMemo(() => basket.reduce((s, r) => s + basketLineQty(r), 0), [basket]);
@@ -837,12 +842,19 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
       }
     }
     for (const row of basket) {
-      const acc = parseFloat(String(row.accepted_return_price ?? '').trim());
-      if (!Number.isFinite(acc) || acc <= 0) {
+      const raw = String(row.accepted_return_price ?? '').trim();
+      const acc = parseFloat(raw);
+      if (mode === 'instant') {
+        if (!Number.isFinite(acc) || acc <= 0) {
+          showToast(
+            `Instant return: enter accepted price greater than 0 for ${row.product_name || 'item'}`,
+            'error',
+          );
+          return;
+        }
+      } else if (raw !== '' && (!Number.isFinite(acc) || acc < 0)) {
         showToast(
-          mode === 'instant'
-            ? `Instant return: enter accepted price greater than 0 for ${row.product_name || 'item'}`
-            : `Enter accepted price greater than 0 for each line (${row.product_name || 'item'}) — drafts require the same.`,
+          `Enter a valid non-negative accepted price for ${row.product_name || 'item'}`,
           'error',
         );
         return;
@@ -885,13 +897,13 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
       upi_amount: settlementType === 'mixed' ? upiAmount : undefined,
       lines: basket.map((b) => {
         const raw = String(b.accepted_return_price ?? '').trim();
-        const parsed = parseFloat(raw);
+        const parsed = raw === '' ? 0 : parseFloat(raw);
         const actualRaw = String(b.actual_sold_unit_price ?? '').trim();
         const actualParsed = parseFloat(actualRaw);
         const linePayload: any = {
           original_invoice_item_id: b.original_invoice_item_id,
           return_tag: b.return_tag as ReturnTagChoice,
-          accepted_return_price: String(parsed),
+          accepted_return_price: String(Number.isFinite(parsed) ? parsed : 0),
         };
         if (isOwnerAdmin && b.is_pending_cleared && actualRaw !== '' && Number.isFinite(actualParsed) && actualParsed > 0) {
           linePayload.actual_sold_unit_price = String(actualParsed);
@@ -997,8 +1009,8 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                 <h1 className="text-xl sm:text-2xl font-bold text-gray-900">Replacement POS</h1>
                 <p className="text-sm text-gray-600">
                   Store comes from the original sale for each scanned barcode. Choose a return tag (traffic lights) for every
-                  line. Draft (pending) and instant both require an accepted unit price greater than 0 per line — not above
-                  that line&apos;s sold unit price.
+                  line. Instant returns require an accepted unit price greater than 0 per line (not above sold unit
+                  price); pending drafts can be saved without pricing.
                 </p>
               </div>
             </div>
@@ -2160,7 +2172,9 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
 
               {basket.length > 0 && allLinesHaveReturnTag && !allLinesHaveValidAcceptedPrice && (
                 <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                  Enter an accepted price (&gt; ₹0 and &le; sold price) for every line before submitting.
+                  {mode === 'instant'
+                    ? 'Enter an accepted price (> ₹0 and ≤ sold price) for every line before submitting.'
+                    : 'Accepted price cannot be negative or exceed sold price.'}
                 </p>
               )}
             </div>
