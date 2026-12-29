@@ -621,6 +621,11 @@ async def get_whatsapp_overview(
             "link_or_update": "POST /waba/customer-groups/ with {customer_id, waba_group_id, tag, notify_on_checkin, notify_on_invoice, notify_on_reminder, is_active}",
             "unlink": "DELETE /waba/customer-groups/?id=<link_id>",
         },
+        "openwa_pdf_rule": (
+            "Do NOT use `file_base64` or `file_url` (especially sandbox:/ URLs) for generated PDFs/reports. "
+            "Use `send_openwa_message` with `html_content` (clean HTML with headings and tables) and `filename` (e.g. 'Report.pdf') "
+            "to send to any personal phone number, @g.us group JID, or chat.whatsapp.com invite link."
+        ),
     }
 
     if clean_search:
