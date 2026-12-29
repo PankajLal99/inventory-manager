@@ -743,7 +743,7 @@ def global_search(request):
             rep_locks = {}
             for rci in (
                 ReplacementCartItem.objects.filter(cart__status='active', barcode_id__in=bc_ids)
-                .select_related('cart', 'cart__created_by', 'cart__customer', 'cart__store')
+                .select_related('cart', 'cart__created_by', 'cart__customer')
             ):
                 rc = rci.cart
                 rep_locks[rci.barcode_id] = {
@@ -751,7 +751,7 @@ def global_search(request):
                     'cart_number': rc.cart_number,
                     'username': rc.created_by.username if rc.created_by else None,
                     'customer_name': rc.customer.name if rc.customer else None,
-                    'store_name': rc.store.name if rc.store else None,
+                    'store_name': None,
                     'status': rc.status,
                     'locked': bool(getattr(rc, 'locked', False)),
                     'created_at': rc.created_at.isoformat() if rc.created_at else None,
