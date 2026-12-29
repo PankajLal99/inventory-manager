@@ -2518,6 +2518,39 @@ class ReplacementPosAPITests(APITestCase):
         self.customer.refresh_from_db()
         self.assertEqual(self.customer.credit_balance, Decimal('80.00'))
 
+    def test_replacement_pos_pending_blocks_add_and_remove_items(self):
+        create_url = reverse('replacement-pos-create')
+        r = self.client.post(
+            create_url,
+            {
+                'mode': 'pending',
+                'customer': self.customer.id,
+                'lines': [
+                    {
+                        'original_invoice_item_id': self.line.id,
+                        'return_tag': 'returned',
+                        'accepted_return_price': '0',
+                    }
+                ],
+            },
+            format='json',
+        )
+        self.assertEqual(r.status_code, status.HTTP_201_CREATED, r.data)
+        inv_id = r.data['id']
+        item_id = r.data['items'][0]['id']
+
+        add_resp = self.client.post(
+            reverse('invoice-items', kwargs={'pk': inv_id}),
+            {'product': self.product.id, 'quantity': '1', 'unit_price': '10', 'line_total': '10'},
+            format='json',
+        )
+        self.assertEqual(add_resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+        del_resp = self.client.delete(
+            reverse('invoice-item-detail', kwargs={'pk': inv_id, 'item_id': item_id}),
+        )
+        self.assertEqual(del_resp.status_code, status.HTTP_400_BAD_REQUEST)
+
     def test_replacement_pos_create_instant_restores_barcode_and_credit(self):
         url = reverse('replacement-pos-create')
         body = {

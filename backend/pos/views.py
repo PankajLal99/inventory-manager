@@ -6799,6 +6799,12 @@ def invoice_items(request, pk):
     """Add item to invoice"""
     invoice = get_object_or_404(Invoice, pk=pk)
     
+    if invoice.is_replacement_return:
+        return Response(
+            {'error': 'Items cannot be added to a replacement return invoice.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
     # Only restrict for void invoices - allow adding items to non-void
     # (pending/credit/other) invoices so they can be edited.
     # Defective move-out invoices are stored as void; they may still receive
@@ -7055,6 +7061,12 @@ def invoice_items(request, pk):
 def invoice_item_detail(request, pk, item_id):
     """Update or delete invoice item"""
     invoice = get_object_or_404(Invoice, pk=pk)
+
+    if invoice.is_replacement_return:
+        return Response(
+            {'error': 'Items cannot be modified or removed from a replacement return invoice.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
     is_defective_invoice = invoice.invoice_type == 'defective'
     is_editable_draft = (
