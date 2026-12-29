@@ -1038,6 +1038,113 @@ class InternalLedgerAPITestCase(APITestCase):
         self.assertIsNotNone(entry_ok)
         self.assertEqual(InternalLedgerEntry.objects.filter(customer=self.mtshop_customer).count(), 1)
 
+    def test_resolve_invoices_for_reconcile_ledger_description(self):
+        """Reconcile ledger descriptions starting with 'Invoice edit ...' still resolve the trailing INV-... number."""
+        from backend.parties.internal_ledger_utils import resolve_invoices_for_internal_entries
+        from backend.locations.models import Store
+        from backend.pos.models import Invoice
+
+        store = Store.objects.create(name='Repair Shop', shop_type='repair')
+        inv = Invoice.objects.create(
+            invoice_number='INV-20261223-RECON1',
+            store=store,
+            customer=self.mtshop_customer,
+            invoice_type='credit',
+            status='credit',
+            total=Decimal('150.00'),
+            due_amount=Decimal('150.00'),
+            created_by=self.admin,
+        )
+        entry = InternalLedgerEntry.objects.create(
+            customer=self.mtshop_customer,
+            entry_type='credit',
+            amount=Decimal('220.00'),
+            description='Invoice edit (reconcile ledger): Credit Invoice INV-20261223-RECON1',
+            created_by=self.admin,
+        )
+        resolved = resolve_invoices_for_internal_entries([entry])
+        self.assertEqual(resolved[entry.id], (inv.id, inv.invoice_number))
+
+    def test_reconcile_credit_invoice_replaces_internal_ledger_entry_cleanly(self):
+        """Editing a credit invoice replaces its InternalLedgerEntry instead of leaving 3 rows."""
+        from backend.locations.models import Store
+        from backend.parties.internal_ledger_utils import create_internal_ledger_entry_if_mtshop
+        from backend.parties.models import LedgerEntry
+        from backend.pos.invoice_credit_service import reconcile_ledger_after_credit_invoice_total_change
+        from backend.pos.models import Invoice, InvoiceItem
+        from backend.catalog.models import Product
+        from backend.waba.models import CustomerWABAGroup, WABAConfig, WABAGroup
+
+        cfg = WABAConfig.get_manish_traders_config()
+        cfg.is_enabled = True
+        cfg.save()
+        group = WABAGroup.objects.create(
+            name='Shop Boys Group',
+            group_jid='120363000000000002@g.us',
+            tag='credit_invoice',
+            is_active=True,
+        )
+        CustomerWABAGroup.objects.create(
+            customer=self.mtshop_customer,
+            waba_group=group,
+            tag='credit_invoice',
+            notify_on_invoice=True,
+            is_active=True,
+        )
+
+        store = Store.objects.create(name='Repair', shop_type='repair')
+        product = Product.objects.create(name='Panel', sku='SKU-PANEL-1')
+        inv = Invoice.objects.create(
+            invoice_number='INV-20261223-EDIT1',
+            store=store,
+            customer=self.mtshop_customer,
+            invoice_type='credit',
+            status='credit',
+            subtotal=Decimal('220.00'),
+            total=Decimal('220.00'),
+            due_amount=Decimal('220.00'),
+            created_by=self.admin,
+        )
+        item = InvoiceItem.objects.create(
+            invoice=inv,
+            product=product,
+            quantity=Decimal('1.000'),
+            unit_price=Decimal('220.00'),
+            line_total=Decimal('220.00'),
+        )
+        le = LedgerEntry.objects.create(
+            customer=self.mtshop_customer,
+            invoice=inv,
+            entry_type='debit',
+            amount=Decimal('220.00'),
+            description=f'Credit Invoice {inv.invoice_number}',
+            created_by=self.admin,
+            created_at=inv.created_at,
+        )
+        create_internal_ledger_entry_if_mtshop(
+            self.mtshop_customer,
+            'debit',
+            Decimal('220.00'),
+            f'Credit Invoice {inv.invoice_number}',
+            self.admin,
+            inv.created_at,
+            source_ledger_entry_id=le.id,
+        )
+
+        # Simulate invoice edit from 220 -> 150
+        item.unit_price = Decimal('150.00')
+        item.line_total = Decimal('150.00')
+        item.save()
+
+        reconcile_ledger_after_credit_invoice_total_change(
+            inv, self.admin, note='Invoice edit (reconcile ledger)'
+        )
+
+        internal_entries = list(InternalLedgerEntry.objects.filter(customer=self.mtshop_customer))
+        self.assertEqual(len(internal_entries), 1)
+        self.assertEqual(internal_entries[0].entry_type, 'debit')
+        self.assertEqual(internal_entries[0].amount, Decimal('150.00'))
+
 
 class LedgerEntryNotFoundTestCase(APITestCase):
     """Test 404 for invalid entry id on get/update/delete."""

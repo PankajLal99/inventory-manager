@@ -29,13 +29,11 @@ def _invoice_from_description(description):
     from backend.pos.models import Invoice
 
     for pattern in _INVOICE_NUMBER_PATTERNS:
-        match = pattern.search(description)
-        if not match:
-            continue
-        invoice_number = match.group(1).rstrip('.,)')
-        invoice = Invoice.objects.filter(invoice_number=invoice_number).only('id', 'invoice_number').first()
-        if invoice:
-            return invoice.id, invoice.invoice_number
+        for match in pattern.finditer(description):
+            invoice_number = match.group(1).rstrip('.,)')
+            invoice = Invoice.objects.filter(invoice_number=invoice_number).only('id', 'invoice_number').first()
+            if invoice:
+                return invoice.id, invoice.invoice_number
     return None, None
 
 
@@ -224,7 +222,63 @@ def create_internal_ledger_entry_if_mtshop(
     return entry
 
 
-def reverse_internal_ledger_entries_for_ledger_entries(ledger_entries, created_by, reason='Reversal'):
+def delete_mirrored_internal_ledger_entries_for_ledger_entries(ledger_entries, updated_by=None):
+    """
+    Remove mirrored InternalLedgerEntry rows corresponding to main LedgerEntry rows
+    (used when editing/reconciling a credit invoice so the old amount is replaced cleanly
+    rather than leaving 3 rows: old debit + reversal credit + new debit).
+    Also voids any linked SalaryAdvance rows.
+    """
+    from .models import InternalLedgerEntry
+
+    entries = list(ledger_entries.select_related('customer'))
+    if not entries:
+        return 0
+
+    entry_ids = [e.id for e in entries if e.id]
+    matched_ids = set()
+    if entry_ids:
+        matched_ids.update(
+            InternalLedgerEntry.objects.filter(source_ledger_entry_id__in=entry_ids).values_list('id', flat=True)
+        )
+
+    # Fallback for older mirrored rows where source_ledger_entry_id was not populated
+    for e in entries:
+        if not e.customer_id or not e.amount:
+            continue
+        fallback_ids = InternalLedgerEntry.objects.filter(
+            customer_id=e.customer_id,
+            entry_type=e.entry_type,
+            amount=e.amount,
+            created_at=e.created_at,
+        ).values_list('id', flat=True)
+        matched_ids.update(fallback_ids)
+
+    if not matched_ids:
+        return 0
+
+    try:
+        from backend.salary_book.services.mtshop_advances import void_advance_for_internal_entry
+    except Exception:
+        void_advance_for_internal_entry = None
+
+    for m_id in matched_ids:
+        if void_advance_for_internal_entry is not None:
+            try:
+                void_advance_for_internal_entry(m_id, updated_by=updated_by)
+            except Exception:
+                pass
+
+    deleted_count, _ = InternalLedgerEntry.objects.filter(id__in=matched_ids).delete()
+    return deleted_count
+
+
+def reverse_internal_ledger_entries_for_ledger_entries(
+    ledger_entries,
+    created_by,
+    reason='Reversal',
+    created_at=None,
+):
     """
     Before deleting main LedgerEntries (e.g. invoice type change or invoice delete),
     create opposite InternalLedgerEntry for each if customer is MT SHOP and it was mirrored.
@@ -251,7 +305,7 @@ def reverse_internal_ledger_entries_for_ledger_entries(ledger_entries, created_b
             amount=entry.amount,
             description=f'{reason}: {entry.description or "ledger entry"}',
             created_by=created_by,
-            created_at=timezone.now(),
+            created_at=created_at or timezone.now(),
         )
         _sync_salary_advance(reverse_entry, created_by)
 

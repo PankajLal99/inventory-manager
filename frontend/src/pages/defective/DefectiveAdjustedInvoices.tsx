@@ -25,6 +25,7 @@ interface AdjustedMoveOut {
   invoice_number?: string;
   customer_name?: string;
   sent_date?: string | null;
+  created_at?: string;
   total_loss: string | number;
   total_adjustment?: string | number;
   total_items: number;
@@ -257,7 +258,7 @@ export default function DefectiveAdjustedInvoices() {
           <div className="hidden md:block">
             <Table headers={[
               { label: 'ID', align: 'left' },
-              { label: 'Sent Date', align: 'left' },
+              { label: 'Created Date', align: 'left' },
               { label: 'Customer', align: 'left' },
               { label: 'Store', align: 'left' },
               { label: 'Items', align: 'right' },
@@ -276,8 +277,8 @@ export default function DefectiveAdjustedInvoices() {
                   </TableCell>
                   <TableCell>
                     <span className="text-gray-600">
-                      {moveOut.sent_date ? formatDate(moveOut.sent_date) : (
-                        <span className="text-gray-400 italic">Not set</span>
+                      {moveOut.created_at ? formatDate(moveOut.created_at) : (
+                        <span className="text-gray-400 italic">—</span>
                       )}
                     </span>
                   </TableCell>

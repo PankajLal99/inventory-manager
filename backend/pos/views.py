@@ -6140,7 +6140,11 @@ def invoice_update(request, pk):
                     discount_amount=cart_item.discount_amount,
                     tax_amount=cart_item.tax_amount,
                     line_total=line_total,
-                    purchase_price=cart_item.purchase_price,
+                    purchase_price=(
+                        cart_item.purchase_price
+                        if cart_item.purchase_price is not None
+                        else getattr(cart_item.product, 'purchase_price', None)
+                    ),
                     scanned_at=cart_item.scanned_at or timezone.now(),
                 )
                 # Deduct stock for the new item in non-tracked mode
@@ -6189,7 +6193,11 @@ def invoice_update(request, pk):
                     discount_amount=per_unit_discount,
                     tax_amount=per_unit_tax,
                     line_total=line_total,
-                    purchase_price=cart_item.purchase_price,
+                    purchase_price=(
+                        cart_item.purchase_price
+                        if cart_item.purchase_price is not None
+                        else barcode_obj.get_purchase_price()
+                    ),
                     scanned_at=lookup_barcode_scan_time(cart_item, barcode_obj.barcode) or timezone.now(),
                 )
                 # Deduct stock for the new barcode in tracked mode

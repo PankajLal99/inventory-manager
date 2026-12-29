@@ -603,7 +603,7 @@ export default function DefectiveMoveOuts() {
           <div className="hidden md:block">
             <Table headers={[
               { label: 'ID', align: 'left' },
-              { label: 'Sent Date', align: 'left' },
+              { label: 'Created Date', align: 'left' },
               { label: 'Customer', align: 'left' },
               { label: 'Notes', align: 'left' },
               { label: 'Items', align: 'right' },
@@ -624,19 +624,11 @@ export default function DefectiveMoveOuts() {
                       </span>
                     </TableCell>
                     <TableCell>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleOpenDetails(moveOut);
-                        }}
-                        className="text-left text-gray-600 hover:text-blue-700"
-                        title="Set sent date"
-                      >
-                        {moveOut.sent_date ? formatDate(moveOut.sent_date) : (
-                          <span className="text-gray-400 italic">Not set</span>
+                      <span className="text-gray-600">
+                        {moveOut.created_at ? formatDate(moveOut.created_at) : (
+                          <span className="text-gray-400 italic">—</span>
                         )}
-                      </button>
+                      </span>
                     </TableCell>
                     <TableCell>
                       <span className="text-gray-900 font-medium">
@@ -764,7 +756,7 @@ export default function DefectiveMoveOuts() {
                         </div>
                       )}
                       <div className="text-sm text-gray-600 mb-1">
-                        Sent: {moveOut.sent_date ? formatDate(moveOut.sent_date) : 'Not set'}
+                        Created: {moveOut.created_at ? formatDate(moveOut.created_at) : '—'}
                       </div>
                     </div>
                     <div className="pt-3 border-t border-gray-100">

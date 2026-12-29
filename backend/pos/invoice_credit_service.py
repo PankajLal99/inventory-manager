@@ -15,6 +15,7 @@ from django.utils import timezone
 from backend.core.utils import create_audit_log
 from backend.parties.internal_ledger_utils import (
     create_internal_ledger_entry_if_mtshop,
+    delete_mirrored_internal_ledger_entries_for_ledger_entries,
     reverse_internal_ledger_entries_for_ledger_entries,
 )
 from backend.parties.models import LedgerEntry
@@ -368,10 +369,9 @@ def reconcile_ledger_after_credit_invoice_total_change(
         else:
             net_balance_to_reverse -= entry.amount
 
-    reverse_internal_ledger_entries_for_ledger_entries(
+    delete_mirrored_internal_ledger_entries_for_ledger_entries(
         existing_entries,
-        user,
-        note or 'Credit invoice total adjustment (reconcile ledger)',
+        updated_by=user,
     )
     existing_entries.delete()
     invoice.customer.credit_balance += net_balance_to_reverse
