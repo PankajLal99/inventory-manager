@@ -743,12 +743,20 @@ def global_search(request):
             rep_locks = {}
             for rci in (
                 ReplacementCartItem.objects.filter(cart__status='active', barcode_id__in=bc_ids)
-                .select_related('cart', 'cart__created_by')
+                .select_related('cart', 'cart__created_by', 'cart__customer', 'cart__store')
             ):
+                rc = rci.cart
                 rep_locks[rci.barcode_id] = {
                     'type': 'replacement',
-                    'cart_number': rci.cart.cart_number,
-                    'username': rci.cart.created_by.username if rci.cart.created_by else None,
+                    'cart_number': rc.cart_number,
+                    'username': rc.created_by.username if rc.created_by else None,
+                    'customer_name': rc.customer.name if rc.customer else None,
+                    'store_name': rc.store.name if rc.store else None,
+                    'status': rc.status,
+                    'locked': bool(getattr(rc, 'locked', False)),
+                    'created_at': rc.created_at.isoformat() if rc.created_at else None,
+                    'last_active_at': rc.updated_at.isoformat() if rc.updated_at else None,
+                    'items_count': rc.items.count(),
                 }
 
             for entry in results['barcodes']:
@@ -814,14 +822,32 @@ def global_search(request):
                                 cart__status__in=['active', 'held'],
                                 scanned_barcodes__contains=[b.barcode],
                             )
-                            .select_related('cart', 'cart__created_by')
+                            .select_related('cart', 'cart__created_by', 'cart__customer', 'cart__store')
                             .first()
                         )
                         if ci and ci.cart:
+                            c = ci.cart
+                            last_audit_at = (
+                                AuditLog.objects.filter(object_reference__icontains=c.cart_number)
+                                .order_by('-created_at')
+                                .values_list('created_at', flat=True)
+                                .first()
+                            )
+                            last_active = max(
+                                [dt for dt in (last_audit_at, c.updated_at, c.created_at) if dt is not None],
+                                default=None,
+                            )
                             entry['in_cart_info'] = {
                                 'type': 'pos',
-                                'cart_number': ci.cart.cart_number,
-                                'username': ci.cart.created_by.username if ci.cart.created_by else None,
+                                'cart_number': c.cart_number,
+                                'username': c.created_by.username if c.created_by else None,
+                                'customer_name': c.customer.name if c.customer else None,
+                                'store_name': c.store.name if c.store else None,
+                                'status': c.status,
+                                'locked': bool(getattr(c, 'locked', False)),
+                                'created_at': c.created_at.isoformat() if c.created_at else None,
+                                'last_active_at': last_active.isoformat() if last_active else None,
+                                'items_count': c.items.count(),
                             }
                         else:
                             entry['in_cart_info'] = None

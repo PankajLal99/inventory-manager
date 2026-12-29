@@ -1120,12 +1120,58 @@ export default function Search() {
 
                         {/* In-Cart lock info */}
                         {item.tag === 'in-cart' && item.in_cart_info && (
-                          <div className="mt-2 text-xs bg-blue-50 border border-blue-100 rounded-md px-2.5 py-1.5 text-blue-900">
-                            <span className="font-semibold">
-                              {item.in_cart_info.type === 'replacement' ? 'Locked in Replacement Cart: ' : 'Locked in Sale Cart: '}
-                            </span>
-                            <span className="font-mono">{item.in_cart_info.cart_number}</span>
-                            {item.in_cart_info.username ? ` (by ${item.in_cart_info.username})` : ''}
+                          <div className="mt-2 text-xs bg-blue-50 border border-blue-100 rounded-md px-2.5 py-2 text-blue-900 space-y-1">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                              <span>
+                                <span className="font-semibold">
+                                  {item.in_cart_info.type === 'replacement' ? 'Locked in Replacement Cart: ' : 'Locked in Sale Cart: '}
+                                </span>
+                                <span className="font-mono font-semibold">{item.in_cart_info.cart_number}</span>
+                                {item.in_cart_info.username ? ` (by ${item.in_cart_info.username})` : ''}
+                              </span>
+                              {item.in_cart_info.status && (
+                                <span className="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-medium capitalize">
+                                  {item.in_cart_info.status}
+                                  {item.in_cart_info.locked ? ' · Locked' : ''}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-blue-800">
+                              {item.in_cart_info.customer_name && (
+                                <span>
+                                  <span className="text-blue-600 font-medium">Customer: </span>
+                                  <span className="font-semibold">{item.in_cart_info.customer_name}</span>
+                                </span>
+                              )}
+                              {item.in_cart_info.store_name && (
+                                <span>
+                                  <span className="text-blue-600 font-medium">Store: </span>
+                                  <span className="font-medium">{item.in_cart_info.store_name}</span>
+                                </span>
+                              )}
+                              {item.in_cart_info.items_count != null && (
+                                <span>
+                                  <span className="text-blue-600 font-medium">Items: </span>
+                                  <span className="font-medium">{item.in_cart_info.items_count}</span>
+                                </span>
+                              )}
+                              {item.in_cart_info.created_at && (
+                                <span>
+                                  <span className="text-blue-600 font-medium">Created: </span>
+                                  <span className="font-medium">
+                                    {formatAppDate(item.in_cart_info.created_at, { includeTime: true, empty: '—' })}
+                                  </span>
+                                </span>
+                              )}
+                              {item.in_cart_info.last_active_at && (
+                                <span>
+                                  <span className="text-blue-600 font-medium">Last active: </span>
+                                  <span className="font-semibold">
+                                    {formatAppDate(item.in_cart_info.last_active_at, { includeTime: true, empty: '—' })}
+                                  </span>
+                                </span>
+                              )}
+                            </div>
                           </div>
                         )}
                         {isWrittenToSupplier(item) && (
