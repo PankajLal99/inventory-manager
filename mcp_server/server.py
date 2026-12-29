@@ -803,6 +803,35 @@ async def send_whatsapp_photo(
 
 
 @mcp.tool(annotations=WRITE_NON_DESTRUCTIVE)
+async def send_openwa_message(
+    to: str,
+    text: str = "",
+    file_url: str = "",
+    file_base64: str = "",
+    filename: str = "",
+    mimetype: str = "",
+    contact_name: str = "",
+    bypass_rate_cap: bool = True,
+) -> dict[str, Any]:
+    """Send a WhatsApp message or PDF/document/image attachment via OpenWA to a personal phone number (with country code, e.g. 918871435300), @g.us group JID, or chat.whatsapp.com invite link."""
+    payload: dict[str, Any] = {
+        "to": to,
+        "text": text,
+        "contact_name": contact_name,
+        "bypass_rate_cap": bypass_rate_cap,
+    }
+    if file_url:
+        payload["file_url"] = file_url
+    if file_base64:
+        payload["file_base64"] = file_base64
+    if filename:
+        payload["filename"] = filename
+    if mimetype:
+        payload["mimetype"] = mimetype
+    return await _client.post("/waba/openwa/send/", json_body=payload)
+
+
+@mcp.tool(annotations=WRITE_NON_DESTRUCTIVE)
 async def test_waba_workflow(
     workflow: str = "",
     target_id: int = 0,
@@ -1474,6 +1503,7 @@ def _configure_tool_mode() -> None:
             "read_api_batch",
             "get_whatsapp_overview",
             "send_whatsapp_photo",
+            "send_openwa_message",
             "test_waba_workflow",
             "create_draft_purchase",
             "add_expense",

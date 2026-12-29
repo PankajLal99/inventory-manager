@@ -1278,3 +1278,73 @@ def invoice_delivery_report_view(request):
             'count': len(all_items),
         }
     )
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def openwa_send_view(request):
+    """Send a WhatsApp text or document/PDF/image via IntraFlow OpenWA to a phone number or group."""
+    import json as _json
+    import urllib.error as _urllib_error
+    import urllib.request as _urllib_request
+    from .services import _intraflow_config
+
+    data = request.data if isinstance(request.data, dict) else {}
+    to = str(data.get('to') or '').strip()
+    text = str(data.get('text') or data.get('message') or '').strip()
+    file_url = str(data.get('file_url') or '').strip()
+    file_base64 = str(data.get('file_base64') or data.get('image_base64') or '').strip()
+    filename = str(data.get('filename') or data.get('image_filename') or '').strip()
+    mimetype = str(data.get('mimetype') or '').strip()
+    contact_name = str(data.get('contact_name') or '').strip()
+    bypass_rate_cap = bool(data.get('bypass_rate_cap', True))
+
+    if not to or (not text and not file_url and not file_base64):
+        return Response(
+            {'detail': 'to and at least one of text, file_url, or file_base64 are required.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    base_url, pat = _intraflow_config()
+    if not base_url:
+        return Response({'detail': 'IntraFlow API URL is not configured.'}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+    payload = {
+        'to': to,
+        'text': text,
+        'contact_name': contact_name,
+        'bypass_rate_cap': bypass_rate_cap,
+    }
+    if file_url:
+        payload['file_url'] = file_url
+    if file_base64:
+        payload['file_base64'] = file_base64
+    if filename:
+        payload['filename'] = filename
+    if mimetype:
+        payload['mimetype'] = mimetype
+
+    headers = {'Content-Type': 'application/json', 'Accept': 'application/json'}
+    if pat:
+        headers['Authorization'] = f'Bearer {pat}'
+
+    req = _urllib_request.Request(
+        f'{base_url.rstrip("/")}/api/v1/whatsapp/openwa/send',
+        data=_json.dumps(payload).encode('utf-8'),
+        headers=headers,
+        method='POST',
+    )
+    try:
+        with _urllib_request.urlopen(req, timeout=30) as resp:
+            raw = resp.read().decode('utf-8', errors='replace')
+            body = _json.loads(raw) if raw.strip() else {'status': 'queued'}
+            return Response(body, status=resp.status)
+    except _urllib_error.HTTPError as exc:
+        err_raw = exc.read().decode('utf-8', errors='replace') if exc.fp else str(exc)
+        try:
+            err_body = _json.loads(err_raw)
+        except Exception:
+            err_body = {'detail': err_raw[:400]}
+        return Response(err_body, status=exc.code)
+    except Exception as exc:
+        return Response({'detail': f'IntraFlow OpenWA request failed: {exc}'}, status=status.HTTP_502_BAD_GATEWAY)
