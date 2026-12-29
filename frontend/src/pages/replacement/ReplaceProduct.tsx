@@ -70,7 +70,7 @@ interface ReplacementItem {
   /** Purchase/cost for the scanned new piece (read-only in UI; from barcode/product API) */
   reference_purchase_cost?: number | null;
   scanned_barcode?: string | null; // Exact barcode scanned or searched for the new piece
-  return_tag?: 'returned' | 'defective' | 'unknown';
+  return_tag?: 'returned' | 'defective';
 }
 
 const pickAutoReplacementPrice = (product: any): number | null => {
@@ -657,7 +657,7 @@ export default function ReplaceProduct() {
     }
   };
 
-  const handleReturnTagChange = (itemId: number, tag: 'returned' | 'defective' | 'unknown') => {
+  const handleReturnTagChange = (itemId: number, tag: 'returned' | 'defective') => {
     setReplacements(prev => ({
       ...prev,
       [itemId]: {
@@ -1248,9 +1248,7 @@ export default function ReplaceProduct() {
                                     ? 'ring-1 ring-amber-300 bg-amber-50'
                                     : replacement.return_tag === 'defective'
                                     ? 'border border-red-200 bg-red-50/70'
-                                    : replacement.return_tag === 'returned'
-                                    ? 'border border-emerald-200 bg-emerald-50/70'
-                                    : 'border border-yellow-200 bg-yellow-50/70'
+                                    : 'border border-emerald-200 bg-emerald-50/70'
                                 }`}
                               >
                                 <div className="flex items-center gap-1.5">
@@ -1272,15 +1270,6 @@ export default function ReplaceProduct() {
                                       }`}
                                     title="Defective"
                                   />
-                                  <button
-                                    type="button"
-                                    onClick={() => handleReturnTagChange(item.id, 'unknown')}
-                                    className={`w-5 h-5 rounded-full bg-yellow-400 border-2 transition-all hover:scale-110 ${replacement.return_tag === 'unknown'
-                                      ? 'border-gray-900 scale-110 shadow-sm ring-1 ring-yellow-200'
-                                      : 'border-transparent opacity-30 hover:opacity-60'
-                                      }`}
-                                    title="Unknown"
-                                  />
                                 </div>
                                 <span
                                   className={`text-[10px] font-bold uppercase tracking-wide ${
@@ -1288,9 +1277,7 @@ export default function ReplaceProduct() {
                                       ? 'text-amber-800'
                                       : replacement.return_tag === 'defective'
                                       ? 'text-red-700'
-                                      : replacement.return_tag === 'returned'
-                                      ? 'text-emerald-700'
-                                      : 'text-yellow-800'
+                                      : 'text-emerald-700'
                                   }`}
                                 >
                                   {replacement.return_tag || 'Select tag'}
@@ -1667,8 +1654,6 @@ export default function ReplaceProduct() {
                   const tagText =
                     tags.length === 1 && tags[0] === 'defective'
                       ? 'marked DEFECTIVE (not added to stock)'
-                      : tags.length === 1 && tags[0] === 'unknown'
-                      ? 'marked UNKNOWN'
                       : tags.length === 1 && tags[0] === 'returned'
                       ? 'returned to stock'
                       : 'tagged per item condition';

@@ -61,7 +61,7 @@ const RETURN_TO_STOCK_DRAFT_KEY = 'return_to_stock_draft_v1';
 type ReturnToStockDraft = {
   invoice?: Invoice | null;
   selectedItems?: Record<number, number>;
-  itemTags?: Record<number, 'returned' | 'defective' | 'unknown'>;
+  itemTags?: Record<number, 'returned' | 'defective'>;
 };
 
 export default function ReturnToStock() {
@@ -71,7 +71,7 @@ export default function ReturnToStock() {
   const [selectedItems, setSelectedItems] = useState<Record<number, number>>(
     () => (initialDraft?.selectedItems && typeof initialDraft.selectedItems === 'object' ? initialDraft.selectedItems : {})
   ); // item_id -> quantity to return
-  const [itemTags, setItemTags] = useState<Record<number, 'returned' | 'defective' | 'unknown'>>(
+  const [itemTags, setItemTags] = useState<Record<number, 'returned' | 'defective'>>(
     () => (initialDraft?.itemTags && typeof initialDraft.itemTags === 'object' ? initialDraft.itemTags : {})
   ); // item_id -> return status
   const [invoice, setInvoice] = useState<Invoice | null>(() => initialDraft?.invoice ?? null);
@@ -344,7 +344,7 @@ export default function ReturnToStock() {
     // Do not auto-select status; user must choose it explicitly.
   };
 
-  const handleReturnTagChange = (itemId: number, tag: 'returned' | 'defective' | 'unknown') => {
+  const handleReturnTagChange = (itemId: number, tag: 'returned' | 'defective') => {
     setItemTags(prev => ({
       ...prev,
       [itemId]: tag,
@@ -812,9 +812,7 @@ export default function ReturnToStock() {
                                     ? 'ring-1 ring-amber-300 bg-amber-50'
                                     : itemTags[item.id] === 'defective'
                                     ? 'border border-red-200 bg-red-50/70'
-                                    : itemTags[item.id] === 'returned'
-                                    ? 'border border-emerald-200 bg-emerald-50/70'
-                                    : 'border border-yellow-200 bg-yellow-50/70'
+                                    : 'border border-emerald-200 bg-emerald-50/70'
                                 }`}
                               >
                                 <div className="flex items-center gap-1.5">
@@ -838,16 +836,6 @@ export default function ReturnToStock() {
                                     }`}
                                     title="Defective"
                                   />
-                                  <button
-                                    type="button"
-                                    onClick={() => handleReturnTagChange(item.id, 'unknown')}
-                                    className={`w-5 h-5 rounded-full bg-yellow-400 border-2 transition-all hover:scale-110 ${
-                                      itemTags[item.id] === 'unknown'
-                                        ? 'border-gray-900 scale-110 shadow-sm ring-1 ring-yellow-200'
-                                        : 'border-transparent opacity-30 hover:opacity-60'
-                                    }`}
-                                    title="Unknown"
-                                  />
                                 </div>
                                 <span
                                   className={`text-[10px] font-bold uppercase tracking-wide ${
@@ -855,9 +843,7 @@ export default function ReturnToStock() {
                                       ? 'text-amber-800'
                                       : itemTags[item.id] === 'defective'
                                       ? 'text-red-700'
-                                      : itemTags[item.id] === 'returned'
-                                      ? 'text-emerald-700'
-                                      : 'text-yellow-800'
+                                      : 'text-emerald-700'
                                   }`}
                                 >
                                   {itemTags[item.id] || 'Select tag'}
@@ -985,7 +971,7 @@ export default function ReturnToStock() {
 
               {hasSelectedItems && !allSelectedHaveReturnTag && (
                 <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                  Select a return tag (green, red, or yellow) for every selected item before processing.
+                  Select a return tag (green or red) for every selected item before processing.
                 </p>
               )}
             </div>

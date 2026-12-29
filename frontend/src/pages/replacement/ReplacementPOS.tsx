@@ -59,10 +59,10 @@ type LookupLine = {
   is_pending_cleared?: boolean;
 };
 
-type ReturnTagChoice = 'returned' | 'unknown' | 'defective';
+type ReturnTagChoice = 'returned' | 'defective';
 
 function isValidReturnTag(t: ReturnTagChoice | null | undefined): t is ReturnTagChoice {
-  return t === 'returned' || t === 'unknown' || t === 'defective';
+  return t === 'returned' || t === 'defective';
 }
 
 type BasketRow = LookupLine & {
@@ -828,7 +828,7 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
     for (const row of basket) {
       if (!isValidReturnTag(row.return_tag)) {
         showToast(
-          'Select a return tag (green / red / yellow) for every line item. Each line needs returned, unknown, or defective.',
+          'Select a return tag (green / red) for every line item. Each line needs returned or defective.',
           'error',
         );
         return;
@@ -1891,9 +1891,7 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                                 ? 'ring-1 ring-amber-300 bg-amber-50'
                                 : row.return_tag === 'defective'
                                 ? 'border border-red-200 bg-red-50/70'
-                                : row.return_tag === 'returned'
-                                ? 'border border-emerald-200 bg-emerald-50/70'
-                                : 'border border-yellow-200 bg-yellow-50/70'
+                                : 'border border-emerald-200 bg-emerald-50/70'
                             }`}
                           >
                             <div className="flex items-center gap-1.5">
@@ -1923,19 +1921,6 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                                 }`}
                                 title="Defective"
                               />
-                              <button
-                                type="button"
-                                disabled={isCartLocked}
-                                onClick={() => handleUpdateItemTag(row, 'unknown')}
-                                className={`w-5 h-5 rounded-full bg-yellow-400 border-2 transition-all ${
-                                  isCartLocked ? 'cursor-not-allowed opacity-60' : 'hover:scale-110'
-                                } ${
-                                  row.return_tag === 'unknown'
-                                    ? 'border-gray-900 scale-110 shadow-sm ring-1 ring-yellow-200'
-                                    : 'border-transparent opacity-30 hover:opacity-60'
-                                }`}
-                                title="Unknown"
-                              />
                             </div>
                             <span
                               className={`text-[10px] font-bold uppercase tracking-wide ${
@@ -1943,9 +1928,7 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                                   ? 'text-amber-800'
                                   : row.return_tag === 'defective'
                                   ? 'text-red-700'
-                                  : row.return_tag === 'returned'
-                                  ? 'text-emerald-700'
-                                  : 'text-yellow-800'
+                                  : 'text-emerald-700'
                               }`}
                             >
                               {row.return_tag ?? 'Select tag'}
@@ -2166,7 +2149,7 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
 
               {basket.length > 0 && !allLinesHaveReturnTag && (
                 <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                  Choose a return tag for each line (green, red, or yellow) before you can complete this return.
+                  Choose a return tag for each line (green or red) before you can complete this return.
                 </p>
               )}
 

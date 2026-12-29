@@ -45,7 +45,7 @@ export default function CreditNoteReplacement() {
   const navigate = useNavigate();
   const [searchValue, setSearchValue] = useState('');
   const [selectedItems, setSelectedItems] = useState<Record<number, number>>({}); // item_id -> quantity
-  const [itemTags, setItemTags] = useState<Record<number, 'returned' | 'defective' | 'unknown'>>({}); // item_id -> status
+  const [itemTags, setItemTags] = useState<Record<number, 'returned' | 'defective'>>({}); // item_id -> status
   const [invoice, setInvoice] = useState<Invoice | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [showScanner, setShowScanner] = useState(false);
@@ -64,7 +64,7 @@ export default function CreditNoteReplacement() {
   } | null>(null);
   const [bulkCheckLoading, setBulkCheckLoading] = useState(false);
   const [bulkApplyLoading, setBulkApplyLoading] = useState(false);
-  const [bulkReturnTag, setBulkReturnTag] = useState<'returned' | 'defective' | 'unknown' | ''>('');
+  const [bulkReturnTag, setBulkReturnTag] = useState<'returned' | 'defective' | ''>('');
   const searchInputRef = useRef<HTMLInputElement>(null);
   const queryClient = useQueryClient();
 
@@ -362,7 +362,7 @@ export default function CreditNoteReplacement() {
     // Do not auto-select status; user must choose it explicitly.
   };
 
-  const handleReturnTagChange = (itemId: number, tag: 'returned' | 'defective' | 'unknown') => {
+  const handleReturnTagChange = (itemId: number, tag: 'returned' | 'defective') => {
     setItemTags(prev => ({
       ...prev,
       [itemId]: tag,
@@ -836,15 +836,6 @@ export default function CreditNoteReplacement() {
                                     }`}
                                   title="Defective"
                                 />
-                                <button
-                                  type="button"
-                                  onClick={() => handleReturnTagChange(item.id, 'unknown')}
-                                  className={`w-5 h-5 rounded-full bg-yellow-400 border-2 transition-all hover:scale-110 ${itemTags[item.id] === 'unknown'
-                                    ? 'border-gray-900 scale-110 shadow-sm ring-1 ring-yellow-200'
-                                    : 'border-transparent opacity-30 hover:opacity-60'
-                                    }`}
-                                  title="Unknown"
-                                />
                                 <span className="text-[10px] font-bold text-gray-500 capitalize min-w-[50px]">
                                   {itemTags[item.id] || 'select'}
                                 </span>
@@ -995,16 +986,6 @@ export default function CreditNoteReplacement() {
                     : 'border-transparent opacity-30 hover:opacity-60'
                   }`}
                   title="Defective"
-                />
-                <button
-                  type="button"
-                  onClick={() => setBulkReturnTag('unknown')}
-                  disabled={bulkApplyLoading}
-                  className={`w-5 h-5 rounded-full bg-yellow-400 border-2 transition-all hover:scale-110 disabled:opacity-50 ${bulkReturnTag === 'unknown'
-                    ? 'border-gray-900 scale-110 shadow-sm ring-1 ring-yellow-200'
-                    : 'border-transparent opacity-30 hover:opacity-60'
-                  }`}
-                  title="Unknown"
                 />
                 <span className="text-xs font-bold text-gray-500 capitalize min-w-[52px] hidden sm:inline">
                   {bulkReturnTag || 'select'}

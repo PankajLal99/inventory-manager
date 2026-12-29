@@ -8,7 +8,7 @@ import { formatNumber } from '../../lib/utils';
 import ProductName from '../../components/ProductName';
 import { Camera, Trash2, Search, Package } from 'lucide-react';
 
-export type PosTradeInReturnTag = 'returned' | 'defective' | 'unknown';
+export type PosTradeInReturnTag = 'returned' | 'defective';
 
 export interface PosTradeInLine {
   id: string;
@@ -208,7 +208,7 @@ export default function PosTradeInCartModal({
       onError(
         creditOverage >= 0.005
           ? `Trade-in credit cannot exceed the current sale total of ₹${formatNumber(saleSubtotal)}. Reduce the credit or add another sale item.`
-          : 'Before closing: pick Returned, Unknown, or Defective for each line, and enter Credit this sale (greater than zero, max original line). Or remove lines you do not need.'
+          : 'Before closing: pick Returned or Defective for each line, and enter Credit this sale (greater than zero, max original line). Or remove lines you do not need.'
       );
       return;
     }
@@ -227,7 +227,7 @@ export default function PosTradeInCartModal({
         <div className="space-y-5 max-h-[70vh] overflow-y-auto -mx-1 min-w-0">
           <p className="text-sm text-gray-600 leading-relaxed">
             Scan a <span className="font-medium text-gray-800">sold</span> barcode to add a return line. Pick{' '}
-            <span className="font-medium">Returned</span>, <span className="font-medium">Unknown</span>, or{' '}
+            <span className="font-medium">Returned</span> or{' '}
             <span className="font-medium">Defective</span>. Set <span className="font-medium">Credit this sale</span> (cannot
             exceed the original line total or the current sale total).
           </p>
@@ -356,17 +356,6 @@ export default function PosTradeInCartModal({
                       }`}
                     >
                       Returned
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setTag(line.id, 'unknown')}
-                      className={`px-3 py-1.5 rounded-full text-xs font-medium border-2 transition-colors ${
-                        line.return_tag === 'unknown'
-                          ? 'bg-amber-500 border-amber-500 text-white'
-                          : 'bg-white border-amber-300 text-amber-900 hover:bg-amber-50'
-                      }`}
-                    >
-                      Unknown
                     </button>
                     <button
                       type="button"
