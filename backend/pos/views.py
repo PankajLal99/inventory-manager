@@ -6781,7 +6781,9 @@ def _validate_invoice_barcode_add(invoice, barcode_obj, raw_clean=None):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    if InvoiceItem.objects.filter(barcode=barcode_obj).exclude(
+    # Returned barcodes legitimately have historical InvoiceItem rows from the
+    # prior sale / replacement invoice, so only block non-returned barcodes.
+    if barcode_obj.tag != 'returned' and InvoiceItem.objects.filter(barcode=barcode_obj).exclude(
         invoice__status='void'
     ).exclude(invoice=invoice).exists():
         return Response(
