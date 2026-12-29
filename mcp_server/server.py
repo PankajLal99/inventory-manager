@@ -83,6 +83,10 @@ mcp = FastMCP(
         "(3) if any check fails or is missing (connection, group membership/JID, tag, notify flag, or target link), "
         "recursively update the config/links/steps and re-run `test_waba_workflow(..., dry_run=True)` until it passes cleanly; "
         "only set `dry_run=False` to send a real WhatsApp message after the user confirms. "
+        "To send direct WhatsApp messages or PDFs/documents/images to any personal phone number (e.g. 918871435300), "
+        "@g.us group JID, or chat.whatsapp.com invite link via OpenWA, use `send_openwa_message`. "
+        "When sending a generated report or large PDF from ChatGPT, pass `html_content` (clean HTML with tables/CSS) "
+        "and `filename` (e.g. 'Report.pdf') instead of `file_base64` or sandbox:/ URLs — the server renders it to a PDF and sends it via OpenWA. "
         "Use `call_api` or `execute_api_batch` for other writes."
     ),
     stateless_http=True,
