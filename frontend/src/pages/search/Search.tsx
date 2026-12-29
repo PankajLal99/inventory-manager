@@ -1053,24 +1053,34 @@ export default function Search() {
                                 ? [item.replacement_summary]
                                 : [];
 
+                          const toLocalDateKey = (val: string | null | undefined): string => {
+                            if (!val) return '';
+                            if (/^\d{4}-\d{2}-\d{2}$/.test(val)) return val;
+                            const dt = new Date(val);
+                            if (Number.isNaN(dt.getTime())) return '';
+                            const y = dt.getFullYear();
+                            const m = String(dt.getMonth() + 1).padStart(2, '0');
+                            const d = String(dt.getDate()).padStart(2, '0');
+                            return `${y}-${m}-${d}`;
+                          };
+
                           const timeline = [
                             ...sales.map((s: any) => ({
                               kind: 'sale' as const,
-                              sortTs: s.sold_date ? new Date(s.sold_date).getTime() : 0,
+                              dateKey: toLocalDateKey(s.sold_date),
                               invId: Number(s.invoice_id || 0),
                               data: s,
                             })),
                             ...repls.map((r: any) => ({
                               kind: 'replacement' as const,
-                              sortTs: (r.created_at || r.replacement_date)
-                                ? new Date(r.created_at || r.replacement_date).getTime()
-                                : 0,
+                              dateKey: toLocalDateKey(r.replacement_date || r.created_at),
                               invId: Number(r.invoice_id || 0),
                               data: r,
                             })),
                           ].sort((a, b) => {
-                            const tsDiff = (Number.isFinite(b.sortTs) ? b.sortTs : 0) - (Number.isFinite(a.sortTs) ? a.sortTs : 0);
-                            if (tsDiff !== 0) return tsDiff;
+                            if (a.dateKey !== b.dateKey) {
+                              return b.dateKey.localeCompare(a.dateKey);
+                            }
                             return b.invId - a.invId;
                           });
 
