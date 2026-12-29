@@ -417,10 +417,20 @@ def replacement_pos_lookup(request):
         )
 
     valid_lines = []
+    seen_barcode_keys = set()
     first_err = None
     for inv_item in candidates:
         ok, msg = _validate_lookup_eligibility(inv_item)
         if ok:
+            # Keep only the latest sale per barcode (candidates is ordered by -invoice__created_at, -id).
+            bc_key = (
+                inv_item.barcode_id
+                or (inv_item.sold_barcode_value or '').strip().upper()
+                or f'item:{inv_item.id}'
+            )
+            if bc_key in seen_barcode_keys:
+                continue
+            seen_barcode_keys.add(bc_key)
             valid_lines.append(inv_item)
         elif first_err is None:
             first_err = msg

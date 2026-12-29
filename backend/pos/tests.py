@@ -2456,6 +2456,31 @@ class ReplacementPosAPITests(APITestCase):
         self.assertFalse(r.data['ambiguous'])
         self.assertEqual(r.data['line']['original_invoice_item_id'], self.line.id)
 
+    def test_replacement_pos_lookup_returns_only_latest_sale_for_same_barcode(self):
+        newer_invoice = Invoice.objects.create(
+            invoice_number=f'INV-NEW-{uuid.uuid4().hex[:8]}',
+            store=self.store,
+            customer=self.customer,
+            created_by=self.user,
+            invoice_type='cash',
+            status='paid',
+            total=Decimal('1680.00'),
+            paid_amount=Decimal('1680.00'),
+        )
+        newer_line = InvoiceItem.objects.create(
+            invoice=newer_invoice,
+            product=self.product,
+            barcode=self.barcode,
+            quantity=Decimal('1.000'),
+            unit_price=Decimal('1680.00'),
+            line_total=Decimal('1680.00'),
+        )
+        url = reverse('replacement-pos-lookup')
+        r = self.client.post(url, {'barcode': self.barcode.barcode}, format='json')
+        self.assertEqual(r.status_code, status.HTTP_200_OK, r.data)
+        self.assertFalse(r.data['ambiguous'])
+        self.assertEqual(r.data['line']['original_invoice_item_id'], newer_line.id)
+
     def test_replacement_pos_create_pending(self):
         url = reverse('replacement-pos-create')
         body = {
