@@ -805,29 +805,29 @@ async def send_whatsapp_photo(
 @mcp.tool(annotations=WRITE_NON_DESTRUCTIVE)
 async def send_openwa_message(
     to: str,
-    text: str = "",
-    file_url: str = "",
-    file_base64: str = "",
-    filename: str = "",
-    mimetype: str = "",
-    contact_name: str = "",
-    bypass_rate_cap: bool = True,
+    text: str | None = "",
+    file_url: str | None = "",
+    file_base64: str | None = "",
+    filename: str | None = "",
+    mimetype: str | None = "",
+    contact_name: str | None = "",
+    bypass_rate_cap: bool | None = True,
 ) -> dict[str, Any]:
     """Send a WhatsApp message or PDF/document/image attachment via OpenWA to a personal phone number (with country code, e.g. 918871435300), @g.us group JID, or chat.whatsapp.com invite link."""
     payload: dict[str, Any] = {
-        "to": to,
-        "text": text,
-        "contact_name": contact_name,
-        "bypass_rate_cap": bypass_rate_cap,
+        "to": (to or "").strip(),
+        "text": (text or "").strip(),
+        "contact_name": (contact_name or "").strip(),
+        "bypass_rate_cap": True if bypass_rate_cap is None else bool(bypass_rate_cap),
     }
-    if file_url:
-        payload["file_url"] = file_url
-    if file_base64:
-        payload["file_base64"] = file_base64
-    if filename:
-        payload["filename"] = filename
-    if mimetype:
-        payload["mimetype"] = mimetype
+    if file_url and file_url.strip():
+        payload["file_url"] = file_url.strip()
+    if file_base64 and file_base64.strip():
+        payload["file_base64"] = file_base64.strip()
+    if filename and filename.strip():
+        payload["filename"] = filename.strip()
+    if mimetype and mimetype.strip():
+        payload["mimetype"] = mimetype.strip()
     return await _client.post("/waba/openwa/send/", json_body=payload)
 
 

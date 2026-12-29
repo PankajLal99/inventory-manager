@@ -1335,7 +1335,7 @@ def openwa_send_view(request):
         method='POST',
     )
     try:
-        with _urllib_request.urlopen(req, timeout=30) as resp:
+        with _urllib_request.urlopen(req, timeout=60) as resp:
             raw = resp.read().decode('utf-8', errors='replace')
             body = _json.loads(raw) if raw.strip() else {'status': 'queued'}
             return Response(body, status=resp.status)
