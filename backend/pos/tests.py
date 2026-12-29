@@ -4329,3 +4329,101 @@ class InvoiceListReplacementProfitTests(APITestCase):
         self.assertEqual(pending_resp.data['status'], 'draft')
         self.assertEqual(pending_resp.data['invoice_type'], 'pending')
         self.assertEqual(Decimal(str(pending_resp.data['total'])), Decimal('0.00'))
+
+
+class ReturnedBarcodeInvoiceAddTests(APITestCase):
+    """Returned barcodes with prior non-void InvoiceItem links can be added to a new invoice."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username=f'retadd_{uuid.uuid4().hex[:6]}', password='password'
+        )
+        self.client.force_authenticate(user=self.user)
+        self.store = Store.objects.create(name='Repair Store', shop_type='retail')
+        self.category = Category.objects.create(name=f'Cat-{uuid.uuid4().hex[:6]}')
+        self.product = Product.objects.create(
+            name='Folder K20',
+            category=self.category,
+            product_type='simple',
+            track_inventory=True,
+        )
+        self.prior_invoice = Invoice.objects.create(
+            invoice_number=f'INV-{uuid.uuid4().hex[:8]}',
+            store=self.store,
+            created_by=self.user,
+            invoice_type='upi',
+            status='paid',
+            total=Decimal('650.00'),
+            paid_amount=Decimal('650.00'),
+        )
+        self.repair_invoice = Invoice.objects.create(
+            invoice_number=f'INV-{uuid.uuid4().hex[:8]}',
+            store=self.store,
+            created_by=self.user,
+            invoice_type='pending',
+            status='draft',
+            total=Decimal('0.00'),
+        )
+
+    def test_returned_barcode_on_prior_invoice_can_be_added_to_repair_invoice(self):
+        bc = Barcode.objects.create(
+            product=self.product,
+            barcode=f'FOLD-{uuid.uuid4().hex[:8]}',
+            short_code=f'FOL-{uuid.uuid4().hex[:6]}',
+            tag='returned',
+        )
+        InvoiceItem.objects.create(
+            invoice=self.prior_invoice,
+            product=self.product,
+            barcode=bc,
+            quantity=Decimal('1.000'),
+            unit_price=Decimal('650.00'),
+            line_total=Decimal('650.00'),
+        )
+
+        url = reverse('invoice-items', kwargs={'pk': self.repair_invoice.id})
+        resp = self.client.post(
+            url,
+            {
+                'product': self.product.id,
+                'barcode_id': bc.id,
+                'quantity': '1',
+                'unit_price': '0',
+                'line_total': '0.00',
+            },
+            format='json',
+        )
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED, resp.data)
+        self.assertTrue(
+            InvoiceItem.objects.filter(invoice=self.repair_invoice, barcode=bc).exists()
+        )
+
+    def test_new_barcode_on_prior_invoice_is_still_blocked(self):
+        bc = Barcode.objects.create(
+            product=self.product,
+            barcode=f'FOLD-{uuid.uuid4().hex[:8]}',
+            tag='new',
+        )
+        InvoiceItem.objects.create(
+            invoice=self.prior_invoice,
+            product=self.product,
+            barcode=bc,
+            quantity=Decimal('1.000'),
+            unit_price=Decimal('650.00'),
+            line_total=Decimal('650.00'),
+        )
+
+        url = reverse('invoice-items', kwargs={'pk': self.repair_invoice.id})
+        resp = self.client.post(
+            url,
+            {
+                'product': self.product.id,
+                'barcode_id': bc.id,
+                'quantity': '1',
+                'unit_price': '0',
+                'line_total': '0.00',
+            },
+            format='json',
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('already sold on another invoice', str(resp.data))
