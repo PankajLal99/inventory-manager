@@ -2786,6 +2786,18 @@ export default function InvoiceDetail() {
 
               {/* Secondary Actions */}
               <div className="flex flex-col sm:flex-row gap-2 sm:justify-end">
+                {inv.customer && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => navigate(`/credit-ledger/${inv.customer}`)}
+                    className="w-full sm:w-auto"
+                  >
+                    <BookOpen className="h-4 w-4 mr-2" />
+                    View Ledger
+                  </Button>
+                )}
+
                 {/* Edit invoice (items via cart) */}
                 {canEditItems && (
                   <Button
