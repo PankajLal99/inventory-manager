@@ -336,3 +336,75 @@ def clear_stale_edit_carts(
         'candidates': len(candidates),
         'limited': len(candidates) >= limit,
     }
+
+
+def _cart_has_scanned_barcodes(cart: Cart) -> bool:
+    """Return True if any item on the cart has at least one non-empty scanned barcode."""
+    for item in cart.items.all():
+        barcodes = item.scanned_barcodes or []
+        if any(str(b).strip() for b in barcodes):
+            return True
+    return False
+
+
+def clear_stale_empty_carts(
+    *,
+    days: int = 1,
+    request=None,
+    limit: int = MAX_STALE_EDIT_CLEAR_PER_REQUEST,
+) -> dict:
+    """
+    Opportunistically discard non-EDIT active/held carts older than ``days`` (default: 1 day)
+    that have no items or no scanned barcodes on any item.
+
+    Skips locked carts and caps work per request so active-carts overview stays fast.
+    """
+    from backend.core.cache_signals import suspend_cache_signals
+
+    cutoff = timezone.now() - timedelta(days=days)
+    qs = (
+        Cart.objects.filter(
+            status__in=['active', 'held'],
+            updated_at__lt=cutoff,
+        )
+        .exclude(locked=True)
+        .exclude(cart_number__istartswith='EDIT-')
+        .prefetch_related('items')
+        .order_by('updated_at')
+    )
+
+    candidates: list[Cart] = []
+    for cart in qs:
+        if not _cart_has_scanned_barcodes(cart):
+            candidates.append(cart)
+        if len(candidates) >= limit:
+            break
+
+    cleared = 0
+    errors = 0
+    if not candidates:
+        return {'cleared': 0, 'errors': 0, 'candidates': 0, 'limited': False}
+
+    with suspend_cache_signals():
+        for cart in candidates:
+            cart_number = cart.cart_number
+            try:
+                discard_cart_safely(
+                    cart,
+                    request=request,
+                    skip_barcode_work=True,
+                )
+                cleared += 1
+            except Exception:
+                errors += 1
+                logger.exception('Failed opportunistic clear of empty cart %s', cart_number)
+
+    if cleared:
+        logger.info('Opportunistically cleared %s stale empty/no-barcode cart(s)', cleared)
+
+    return {
+        'cleared': cleared,
+        'errors': errors,
+        'candidates': len(candidates),
+        'limited': len(candidates) >= limit,
+    }

@@ -3331,6 +3331,88 @@ class CartDiscardSafelyTests(APITestCase):
         cart_numbers = [c.get('cart_number') for c in response.data.get('carts', [])]
         self.assertNotIn(cart.cart_number, cart_numbers)
 
+    def test_overview_auto_clears_stale_empty_and_no_barcode_carts_older_than_1_day(self):
+        from django.utils import timezone
+        from datetime import timedelta
+
+        old_time = timezone.now() - timedelta(days=1, hours=1)
+        fresh_time = timezone.now() - timedelta(hours=12)
+
+        # 1. Old (>1 day) empty cart -> should be auto-cleared
+        old_empty = Cart.objects.create(
+            cart_number=f'CART-OLD-EMPTY-{uuid.uuid4().hex[:6]}',
+            store=self.store,
+            created_by=self.user,
+            status='active',
+        )
+        Cart.objects.filter(pk=old_empty.pk).update(updated_at=old_time)
+
+        # 2. Old (>1 day) cart with item that has no scanned_barcodes -> should be auto-cleared
+        old_no_bc = Cart.objects.create(
+            cart_number=f'CART-OLD-NOBC-{uuid.uuid4().hex[:6]}',
+            store=self.store,
+            created_by=self.user,
+            status='held',
+        )
+        CartItem.objects.create(
+            cart=old_no_bc,
+            product=self.product,
+            quantity=2,
+            unit_price=Decimal('100.00'),
+            scanned_barcodes=[],
+        )
+        Cart.objects.filter(pk=old_no_bc.pk).update(updated_at=old_time)
+
+        # 3. Old (>1 day) cart WITH scanned_barcodes -> should be preserved
+        bc = Barcode.objects.create(
+            product=self.product,
+            barcode=f'KEEP-{uuid.uuid4().hex[:8]}',
+            tag='in_cart',
+        )
+        old_with_bc = Cart.objects.create(
+            cart_number=f'CART-OLD-WITHBC-{uuid.uuid4().hex[:6]}',
+            store=self.store,
+            created_by=self.user,
+            status='active',
+        )
+        CartItem.objects.create(
+            cart=old_with_bc,
+            product=self.product,
+            quantity=1,
+            unit_price=Decimal('100.00'),
+            scanned_barcodes=[bc.barcode],
+        )
+        Cart.objects.filter(pk=old_with_bc.pk).update(updated_at=old_time)
+
+        # 4. Fresh (<1 day) empty cart -> should be preserved
+        fresh_empty = Cart.objects.create(
+            cart_number=f'CART-FRESH-{uuid.uuid4().hex[:6]}',
+            store=self.store,
+            created_by=self.user,
+            status='active',
+        )
+        Cart.objects.filter(pk=fresh_empty.pk).update(updated_at=fresh_time)
+
+        # 5. Old (>1 day) locked empty cart -> should be preserved
+        old_locked = Cart.objects.create(
+            cart_number=f'CART-LOCKED-{uuid.uuid4().hex[:6]}',
+            store=self.store,
+            created_by=self.user,
+            status='active',
+            locked=True,
+        )
+        Cart.objects.filter(pk=old_locked.pk).update(updated_at=old_time)
+
+        self.client.force_authenticate(user=self.user)
+        response = self.client.get(reverse('active-carts-overview'))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        self.assertFalse(Cart.objects.filter(pk=old_empty.pk).exists())
+        self.assertFalse(Cart.objects.filter(pk=old_no_bc.pk).exists())
+        self.assertTrue(Cart.objects.filter(pk=old_with_bc.pk).exists())
+        self.assertTrue(Cart.objects.filter(pk=fresh_empty.pk).exists())
+        self.assertTrue(Cart.objects.filter(pk=old_locked.pk).exists())
+
     def test_invoice_edit_clears_users_stale_edit_carts_first(self):
         from django.utils import timezone
         from datetime import timedelta

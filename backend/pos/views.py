@@ -46,7 +46,7 @@ from .cart_scan_times import (
     ensure_line_scanned_at,
     lookup_barcode_scan_time,
 )
-from .cart_discard import clear_stale_edit_carts, discard_cart_safely
+from .cart_discard import clear_stale_edit_carts, clear_stale_empty_carts, discard_cart_safely
 
 
 def _get_barcode_supplier_id(barcode_obj):
@@ -1590,8 +1590,9 @@ def active_carts_overview(request):
     Barcodes that are already on a paid/credit invoice are excluded from display (stale cart data)."""
     from backend.core.emergency_mask import apply_emergency_visibility_window
 
-    # Opportunistic auto-clear of stale invoice-edit carts (no cron required).
+    # Opportunistic auto-clear of stale invoice-edit carts and >1-day empty/no-barcode carts (no cron required).
     clear_stale_edit_carts(request=request)
+    clear_stale_empty_carts(days=1, request=request)
 
     carts = Cart.objects.filter(
         status__in=['active', 'held']
