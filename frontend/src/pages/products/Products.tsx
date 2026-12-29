@@ -315,8 +315,11 @@ export default function Products() {
     params.tag = tagFilter || 'new';
     // Exclude Other/Custom products (name starts with "Other -") from Products page list
     params.exclude_other_custom = 'true';
-    // Skip unused breakdown/price fields so the Fresh tab can render without extra work
-    params.lite = 'true';
+    // Skip unused breakdown/price fields so the Fresh tab can render without extra work;
+    // Sold / Unknown / Returned desktop rows need product.barcodes from the non-lite payload.
+    if (!tagFilter || tagFilter === 'new') {
+      params.lite = 'true';
+    }
     // Pagination
     params.page = currentPage;
     params.limit = 50;
