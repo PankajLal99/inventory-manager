@@ -826,6 +826,9 @@ export default function InvoiceDetail() {
     }) =>
       posApi.replacement.replacementPos.finalize(invoiceId, payload),
     onSuccess: async () => {
+      if (invoiceId) {
+        wabaApi.autoDispatchPosInvoice(Number(invoiceId)).catch(() => {});
+      }
       try {
         await queryClient.invalidateQueries({ queryKey: ['invoice', invoiceId] });
         await queryClient.refetchQueries({ queryKey: ['invoice', invoiceId] });
