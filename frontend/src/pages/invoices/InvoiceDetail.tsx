@@ -4679,18 +4679,28 @@ export default function InvoiceDetail() {
                             const groupKey = `group_${group.productId}_${groupIndex} `;
                             const isExpanded = expandedGroups[groupKey] || false;
 
-                            // Get parent price from separate state (independent of individual item prices)
+                            // Get parent price from separate state, or auto-calculate from active items
                             const firstItem = group.items[0];
-                            const parentPrice = parentGroupPrices[groupKey] ?? (firstItem.manual_unit_price || firstItem.unit_price || '0').toString();
-
-                            // Calculate line total using parent price
-                            const lineTotal = totalQuantity * parseFloat(parentPrice);
-
-                            // Get all unique barcodes for this product
-                            const barcodes = group.items.map(item => ({
-                              barcode: item.barcode_value || item.product_sku || 'N/A',
-                              item: item
-                            }));
+                            const fallbackPrice = (firstItem.manual_unit_price || firstItem.unit_price || '0').toString();
+                            const rawParentPrice = parentGroupPrices[groupKey];
+                            const activeBarcodes = group.items
+                              .filter((item) => {
+                                const q = parseFloat(checkoutQuantities[item.id] ?? item.quantity.toString()) || 0;
+                                return q > 0;
+                              })
+                              .map((item) => ({
+                                barcode: item.barcode_value || item.product_sku || 'N/A',
+                                item,
+                              }));
+                            const lineTotal = activeBarcodes.reduce((sum, { item }) => {
+                              const q = parseFloat(checkoutQuantities[item.id] ?? item.quantity.toString()) || 0;
+                              const p = parseFloat(checkoutPrices[item.id] ?? rawParentPrice ?? fallbackPrice) || 0;
+                              return sum + q * p;
+                            }, 0);
+                            const parentPrice = rawParentPrice !== undefined
+                              ? rawParentPrice
+                              : (totalQuantity > 0 ? (lineTotal / totalQuantity).toString() : fallbackPrice);
+                            const barcodes = activeBarcodes;
 
                             return (
                               <Fragment key={groupKey}>
@@ -4777,12 +4787,18 @@ export default function InvoiceDetail() {
                                         <button
                                           onClick={() => {
                                             const newQty = Math.max(0, totalQuantity - 1);
-                                            // Distribute quantity change proportionally across items
                                             const newQuantities = { ...checkoutQuantities };
-                                            group.items.forEach((item) => {
-                                              const currentQty = parseInt(checkoutQuantities[item.id] ?? item.quantity.toString()) || 0;
-                                              const proportion = totalQuantity > 0 ? currentQty / totalQuantity : 1 / group.items.length;
-                                              newQuantities[item.id] = Math.max(0, Math.floor(newQty * proportion)).toString();
+                                            let assigned = 0;
+                                            group.items.forEach((item, idx) => {
+                                              if (idx === group.items.length - 1) {
+                                                newQuantities[item.id] = Math.max(0, newQty - assigned).toString();
+                                              } else {
+                                                const currentQty = parseInt(checkoutQuantities[item.id] ?? item.quantity.toString()) || 0;
+                                                const proportion = totalQuantity > 0 ? currentQty / totalQuantity : 1 / group.items.length;
+                                                const q = Math.max(0, Math.floor(newQty * proportion));
+                                                assigned += q;
+                                                newQuantities[item.id] = q.toString();
+                                              }
                                             });
                                             setCheckoutQuantities(newQuantities);
                                           }}
@@ -4832,12 +4848,18 @@ export default function InvoiceDetail() {
                                         <button
                                           onClick={() => {
                                             const newQty = totalQuantity + 1;
-                                            // Distribute quantity change proportionally across items
                                             const newQuantities = { ...checkoutQuantities };
-                                            group.items.forEach((item) => {
-                                              const currentQty = parseInt(checkoutQuantities[item.id] ?? item.quantity.toString()) || 0;
-                                              const proportion = totalQuantity > 0 ? currentQty / totalQuantity : 1 / group.items.length;
-                                              newQuantities[item.id] = Math.max(0, Math.floor(newQty * proportion)).toString();
+                                            let assigned = 0;
+                                            group.items.forEach((item, idx) => {
+                                              if (idx === group.items.length - 1) {
+                                                newQuantities[item.id] = Math.max(0, newQty - assigned).toString();
+                                              } else {
+                                                const currentQty = parseInt(checkoutQuantities[item.id] ?? item.quantity.toString()) || 0;
+                                                const proportion = totalQuantity > 0 ? currentQty / totalQuantity : 1 / group.items.length;
+                                                const q = Math.max(0, Math.floor(newQty * proportion));
+                                                assigned += q;
+                                                newQuantities[item.id] = q.toString();
+                                              }
                                             });
                                             setCheckoutQuantities(newQuantities);
                                           }}
@@ -5022,11 +5044,23 @@ export default function InvoiceDetail() {
                                             }}
                                             onChange={(e) => {
                                               const newPrice = e.target.value;
-                                              // Allow individual price override - this does NOT affect parent price
-                                              setCheckoutPrices({
+                                              const nextPrices = {
                                                 ...checkoutPrices,
                                                 [item.id]: newPrice,
-                                              });
+                                              };
+                                              setCheckoutPrices(nextPrices);
+                                              if (totalQuantity > 0) {
+                                                const nextTotal = barcodes.reduce((sum, { item: bi }) => {
+                                                  const q = parseFloat(checkoutQuantities[bi.id] ?? bi.quantity.toString()) || 0;
+                                                  const p = parseFloat(nextPrices[bi.id] ?? parentPrice) || 0;
+                                                  return sum + q * p;
+                                                }, 0);
+                                                const avg = (nextTotal / totalQuantity).toFixed(2).replace(/\.00$/, '');
+                                                setParentGroupPrices((prev) => ({
+                                                  ...prev,
+                                                  [groupKey]: avg,
+                                                }));
+                                              }
 
                                               // Validate price threshold for individual item (use checkout purchase for custom)
                                               const effectivePurchaseItem = item.product_name?.startsWith('Other -')
@@ -5128,16 +5162,27 @@ export default function InvoiceDetail() {
                         const groupKey = `group_${group.productId}_${groupIndex} `;
                         const isExpanded = expandedGroups[groupKey] || false;
 
-                        // Get parent price from separate state (independent of individual item prices)
+                        // Get parent price from separate state, or auto-calculate from active items
                         const firstItem = group.items[0];
-                        const parentPrice = parentGroupPrices[groupKey] ?? (firstItem.manual_unit_price || firstItem.unit_price || '0').toString();
-                        const lineTotal = totalQuantity * parseFloat(parentPrice);
-
-                        // Get all unique barcodes for this product
-                        const barcodes = group.items.map(item => ({
-                          barcode: item.barcode_value || item.product_sku || 'N/A',
-                          item: item
-                        }));
+                        const fallbackPrice = (firstItem.manual_unit_price || firstItem.unit_price || '0').toString();
+                        const rawParentPrice = parentGroupPrices[groupKey];
+                        const barcodes = group.items
+                          .filter((item) => {
+                            const q = parseFloat(checkoutQuantities[item.id] ?? item.quantity.toString()) || 0;
+                            return q > 0;
+                          })
+                          .map((item) => ({
+                            barcode: item.barcode_value || item.product_sku || 'N/A',
+                            item,
+                          }));
+                        const lineTotal = barcodes.reduce((sum, { item }) => {
+                          const q = parseFloat(checkoutQuantities[item.id] ?? item.quantity.toString()) || 0;
+                          const p = parseFloat(checkoutPrices[item.id] ?? rawParentPrice ?? fallbackPrice) || 0;
+                          return sum + q * p;
+                        }, 0);
+                        const parentPrice = rawParentPrice !== undefined
+                          ? rawParentPrice
+                          : (totalQuantity > 0 ? (lineTotal / totalQuantity).toString() : fallbackPrice);
 
                         return (
                           <div key={groupKey} className="bg-white">
