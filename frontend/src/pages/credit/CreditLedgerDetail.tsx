@@ -292,15 +292,24 @@ export default function CreditLedgerDetail() {
     },
   });
 
+  const { data: allLinkedCustomers = [], isFetched: allLinkedCustomersFetched } = useQuery({
+    queryKey: ['credit-ledger-customers', 'all-for-pos-link'],
+    queryFn: async () => {
+      const res = await creditApi.ledger.byCustomer({ with_balance: '0', with_heart: '0' });
+      return res.data || [];
+    },
+    enabled: fromPosCustomer,
+  });
+
   useEffect(() => {
-    if (!fromPosCustomer || !customerId || (customers as any[]).length === 0) return;
-    const matched = (customers as any[]).find(
-      (c) => String(c.linked_customer) === String(customerId)
+    if (!fromPosCustomer || !customerId || !allLinkedCustomersFetched) return;
+    const matched = (allLinkedCustomers as any[]).find(
+      (c) => String(c.linked_customer_id ?? c.linked_customer ?? '') === String(customerId)
     );
     if (matched) {
       navigate(`/credit-ledger/${matched.id}`, { replace: true });
     }
-  }, [fromPosCustomer, customerId, customers, navigate]);
+  }, [fromPosCustomer, customerId, allLinkedCustomers, allLinkedCustomersFetched, navigate]);
 
   const customerMeta = useMemo(
     () => (customers as any[]).find((c) => String(c.id) === String(customerId)),
