@@ -69,7 +69,7 @@ def _compute_overall_pending_summary():
     """
     from django.core.cache import cache
 
-    cache_key = 'pos:overall_pending_summary:v2'
+    cache_key = 'pos:overall_pending_summary:v3'
     cached = cache.get(cache_key)
     if cached is not None:
         return cached
@@ -102,10 +102,6 @@ def _compute_overall_pending_summary():
         .filter(
             invoice__in=pending_qs,
             quantity__gt=0,
-        )
-        .filter(
-            Q(manual_unit_price__isnull=True) | Q(manual_unit_price__lte=0),
-            Q(unit_price__isnull=True) | Q(unit_price__lte=0),
         )
         .aggregate(
             total=Sum(pending_item_amount_expr, output_field=money_field),
@@ -673,10 +669,6 @@ def _build_invoice_list_context(invoice_ids, pending_invoice_ids=None, include_i
             .filter(
                 invoice_id__in=target_pending_ids,
                 quantity__gt=0,
-            )
-            .filter(
-                Q(manual_unit_price__isnull=True) | Q(manual_unit_price__lte=0),
-                Q(unit_price__isnull=True) | Q(unit_price__lte=0),
             )
             .values('invoice_id')
             .annotate(

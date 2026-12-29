@@ -5404,7 +5404,6 @@ export default function POS() {
                                             itemId: item.id,
                                             data: {
                                               purchase_price: num > 0 ? num : null,
-                                              ...(item.product_name?.startsWith('Other -') && num > 0 ? { unit_price: num } : {}),
                                             },
                                           });
                                           // Clear editing state only in mutation onSuccess so value doesn't disappear if refetch is slow

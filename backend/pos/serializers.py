@@ -601,8 +601,7 @@ class InvoiceSerializer(serializers.ModelSerializer):
     def get_display_total(self, obj):
         """
         Pending invoice amount for UI:
-        - include ONLY unpriced items (no entered manual/unit price)
-        - for unpriced items, fallback to purchase price
+        sum purchase cost across all positive-quantity items on the pending invoice.
         """
         if obj.invoice_type != 'pending':
             return float(obj.total or Decimal('0.00'))
@@ -620,9 +619,6 @@ class InvoiceSerializer(serializers.ModelSerializer):
         pending_total = InvoiceItem.objects.filter(
             invoice=obj,
             quantity__gt=0
-        ).filter(
-            Q(manual_unit_price__isnull=True) | Q(manual_unit_price__lte=0),
-            Q(unit_price__isnull=True) | Q(unit_price__lte=0),
         ).aggregate(
             total=Sum(pending_item_amount_expr, output_field=DecimalField(max_digits=18, decimal_places=2))
         )['total'] or Decimal('0.00')
