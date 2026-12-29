@@ -159,6 +159,7 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
   const [cartsLoading, setCartsLoading] = useState(true);
   const [isCreatingCart, setIsCreatingCart] = useState(false);
   const [isDeletingCart, setIsDeletingCart] = useState(false);
+  const [isLockingCart, setIsLockingCart] = useState(false);
 
   const [selectedCustomer, setSelectedCustomer] = useState<SelectedCustomer | null>(null);
   const [customerSearch, setCustomerSearch] = useState('');
@@ -413,16 +414,25 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
     }
   };
 
-  const handleToggleLock = async () => {
-    if (!activeCartId) return;
+  const handleToggleLock = async (targetCartId?: number) => {
+    const id = targetCartId ?? activeCartId;
+    if (!id || isLockingCart) return;
+    const targetCart = carts.find((c) => c.id === id);
+    const currentlyLocked = Boolean(targetCart?.locked);
+    setIsLockingCart(true);
     try {
       const updated = (
-        await posApi.replacement.replacementPos.updateCart(activeCartId, { locked: !isCartLocked })
+        await posApi.replacement.replacementPos.updateCart(id, { locked: !currentlyLocked })
       ).data as ReplacementCartData;
       upsertCartInList(updated);
-      showToast(updated.locked ? 'Cart locked' : 'Cart unlocked', 'info');
+      showToast(
+        updated.locked ? 'Cart locked. Open a new cart to add items.' : 'Cart unlocked',
+        'success'
+      );
     } catch (err: any) {
       showToast(err?.response?.data?.error || 'Failed to update cart lock', 'error');
+    } finally {
+      setIsLockingCart(false);
     }
   };
 
@@ -916,6 +926,10 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
   submitCreateRef.current = submitCreate;
 
   const handleToggleReplacementSettlement = useCallback(() => {
+    if (isCartLocked) {
+      showToast('Unlock the cart to change settlement.', 'info');
+      return;
+    }
     if (mode === 'pending') {
       setMode('instant');
       showToast('Mode: INSTANT · Settlement: ' + settlementType.toUpperCase(), 'info');
@@ -925,7 +939,7 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
     const next = order[(order.indexOf(settlementType) + 1) % order.length];
     setSettlementType(next);
     showToast(`Settlement: ${next.toUpperCase()}`, 'info');
-  }, [mode, settlementType, showToast]);
+  }, [isCartLocked, mode, settlementType, showToast]);
 
   usePosKeyboardShortcuts({
     onShowHelp: () => setShowShortcutsHelp((curr) => !curr),
@@ -1019,14 +1033,15 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
               <Button
                 variant="outline"
                 size="sm"
-                onClick={handleToggleLock}
+                onClick={() => handleToggleLock()}
+                disabled={isLockingCart}
                 className={`flex items-center gap-1.5 text-xs sm:text-sm ${
                   isCartLocked ? 'border-amber-400 bg-amber-50 text-amber-800' : ''
                 }`}
                 title={isCartLocked ? 'Unlock replacement cart' : 'Lock replacement cart'}
               >
                 {isCartLocked ? <Lock className="h-3.5 w-3.5 sm:h-4 sm:w-4" /> : <LockOpen className="h-3.5 w-3.5 sm:h-4 sm:w-4" />}
-                <span className="hidden sm:inline">{isCartLocked ? 'Locked' : 'Lock'}</span>
+                <span className="hidden sm:inline">{isCartLocked ? 'Unlock' : 'Lock'}</span>
               </Button>
             )}
             {activeCartId && (
@@ -1079,13 +1094,15 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
               <Button
                 variant="outline"
                 size="sm"
-                onClick={handleToggleLock}
+                onClick={() => handleToggleLock()}
+                disabled={isLockingCart}
                 className={`flex items-center gap-1.5 text-xs ${
                   isCartLocked ? 'border-amber-400 bg-amber-50 text-amber-800' : 'bg-white'
                 }`}
+                title={isCartLocked ? 'Unlock replacement cart' : 'Lock replacement cart'}
               >
                 {isCartLocked ? <Lock className="h-3.5 w-3.5" /> : <LockOpen className="h-3.5 w-3.5" />}
-                <span>{isCartLocked ? 'Locked' : 'Lock'}</span>
+                <span>{isCartLocked ? 'Unlock' : 'Lock'}</span>
               </Button>
             )}
             {activeCartId && (
@@ -1261,20 +1278,24 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                   {selectedCustomer && !customerSearch ? (
                     <button
                       type="button"
+                      disabled={isCartLocked}
                       onClick={() => {
+                        if (isCartLocked) return;
                         customerManuallyChosenRef.current = true;
                         setSelectedCustomer(null);
                         setCustomerSearch('');
                         setTimeout(() => customerInputRef.current?.focus(), 0);
                       }}
-                      className="text-xs font-semibold text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-2 py-0.5 rounded-md transition-colors shrink-0"
+                      className="text-xs font-semibold text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-2 py-0.5 rounded-md transition-colors shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       Change
                     </button>
                   ) : basket.length > 0 && basket[0]?.customer_id && !customerWarning ? (
                     <button
                       type="button"
+                      disabled={isCartLocked}
                       onClick={() => {
+                        if (isCartLocked) return;
                         customerManuallyChosenRef.current = true;
                         setSelectedCustomer({
                           id: basket[0].customer_id!,
@@ -1282,7 +1303,7 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                         });
                         setCustomerSearch('');
                       }}
-                      className="text-xs font-semibold text-blue-700 hover:text-blue-900 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2 py-0.5 rounded-md transition-colors shrink-0"
+                      className="text-xs font-semibold text-blue-700 hover:text-blue-900 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2 py-0.5 rounded-md transition-colors shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       Same as Bought By
                     </button>
@@ -1298,14 +1319,16 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                         </span>
                         <button
                           type="button"
+                          disabled={isCartLocked}
                           onClick={(e) => {
                             e.stopPropagation();
                             e.preventDefault();
+                            if (isCartLocked) return;
                             customerManuallyChosenRef.current = true;
                             setSelectedCustomer(null);
                             setTimeout(() => customerInputRef.current?.focus(), 0);
                           }}
-                          className="ml-1 p-0.5 rounded hover:bg-blue-200 text-blue-700 hover:text-blue-900 transition-colors flex-shrink-0"
+                          className="ml-1 p-0.5 rounded hover:bg-blue-200 text-blue-700 hover:text-blue-900 transition-colors flex-shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
                           title="Change customer whose ledger to reduce"
                         >
                           <X className="h-4 w-4" />
@@ -1315,15 +1338,19 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                   )}
                   <Input
                     ref={customerInputRef}
+                    disabled={isCartLocked}
                     placeholder={
                       selectedCustomer && !customerSearch
                         ? ''
                         : 'Type customer name (e.g. PANKAJ) whose ledger to reduce...'
                     }
                     value={customerSearch}
-                    onFocus={() => setCustomerDropdownOpen(true)}
+                    onFocus={() => {
+                      if (!isCartLocked) setCustomerDropdownOpen(true);
+                    }}
                     onBlur={() => setTimeout(() => setCustomerDropdownOpen(false), 180)}
                     onChange={(e) => {
+                      if (isCartLocked) return;
                       setCustomerDropdownOpen(true);
                       setCustomerSearch(e.target.value);
                       setCustomerSearchSelectedIndex(-1);
@@ -1411,6 +1438,7 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                 <Input
                   type="date"
                   value={replacementDate}
+                  disabled={isCartLocked}
                   onChange={(e) => setReplacementDate(e.target.value)}
                   className="w-full h-11 text-sm font-semibold py-2.5 px-3 border-2 rounded-lg"
                 />
@@ -1431,6 +1459,7 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                 </label>
                 <Select
                   value={mode}
+                  disabled={isCartLocked}
                   onChange={(e) => setMode(e.target.value as 'instant' | 'pending')}
                   className="w-full h-11 text-sm font-semibold py-2.5 px-3 border-2 rounded-lg hover:border-gray-400 cursor-pointer transition-all"
                 >
@@ -1449,6 +1478,7 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                     </label>
                     <Select
                       value={settlementType}
+                      disabled={isCartLocked}
                       onChange={(e) => setSettlementType(e.target.value as typeof settlementType)}
                       className="w-full h-11 text-sm font-semibold py-2.5 px-3 border-2 rounded-lg hover:border-gray-400 cursor-pointer transition-all"
                     >
@@ -1477,6 +1507,7 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                               step="0.01"
                               min="0"
                               placeholder="0.00"
+                              disabled={isCartLocked}
                               value={cashAmount}
                               onChange={(e) => {
                                 const value = e.target.value;
@@ -1496,6 +1527,7 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                               step="0.01"
                               min="0"
                               placeholder="0.00"
+                              disabled={isCartLocked}
                               value={upiAmount}
                               onChange={(e) => {
                                 const value = e.target.value;
@@ -1518,14 +1550,22 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
           </div>
 
           <div className="bg-white rounded-2xl shadow p-3 sm:p-4">
+            {isCartLocked && (
+              <div className="mb-3 flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+                <Lock className="h-4 w-4 shrink-0" />
+                <span>Cart is locked. Open a new cart from the tabs above to add items.</span>
+              </div>
+            )}
             <div className="relative">
               <input
                 ref={barcodeInputRef}
                 type="text"
-                placeholder="Scan or type sold barcode / sticker…"
+                disabled={isCartLocked}
+                placeholder={isCartLocked ? 'Cart locked — open a new cart to add items' : 'Scan or type sold barcode / sticker…'}
                 value={barcodeInput}
                 autoComplete="off"
                 onChange={(e) => {
+                  if (isCartLocked) return;
                   setBarcodeInput(e.target.value);
                   if (showScanner) setShowScanner(false);
                   if (barcodeMessage) {
@@ -1534,6 +1574,7 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                   }
                 }}
                 onInput={(e) => {
+                  if (isCartLocked) return;
                   const target = e.target as HTMLInputElement;
                   if (target.value !== barcodeInput) {
                     setBarcodeInput(target.value);
@@ -1543,10 +1584,12 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                   if (e.key === 'Enter') {
                     e.preventDefault();
                     e.stopPropagation();
-                    runLookup();
+                    if (!isCartLocked) runLookup();
                   }
                 }}
                 className={`block w-full pl-10 pr-28 py-2.5 border rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors text-base sm:text-sm ${
+                  isCartLocked ? 'opacity-60 cursor-not-allowed bg-gray-50' : ''
+                } ${
                   barcodeStatus === 'error'
                     ? 'border-red-500 focus:border-red-500 focus:ring-red-500'
                     : barcodeStatus === 'success'
@@ -1560,6 +1603,7 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
               <div className="absolute right-2 top-1/2 -translate-y-1/2 z-10 flex gap-1">
                 <Button
                   type="button"
+                  disabled={!activeCartId || isCartLocked}
                   onClick={() => setStrictStickerMode(!strictStickerMode)}
                   variant="outline"
                   size="sm"
@@ -1578,6 +1622,7 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                 </Button>
                 <Button
                   type="button"
+                  disabled={!activeCartId || isCartLocked}
                   onClick={() => setShowScanner(true)}
                   variant="outline"
                   size="sm"
@@ -1637,18 +1682,54 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
 
           <div className="bg-white rounded-2xl shadow-lg border border-gray-100 p-4 sm:p-6">
             <div className="flex items-center justify-between mb-4 sm:mb-6">
-              <h2 className="text-xl sm:text-2xl font-bold text-gray-900">Cart Items</h2>
-              {basket.length > 0 && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={clearBasket}
-                  className="flex items-center gap-1.5 text-red-600 border-red-300 hover:bg-red-50"
-                >
-                  <Trash2 className="h-4 w-4" />
-                  <span className="hidden sm:inline">Clear all</span>
-                </Button>
-              )}
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-xl sm:text-2xl font-bold text-gray-900">Cart Items</h2>
+                {isCartLocked && (
+                  <span className="text-xs font-medium text-amber-700 bg-amber-50 px-2 py-1 rounded border border-amber-200">
+                    Locked
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                {activeCartId && (
+                  isCartLocked ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => handleToggleLock()}
+                      disabled={isLockingCart}
+                      className="flex items-center gap-1.5 text-amber-600 border-amber-300 hover:bg-amber-50"
+                      title="Unlock cart to edit"
+                    >
+                      <LockOpen className="h-4 w-4" />
+                      <span className="hidden sm:inline">Unlock</span>
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => handleToggleLock()}
+                      disabled={isLockingCart}
+                      className="flex items-center gap-1.5 text-gray-600 border-gray-300 hover:bg-gray-50"
+                      title="Lock cart (freeze edits; you can open a new cart)"
+                    >
+                      <Lock className="h-4 w-4" />
+                      <span className="hidden sm:inline">Lock</span>
+                    </Button>
+                  )
+                )}
+                {!isCartLocked && basket.length > 0 && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={clearBasket}
+                    className="flex items-center gap-1.5 text-red-600 border-red-300 hover:bg-red-50"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    <span className="hidden sm:inline">Clear all</span>
+                  </Button>
+                )}
+              </div>
             </div>
 
             {basket.length === 0 ? (
@@ -1781,8 +1862,10 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                                   step="0.01"
                                   min="0"
                                   placeholder="0"
+                                  readOnly={isCartLocked}
+                                  disabled={isCartLocked}
                                   title="Owner/Admin only: real price charged on bulk-settled bill"
-                                  className="w-full pl-5 pr-2 py-1 text-sm font-bold border border-indigo-300 bg-white rounded-md h-8 text-right"
+                                  className={`w-full pl-5 pr-2 py-1 text-sm font-bold border border-indigo-300 rounded-md h-8 text-right ${isCartLocked ? 'bg-gray-50 cursor-not-allowed' : 'bg-white'}`}
                                   value={row.actual_sold_unit_price ?? ''}
                                   onChange={(e) => handleUpdateItemActualPrice(row, e.target.value)}
                                 />
@@ -1804,8 +1887,11 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                             <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
+                                disabled={isCartLocked}
                                 onClick={() => handleUpdateItemTag(row, 'returned')}
-                                className={`w-5 h-5 rounded-full bg-green-500 border-2 transition-all hover:scale-110 ${
+                                className={`w-5 h-5 rounded-full bg-green-500 border-2 transition-all ${
+                                  isCartLocked ? 'cursor-not-allowed opacity-60' : 'hover:scale-110'
+                                } ${
                                   row.return_tag === 'returned'
                                     ? 'border-gray-900 scale-110 shadow-sm ring-1 ring-green-200'
                                     : 'border-transparent opacity-30 hover:opacity-60'
@@ -1814,8 +1900,11 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                               />
                               <button
                                 type="button"
+                                disabled={isCartLocked}
                                 onClick={() => handleUpdateItemTag(row, 'defective')}
-                                className={`w-5 h-5 rounded-full bg-red-500 border-2 transition-all hover:scale-110 ${
+                                className={`w-5 h-5 rounded-full bg-red-500 border-2 transition-all ${
+                                  isCartLocked ? 'cursor-not-allowed opacity-60' : 'hover:scale-110'
+                                } ${
                                   row.return_tag === 'defective'
                                     ? 'border-gray-900 scale-110 shadow-sm ring-1 ring-red-200'
                                     : 'border-transparent opacity-30 hover:opacity-60'
@@ -1824,8 +1913,11 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                               />
                               <button
                                 type="button"
+                                disabled={isCartLocked}
                                 onClick={() => handleUpdateItemTag(row, 'unknown')}
-                                className={`w-5 h-5 rounded-full bg-yellow-400 border-2 transition-all hover:scale-110 ${
+                                className={`w-5 h-5 rounded-full bg-yellow-400 border-2 transition-all ${
+                                  isCartLocked ? 'cursor-not-allowed opacity-60' : 'hover:scale-110'
+                                } ${
                                   row.return_tag === 'unknown'
                                     ? 'border-gray-900 scale-110 shadow-sm ring-1 ring-yellow-200'
                                     : 'border-transparent opacity-30 hover:opacity-60'
@@ -1859,13 +1951,17 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                                 step="0.01"
                                 min="0"
                                 placeholder="0"
+                                readOnly={isCartLocked}
+                                disabled={isCartLocked}
                                 title={`Required per line: greater than 0, not above ₹${formatNumber(maxAllowedUnit)}`}
                                 className={`w-full pl-5 pr-2 py-1 text-sm font-bold border rounded-md h-8 text-right ${
-                                  acceptedTooHigh
-                                    ? 'bg-red-50 border-red-400 ring-1 ring-red-200'
-                                    : mode === 'pending'
-                                      ? 'bg-white border-gray-300'
-                                      : 'bg-amber-50/40 border-amber-300'
+                                  isCartLocked
+                                    ? 'bg-gray-50 border-gray-300 cursor-not-allowed'
+                                    : acceptedTooHigh
+                                      ? 'bg-red-50 border-red-400 ring-1 ring-red-200'
+                                      : mode === 'pending'
+                                        ? 'bg-white border-gray-300'
+                                        : 'bg-amber-50/40 border-amber-300'
                                 }`}
                                 value={row.accepted_return_price}
                                 onChange={(e) => handleUpdateItemPrice(row, e.target.value)}
@@ -1888,9 +1984,10 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
 
                           <button
                             type="button"
+                            disabled={isCartLocked}
                             onClick={() => handleRemoveItem(row)}
-                            className="px-2.5 rounded-lg text-red-600 bg-red-50 border border-red-200 hover:bg-red-100 transition-all flex items-center justify-center"
-                            title="Remove line"
+                            className="px-2.5 rounded-lg text-red-600 bg-red-50 border border-red-200 hover:bg-red-100 transition-all flex items-center justify-center disabled:opacity-50 disabled:cursor-not-allowed"
+                            title={isCartLocked ? 'Unlock cart to remove line' : 'Remove line'}
                           >
                             <Trash2 className="h-4 w-4" />
                           </button>
@@ -2071,6 +2168,7 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
               variant="primary"
               className="w-full h-11 text-sm font-semibold"
               onClick={submitCreate}
+              title={isCartLocked ? 'Unlock cart to complete return' : undefined}
               disabled={
                 createMutation.isPending ||
                 isCartLocked ||
