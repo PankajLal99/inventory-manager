@@ -319,6 +319,8 @@ export default function Products() {
     // Sold / Unknown / Returned desktop rows need product.barcodes from the non-lite payload.
     if (!tagFilter || tagFilter === 'new') {
       params.lite = 'true';
+    } else if (tagFilter === 'sold') {
+      params.include_barcodes = 'true';
     }
     // Pagination
     params.page = currentPage;
