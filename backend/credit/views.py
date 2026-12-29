@@ -1750,7 +1750,7 @@ def credit_ledger_entry_detail(request, pk):
 def credit_ledger_list(request):
     limit = parse_optional_limit(request.query_params, maximum=200)
     qs = CreditLedgerEntry.objects.select_related(
-        'customer', 'invoice', 'source_pos_invoice', 'credit_return', 'payment', 'created_by'
+        'customer', 'invoice', 'source_pos_invoice', 'source_pos_invoice__repair', 'credit_return', 'payment', 'created_by'
     ).all()
 
     customer_id = request.query_params.get('customer')
@@ -1830,7 +1830,7 @@ def credit_ledger_statement(request):
     merged = list(
         _active_ledger_entries(
             CreditLedgerEntry.objects.filter(customer_id=customer.id).select_related(
-                'invoice', 'source_pos_invoice', 'credit_return', 'payment', 'created_by'
+                'invoice', 'source_pos_invoice', 'source_pos_invoice__repair', 'credit_return', 'payment', 'created_by'
             )
         )
     )
@@ -2210,7 +2210,7 @@ def _credit_ledger_export_entry_rows(customer_rows, filters, *, limit=10000):
         .filter(_active_ledger_entry_q())
         .select_related(
             'customer', 'customer__customer_group',
-            'invoice', 'source_pos_invoice', 'credit_return', 'payment', 'created_by',
+            'invoice', 'source_pos_invoice', 'source_pos_invoice__repair', 'credit_return', 'payment', 'created_by',
         )
     )
     # Prefer event date for export range when available via payment/invoice/return

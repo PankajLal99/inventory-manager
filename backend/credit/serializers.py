@@ -326,6 +326,8 @@ class CreditLedgerEntrySerializer(serializers.ModelSerializer):
         if obj.entry_type == 'credit' and obj.invoice_id:
             return 'Cr Void Sale (CREDIT-POS)'
         if obj.entry_type == 'credit' and obj.source_pos_invoice_id:
+            if self._is_repair_pos_invoice(obj.source_pos_invoice):
+                return 'Cr Void Sale (REPAIR)'
             return 'Cr Void Sale (POS)'
         if not obj.invoice_id and not obj.source_pos_invoice_id and not obj.payment_id and not obj.credit_return_id:
             desc = (obj.description or '').strip()
@@ -333,8 +335,21 @@ class CreditLedgerEntrySerializer(serializers.ModelSerializer):
                 return desc
             return 'Dr Adjustment' if obj.entry_type == 'debit' else 'Cr Adjustment'
         if obj.source_pos_invoice_id:
+            if self._is_repair_pos_invoice(obj.source_pos_invoice):
+                return 'Dr Sales (REPAIR)'
             return 'Dr Sales (POS)'
         return 'Dr Sales (CREDIT-POS)'
+
+    @staticmethod
+    def _is_repair_pos_invoice(inv) -> bool:
+        if not inv:
+            return False
+        if getattr(inv, 'invoice_type', None) in ('repair', 'pos_repair'):
+            return True
+        try:
+            return getattr(inv, 'repair', None) is not None
+        except Exception:
+            return False
 
     def get_entry_source(self, obj):
         if obj.source_pos_invoice_id:

@@ -507,6 +507,25 @@ class WholesalePosCreditInvoiceSyncTests(TestCase):
         self.assertEqual(rows[0]['entry_source'], 'POS')
         self.assertFalse(rows[0]['is_manual'])
 
+    def test_repair_pos_invoice_shows_repair_in_particulars(self):
+        from backend.pos.models import Repair
+
+        inv = self._create_pos_invoice(number='REP-CR-1', user=self.wholesale1, total='500.00')
+        Repair.objects.create(
+            invoice=inv,
+            model_name='iPhone 14',
+            description='Screen replacement',
+            barcode='REP-BC-001',
+        )
+        credit_cust = CreditCustomer.objects.get(linked_customer=self.party)
+        self.client.force_authenticate(self.admin)
+        resp = self.client.get(reverse('credit-ledger-statement'), {'customer': credit_cust.id})
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        rows = resp.data['rows']
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['vch_no'], 'REP-CR-1')
+        self.assertEqual(rows[0]['particulars'], 'Dr Sales (REPAIR)')
+
     def test_non_wholesale_user_does_not_sync(self):
         inv = self._create_pos_invoice(number='RET-CR-1', user=self.retail_user, total='400.00')
         self.assertFalse(CreditLedgerEntry.objects.filter(source_pos_invoice=inv).exists())
