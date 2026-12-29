@@ -3462,6 +3462,74 @@ class CartDiscardSafelyTests(APITestCase):
         sold_bc.refresh_from_db()
         self.assertEqual(sold_bc.tag, 'sold')
 
+    def test_overview_includes_active_replacement_carts(self):
+        from backend.pos.models import ReplacementCart, ReplacementCartItem
+
+        sold_bc = Barcode.objects.create(
+            product=self.product,
+            barcode=f'RC-BC-{uuid.uuid4().hex[:8]}',
+            tag='in-cart',
+        )
+        invoice = Invoice.objects.create(
+            invoice_number=f'INV-RC-{uuid.uuid4().hex[:8]}',
+            store=self.store,
+            created_by=self.user,
+            invoice_type='cash',
+            status='paid',
+            total=Decimal('100.00'),
+            paid_amount=Decimal('100.00'),
+        )
+        inv_item = InvoiceItem.objects.create(
+            invoice=invoice,
+            product=self.product,
+            barcode=sold_bc,
+            sold_barcode_value=sold_bc.barcode,
+            quantity=Decimal('1.000'),
+            unit_price=Decimal('100.00'),
+            line_total=Decimal('100.00'),
+        )
+        active_rc = ReplacementCart.objects.create(
+            cart_number=f'RCART-ACTIVE-{uuid.uuid4().hex[:6]}',
+            mode='pending',
+            status='active',
+            created_by=self.user,
+        )
+        ReplacementCartItem.objects.create(
+            cart=active_rc,
+            original_invoice_item=inv_item,
+            barcode=sold_bc,
+            lookup_input=sold_bc.barcode,
+        )
+        ReplacementCart.objects.create(
+            cart_number=f'RCART-DONE-{uuid.uuid4().hex[:6]}',
+            mode='pending',
+            status='completed',
+            created_by=self.user,
+        )
+
+        self.client.force_authenticate(user=self.user)
+        response = self.client.get(reverse('active-carts-overview'))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        rcs = response.data.get('replacement_carts', [])
+        self.assertEqual(len(rcs), 1)
+        self.assertEqual(rcs[0]['cart_number'], active_rc.cart_number)
+        self.assertEqual(rcs[0]['created_by'], self.user.id)
+        self.assertEqual(rcs[0]['created_by_username'], self.user.username)
+        self.assertEqual(len(rcs[0]['items']), 1)
+        self.assertEqual(rcs[0]['items'][0]['original_invoice_number'], invoice.invoice_number)
+
+        # Store filter matches replacement cart with item from that store, excludes other stores
+        other_store = Store.objects.create(
+            name='Other Store',
+            code=f'OTH-{uuid.uuid4().hex[:4]}',
+            shop_type='retail',
+            is_active=True,
+        )
+        resp_match = self.client.get(reverse('active-carts-overview'), {'store': self.store.id})
+        self.assertEqual(len(resp_match.data.get('replacement_carts', [])), 1)
+        resp_other = self.client.get(reverse('active-carts-overview'), {'store': other_store.id})
+        self.assertEqual(len(resp_other.data.get('replacement_carts', [])), 0)
+
 
 class InvoiceListReplacementProfitTests(APITestCase):
     def setUp(self):

@@ -1606,8 +1606,9 @@ def active_carts_overview(request):
             pass
     carts = _drop_carts_already_invoiced(_carts_with_invoice_coverage(carts))
     # Barcode IDs that are already on paid/credit invoices — don't show them in overview (they're sold, cart is stale)
-    from backend.pos.models import InvoiceItem
+    from backend.pos.models import InvoiceItem, ReplacementCart
     from backend.catalog.models import Barcode
+    from .replacement_pos import _serialize_replacement_cart
     # Treat PARTIAL invoices as sold too: their barcodes must never be reverted to "new" by cart cleanup.
     sold_barcode_ids = set(
         InvoiceItem.objects.filter(
@@ -1624,8 +1625,34 @@ def active_carts_overview(request):
                 if val and val not in seen:
                     seen.add(val)
                     sold_barcode_display_values.append(val)
+
+    replacement_carts = ReplacementCart.objects.filter(
+        status='active'
+    ).select_related('customer', 'created_by').prefetch_related(
+        'items',
+        'items__original_invoice_item',
+        'items__original_invoice_item__invoice',
+        'items__original_invoice_item__invoice__store',
+        'items__original_invoice_item__invoice__customer',
+        'items__original_invoice_item__product',
+        'items__original_invoice_item__variant',
+        'items__original_invoice_item__barcode',
+    ).order_by('-updated_at')
+    replacement_carts = apply_emergency_visibility_window(replacement_carts, field='updated_at')
+    if store_id:
+        try:
+            replacement_carts = replacement_carts.filter(
+                items__original_invoice_item__invoice__store_id=int(store_id)
+            ).distinct()
+        except ValueError:
+            pass
+    replacement_carts_data = [
+        _serialize_replacement_cart(rc, user=request.user) for rc in replacement_carts
+    ]
+
     return Response({
         'carts': serializer.data,
+        'replacement_carts': replacement_carts_data,
         'sold_barcode_display_values': sold_barcode_display_values,
     })
 

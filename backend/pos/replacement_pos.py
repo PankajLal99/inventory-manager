@@ -955,7 +955,7 @@ def _can_access_replacement_cart(request, cart):
         return True
     if getattr(request.user, 'is_superuser', False):
         return True
-    return request.user.groups.filter(name='Admin').exists()
+    return request.user.groups.filter(name__in=['Admin', 'Super']).exists()
 
 
 def _get_replacement_cart(request, cart_id, *, lock=False):
@@ -1029,6 +1029,8 @@ def _serialize_replacement_cart(cart, *, user=None):
         'customer': cart.customer_id,
         'customer_name': cart.customer.name if cart.customer_id else None,
         'customer_phone': cart.customer.phone if cart.customer_id else None,
+        'created_by': cart.created_by_id,
+        'created_by_username': cart.created_by.username if cart.created_by_id else None,
         'mode': cart.mode,
         'replacement_date': cart.replacement_date.isoformat() if cart.replacement_date else timezone.localdate().isoformat(),
         'settlement_type': cart.settlement_type,

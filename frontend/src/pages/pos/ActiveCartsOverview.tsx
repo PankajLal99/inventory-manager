@@ -15,6 +15,7 @@ import {
   Loader2,
   Search,
   Play,
+  RefreshCw,
 } from 'lucide-react';
 import { formatAppDate, formatNumber } from '../../lib/utils';
 import ProductName from '../../components/ProductName';
@@ -61,6 +62,44 @@ interface CartOverview {
   items: CartItemOverview[];
 }
 
+interface ReplacementCartItemOverview {
+  id: number;
+  original_invoice_item_id: number;
+  original_invoice_id: number;
+  original_invoice_number: string;
+  store_id: number | null;
+  store_name: string | null;
+  product_id: number | null;
+  product_name: string | null;
+  product_sku: string | null;
+  sold_barcode_value?: string;
+  barcode_short?: string | null;
+  barcode_full?: string | null;
+  lookup_input?: string;
+  return_tag?: string | null;
+  sold_unit_price: string;
+  accepted_return_price?: string;
+  quantity: string;
+}
+
+interface ReplacementCartOverview {
+  id: number;
+  cart_number: string;
+  customer: number | null;
+  customer_name: string | null;
+  customer_phone: string | null;
+  created_by: number | null;
+  created_by_username: string | null;
+  mode: string;
+  replacement_date?: string | null;
+  settlement_type: string;
+  status: string;
+  locked: boolean;
+  created_at: string;
+  updated_at: string;
+  items: ReplacementCartItemOverview[];
+}
+
 function formatDate(iso: string) {
   return formatAppDate(iso, { includeTime: true, empty: '' });
 }
@@ -77,6 +116,7 @@ export default function ActiveCartsOverview() {
   const toast = useToast();
   const [storeId, setStoreId] = useState<number | ''>('');
   const [expandedCartId, setExpandedCartId] = useState<number | null>(null);
+  const [expandedReplacementCartId, setExpandedReplacementCartId] = useState<number | null>(null);
   const [user, setUser] = useState<any>(null);
   const [barcodeSearch, setBarcodeSearch] = useState('');
   const [barcodeSearchApplied, setBarcodeSearchApplied] = useState('');
@@ -129,6 +169,20 @@ export default function ActiveCartsOverview() {
     },
     onError: (err: any) => {
       const msg = err?.response?.data?.error ?? err?.response?.data?.detail ?? (err?.message || 'Failed to discard cart');
+      toast.error(typeof msg === 'string' ? msg : JSON.stringify(msg));
+    },
+  });
+
+  const discardReplacementCartMutation = useMutation({
+    mutationFn: (cartId: number) => posApi.replacement.replacementPos.deleteCart(cartId),
+    onSuccess: (_data, cartId) => {
+      queryClient.invalidateQueries({ queryKey: ['pos/carts/overview'] });
+      queryClient.invalidateQueries({ queryKey: ['replacement-pos/carts'] });
+      setExpandedReplacementCartId((prev) => (prev === cartId ? null : prev));
+      toast.success('Replacement cart discarded and locked barcodes released.');
+    },
+    onError: (err: any) => {
+      const msg = err?.response?.data?.error ?? err?.response?.data?.detail ?? (err?.message || 'Failed to discard replacement cart');
       toast.error(typeof msg === 'string' ? msg : JSON.stringify(msg));
     },
   });
@@ -197,14 +251,23 @@ export default function ActiveCartsOverview() {
     queryFn: async () => {
       const params = storeId ? { store: storeId } : undefined;
       const response = await posApi.carts.getOverview(params);
-      return response.data as { carts?: CartOverview[]; sold_barcode_display_values?: string[] } | CartOverview[];
+      return response.data as {
+        carts?: CartOverview[];
+        replacement_carts?: ReplacementCartOverview[];
+        sold_barcode_display_values?: string[];
+      } | CartOverview[];
     },
   });
 
-  // Support both array (legacy) and { carts, sold_barcode_display_values } response
+  // Support both array (legacy) and { carts, replacement_carts, sold_barcode_display_values } response
   const list = useMemo(() => {
     if (Array.isArray(overviewData)) return overviewData;
     return overviewData?.carts ?? [];
+  }, [overviewData]);
+
+  const replacementList = useMemo(() => {
+    if (Array.isArray(overviewData)) return [];
+    return overviewData?.replacement_carts ?? [];
   }, [overviewData]);
 
   const soldBarcodeSet = useMemo(() => {
@@ -234,24 +297,44 @@ export default function ActiveCartsOverview() {
     );
   };
 
+  const replacementCartsContainingBarcode = (barcode: string): ReplacementCartOverview[] => {
+    const term = barcode.trim().toLowerCase();
+    if (!term) return [];
+    return replacementList.filter((cart) =>
+      (cart.items ?? []).some((item) => {
+        const candidates = [
+          item.barcode_short,
+          item.barcode_full,
+          item.sold_barcode_value,
+          item.lookup_input,
+          item.product_sku,
+        ];
+        return candidates.some((val) => val && String(val).trim().toLowerCase() === term);
+      })
+    );
+  };
+
   const matchingCarts = barcodeSearchApplied
     ? cartsContainingBarcode(barcodeSearchApplied)
     : list;
+  const matchingReplacementCarts = barcodeSearchApplied
+    ? replacementCartsContainingBarcode(barcodeSearchApplied)
+    : replacementList;
   const hasSearch = barcodeSearchApplied.length > 0;
-  const searchNotFound = hasSearch && matchingCarts.length === 0;
+  const searchNotFound =
+    hasSearch && matchingCarts.length === 0 && matchingReplacementCarts.length === 0;
 
   const applyBarcodeSearch = () => {
     setBarcodeSearchApplied(barcodeSearch.trim());
     const term = barcodeSearch.trim();
     if (term) {
       const found = cartsContainingBarcode(term);
-      if (found.length > 0) {
-        setExpandedCartId(found[0].id);
-      } else {
-        setExpandedCartId(null);
-      }
+      const foundReplacement = replacementCartsContainingBarcode(term);
+      setExpandedCartId(found.length > 0 ? found[0].id : null);
+      setExpandedReplacementCartId(foundReplacement.length > 0 ? foundReplacement[0].id : null);
     } else {
       setExpandedCartId(null);
+      setExpandedReplacementCartId(null);
     }
   };
 
@@ -386,6 +469,7 @@ export default function ActiveCartsOverview() {
                 setBarcodeSearch('');
                 setBarcodeSearchApplied('');
                 setExpandedCartId(null);
+                setExpandedReplacementCartId(null);
               }}
               className="text-sm text-gray-500 hover:text-gray-700 underline"
             >
@@ -401,7 +485,12 @@ export default function ActiveCartsOverview() {
               </span>
             ) : (
               <span className="text-green-700">
-                Barcode &quot;{barcodeSearchApplied}&quot; found in: {matchingCarts.map((c) => shortCartNumber(c.cart_number)).join(', ')}.
+                Barcode &quot;{barcodeSearchApplied}&quot; found in:{' '}
+                {[
+                  ...matchingCarts.map((c) => shortCartNumber(c.cart_number)),
+                  ...matchingReplacementCarts.map((c) => shortCartNumber(c.cart_number)),
+                ].join(', ')}
+                .
               </span>
             )}
           </p>
@@ -409,18 +498,24 @@ export default function ActiveCartsOverview() {
       </Card>
 
       <Card>
-        {list.length === 0 ? (
+        {list.length === 0 && replacementList.length === 0 ? (
           <EmptyState
             icon={ShoppingCart}
             title="No active carts"
             message="There are no active or held carts right now."
           />
-        ) : matchingCarts.length === 0 ? (
+        ) : searchNotFound ? (
           <EmptyState
             icon={Search}
             title="No carts match this barcode"
             message={`No active cart contains barcode "${barcodeSearchApplied}". Try another barcode or clear the search.`}
           />
+        ) : matchingCarts.length === 0 ? (
+          <p className="text-sm text-gray-500">
+            {hasSearch
+              ? 'No sales carts match this barcode.'
+              : 'No active or held sales carts.'}
+          </p>
         ) : (
           <>
             {discardableCarts.length > 0 && (
@@ -712,6 +807,231 @@ export default function ActiveCartsOverview() {
           </>
         )}
       </Card>
+
+      {matchingReplacementCarts.length > 0 && (
+        <Card className="mt-6">
+          <div className="mb-4 flex items-center gap-2">
+            <RefreshCw className="h-5 w-5 text-indigo-600" />
+            <h2 className="text-base font-semibold text-gray-900">
+              Replacement Carts ({matchingReplacementCarts.length})
+            </h2>
+          </div>
+          <Table
+            headers={[
+              '',
+              'Cart',
+              'Customer',
+              'User',
+              'Locked',
+              'Store',
+              'Mode',
+              'Items',
+              'Updated',
+              'Actions',
+            ]}
+          >
+            {matchingReplacementCarts.flatMap((cart) => {
+              const isExpanded = expandedReplacementCartId === cart.id;
+              const itemCount = cart.items?.length ?? 0;
+              const storeNames = Array.from(
+                new Set(
+                  (cart.items ?? [])
+                    .map((it) => it.store_name)
+                    .filter((s): s is string => Boolean(s && s.trim()))
+                )
+              );
+              const storeDisplay = storeNames.length > 0 ? storeNames.join(', ') : '—';
+              const canDiscard =
+                !cart.locked &&
+                user != null &&
+                (cart.created_by === user.id || isSuper || isAdminGroup);
+              return [
+                <TableRow
+                  key={`rc-${cart.id}`}
+                  onClick={() => setExpandedReplacementCartId(isExpanded ? null : cart.id)}
+                  className="cursor-pointer"
+                >
+                  <TableCell>
+                    {isExpanded ? (
+                      <ChevronDown className="h-4 w-4 text-gray-500" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4 text-gray-500" />
+                    )}
+                  </TableCell>
+                  <TableCell className="font-mono font-medium">
+                    <span className="flex items-center gap-2" title={cart.cart_number}>
+                      {shortCartNumber(cart.cart_number)}
+                      <span className="inline-flex items-center rounded-full bg-indigo-100 px-2 py-0.5 text-xs font-medium text-indigo-800">
+                        Replacement
+                      </span>
+                    </span>
+                  </TableCell>
+                  <TableCell>{cart.customer_name?.trim() || 'NA'}</TableCell>
+                  <TableCell>
+                    <span className="flex items-center gap-1.5">
+                      <User className="h-4 w-4 text-gray-400" />
+                      {cart.created_by_username ?? '—'}
+                    </span>
+                  </TableCell>
+                  <TableCell>
+                    {cart.locked ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">
+                        <Lock className="h-3 w-3" />
+                        Locked
+                      </span>
+                    ) : (
+                      <span className="text-gray-400">—</span>
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    <span className="flex items-center gap-1.5">
+                      <Store className="h-4 w-4 text-gray-400" />
+                      {storeDisplay}
+                    </span>
+                  </TableCell>
+                  <TableCell>
+                    <span className="capitalize">{cart.mode || '—'}</span>
+                  </TableCell>
+                  <TableCell>{itemCount}</TableCell>
+                  <TableCell className="text-gray-600">
+                    {formatDate(cart.updated_at)}
+                  </TableCell>
+                  <TableCell>
+                    <div
+                      onClick={(e: React.MouseEvent) => e.stopPropagation()}
+                      role="presentation"
+                      className="flex flex-wrap items-center gap-1"
+                    >
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (!canDiscard) return;
+                          if (
+                            !window.confirm(
+                              `Discard replacement cart ${cart.cart_number}? Locked barcodes will be released back to sold.`
+                            )
+                          ) {
+                            return;
+                          }
+                          discardReplacementCartMutation.mutate(cart.id);
+                        }}
+                        disabled={
+                          !canDiscard ||
+                          (discardReplacementCartMutation.isPending &&
+                            discardReplacementCartMutation.variables === cart.id)
+                        }
+                        title={
+                          cart.locked
+                            ? 'Unlock the replacement cart before discarding'
+                            : !isSuper && !isAdminGroup && cart.created_by !== user?.id
+                              ? 'You can only discard your own replacement carts'
+                              : 'Discard replacement cart and release locked barcodes'
+                        }
+                        className="inline-flex items-center gap-1.5 rounded px-2 py-1.5 text-sm font-medium text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {discardReplacementCartMutation.isPending &&
+                        discardReplacementCartMutation.variables === cart.id ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Trash2 className="h-4 w-4" />
+                        )}
+                        Discard
+                      </button>
+                    </div>
+                  </TableCell>
+                </TableRow>,
+                isExpanded ? (
+                  <TableRow key={`rc-${cart.id}-items`}>
+                    <TableCell colSpan={10} className="bg-gray-50/80 p-0">
+                      <div className="border-t border-gray-200 px-6 py-4">
+                        <div className="mb-2 flex items-center gap-2 text-sm font-medium text-gray-700">
+                          <Package className="h-4 w-4" />
+                          Items in replacement cart
+                          <span className="text-gray-500">
+                            · Customer: {cart.customer_name?.trim() || 'NA'}
+                          </span>
+                        </div>
+                        {itemCount === 0 ? (
+                          <p className="text-sm text-gray-500">No items</p>
+                        ) : (
+                          <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white">
+                            <table className="min-w-full text-sm">
+                              <thead>
+                                <tr className="border-b border-gray-200 bg-gray-50">
+                                  <th className="px-4 py-2 text-left font-medium text-gray-700">
+                                    Product
+                                  </th>
+                                  <th className="px-4 py-2 text-left font-medium text-gray-700">
+                                    Barcode
+                                  </th>
+                                  <th className="px-4 py-2 text-left font-medium text-gray-700">
+                                    Original Invoice
+                                  </th>
+                                  <th className="px-4 py-2 text-left font-medium text-gray-700">
+                                    Return Tag
+                                  </th>
+                                  <th className="px-4 py-2 text-right font-medium text-gray-700">
+                                    Sold Price
+                                  </th>
+                                  <th className="px-4 py-2 text-right font-medium text-gray-700">
+                                    Accepted Price
+                                  </th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {cart.items.map((item) => {
+                                  const barcodeDisplay =
+                                    item.barcode_short ||
+                                    item.barcode_full ||
+                                    item.sold_barcode_value ||
+                                    item.lookup_input ||
+                                    '—';
+                                  const soldPrice = parseFloat(item.sold_unit_price || '0');
+                                  const acceptedPrice = parseFloat(item.accepted_return_price || '');
+                                  return (
+                                    <tr
+                                      key={item.id}
+                                      className="border-b border-gray-100 last:border-0"
+                                    >
+                                      <ProductName
+                                        as="td"
+                                        className="px-4 py-2"
+                                        name={item.product_name || '—'}
+                                      />
+                                      <td className="px-4 py-2 font-mono text-gray-600">
+                                        {barcodeDisplay}
+                                      </td>
+                                      <td className="px-4 py-2 font-mono text-gray-600">
+                                        {item.original_invoice_number || '—'}
+                                      </td>
+                                      <td className="px-4 py-2 capitalize text-gray-600">
+                                        {item.return_tag || '—'}
+                                      </td>
+                                      <td className="px-4 py-2 text-right">
+                                        {Number.isFinite(soldPrice) ? formatNumber(soldPrice, 2) : '—'}
+                                      </td>
+                                      <td className="px-4 py-2 text-right font-medium">
+                                        {Number.isFinite(acceptedPrice)
+                                          ? formatNumber(acceptedPrice, 2)
+                                          : '—'}
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ) : null,
+              ].filter(Boolean);
+            })}
+          </Table>
+        </Card>
+      )}
 
       <Modal
         isOpen={!!otpTarget}
