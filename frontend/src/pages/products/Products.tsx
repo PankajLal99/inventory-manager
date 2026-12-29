@@ -340,6 +340,32 @@ export default function Products() {
     gcTime: PRODUCTS_REF_STALE_MS,
   });
 
+  const { data: unknownProbeData } = useQuery({
+    queryKey: ['products', 'unknown-probe'],
+    queryFn: async ({ signal }) => {
+      const response = await productsApi.list(
+        { tag: 'unknown', exclude_other_custom: 'true', lite: 'true', page: 1, limit: 1 },
+        { signal }
+      );
+      return response.data;
+    },
+    staleTime: PRODUCTS_LIST_STALE_MS,
+    gcTime: PRODUCTS_REF_STALE_MS,
+    retry: false,
+  });
+
+  const hasUnknownProducts = useMemo(() => {
+    if (!unknownProbeData) return false;
+    const rows = Array.isArray((unknownProbeData as any).results)
+      ? (unknownProbeData as any).results
+      : Array.isArray((unknownProbeData as any).data)
+        ? (unknownProbeData as any).data
+        : Array.isArray(unknownProbeData)
+          ? unknownProbeData
+          : [];
+    return rows.length > 0 || Number((unknownProbeData as any).count || 0) > 0;
+  }, [unknownProbeData]);
+
   // Reset to page 1 when filters change (skip the initial mount so we don't
   // clear in-flight first-load results).
   const hasMountedFilters = useRef(false);
@@ -395,6 +421,32 @@ export default function Products() {
     staleTime: PRODUCTS_LIST_STALE_MS,
     gcTime: PRODUCTS_REF_STALE_MS,
   });
+
+  const { data: unknownProbeData } = useQuery({
+    queryKey: ['products', 'unknown-probe'],
+    queryFn: async ({ signal }) => {
+      const response = await productsApi.list(
+        { tag: 'unknown', exclude_other_custom: 'true', lite: 'true', page: 1, limit: 1 },
+        { signal }
+      );
+      return response.data;
+    },
+    staleTime: PRODUCTS_LIST_STALE_MS,
+    gcTime: PRODUCTS_REF_STALE_MS,
+    retry: false,
+  });
+
+  const hasUnknownProducts = useMemo(() => {
+    if (!unknownProbeData) return false;
+    const rows = Array.isArray((unknownProbeData as any).results)
+      ? (unknownProbeData as any).results
+      : Array.isArray((unknownProbeData as any).data)
+        ? (unknownProbeData as any).data
+        : Array.isArray(unknownProbeData)
+          ? unknownProbeData
+          : [];
+    return rows.length > 0 || Number((unknownProbeData as any).count || 0) > 0;
+  }, [unknownProbeData]);
 
   const { data: storesResponse } = useQuery({
     queryKey: ['stores'],
@@ -1790,6 +1842,17 @@ export default function Products() {
           >
             Sold
           </button>
+          {(hasUnknownProducts || tagFilter === 'unknown') && (
+            <button
+              onClick={() => applyProductTab('unknown')}
+              className={`px-4 py-2 rounded-lg transition-colors font-medium ${tagFilter === 'unknown'
+                ? 'bg-yellow-600 text-white'
+                : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                }`}
+            >
+              Unknown
+            </button>
+          )}
           <button
             onClick={() => applyProductTab('returned')}
             className={`px-4 py-2 rounded-lg transition-colors font-medium ${tagFilter === 'returned'
