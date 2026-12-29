@@ -19,6 +19,7 @@ from backend.pos.models import Invoice, Expenses, Payment, InvoiceItem
 from backend.pos.views import (
     _compute_replacement_profit_summary,
     annotate_invoice_list_profit,
+    compute_invoice_list_profits,
     filter_repair_invoices_for_repair_profit,
     filter_repair_shop_invoices_by_delivered_delivery_date,
 )
@@ -210,20 +211,27 @@ def optimized_dashboard_kpis(request):
     repair_stores_all = Store.objects.filter(shop_type='repair', is_active=True)
 
     # Counter invoices remain created_at date scoped.
-    cash_counter_qs = inv_base.filter(invoice_type='cash', is_replacement_return=False).exclude(store__shop_type='repair')
-    upi_counter_qs = inv_base.filter(invoice_type='upi', is_replacement_return=False).exclude(store__shop_type='repair')
+    # Exclude status='credit' from cash/upi/mixed so invoices with status='credit' match Invoices page credit bucket.
+    cash_counter_qs = (
+        inv_base.filter(invoice_type='cash', is_replacement_return=False)
+        .exclude(status='credit')
+        .exclude(store__shop_type='repair')
+    )
+    upi_counter_qs = (
+        inv_base.filter(invoice_type='upi', is_replacement_return=False)
+        .exclude(status='credit')
+        .exclude(store__shop_type='repair')
+    )
     # Repair-shop cash/UPI: only after handover (delivered + delivery_date window).
     cash_repair_qs = filter_repair_shop_invoices_by_delivered_delivery_date(
-        Invoice.objects.filter(invoice_type='cash', is_replacement_return=False, store__shop_type='repair').exclude(
-            status__in=['void', 'draft']
-        ),
+        Invoice.objects.filter(invoice_type='cash', is_replacement_return=False, store__shop_type='repair')
+        .exclude(status__in=['void', 'draft', 'credit']),
         date_from,
         date_to,
     )
     upi_repair_qs = filter_repair_shop_invoices_by_delivered_delivery_date(
-        Invoice.objects.filter(invoice_type='upi', is_replacement_return=False, store__shop_type='repair').exclude(
-            status__in=['void', 'draft']
-        ),
+        Invoice.objects.filter(invoice_type='upi', is_replacement_return=False, store__shop_type='repair')
+        .exclude(status__in=['void', 'draft', 'credit']),
         date_from,
         date_to,
     )
@@ -233,22 +241,33 @@ def optimized_dashboard_kpis(request):
     upi_inv_qs = Invoice.objects.filter(
         Q(id__in=upi_counter_qs.values('id')) | Q(id__in=upi_repair_qs.values('id'))
     )
-    mixed_counter_qs = inv_base.filter(invoice_type='mixed', is_replacement_return=False).exclude(store__shop_type='repair')
+    mixed_counter_qs = (
+        inv_base.filter(invoice_type='mixed', is_replacement_return=False)
+        .exclude(status='credit')
+        .exclude(store__shop_type='repair')
+    )
     mixed_repair_qs = filter_repair_shop_invoices_by_delivered_delivery_date(
-        Invoice.objects.filter(invoice_type='mixed', is_replacement_return=False, store__shop_type='repair').exclude(
-            status__in=['void', 'draft']
-        ),
+        Invoice.objects.filter(invoice_type='mixed', is_replacement_return=False, store__shop_type='repair')
+        .exclude(status__in=['void', 'draft', 'credit']),
         date_from,
         date_to,
     )
     mixed_inv_qs = Invoice.objects.filter(
         Q(id__in=mixed_counter_qs.values('id')) | Q(id__in=mixed_repair_qs.values('id'))
     )
-    credit_counter_qs = inv_base.filter(invoice_type='credit', is_replacement_return=False).exclude(store__shop_type='repair')
+    credit_counter_qs = (
+        inv_base.filter(Q(invoice_type='credit') | Q(status='credit'), is_replacement_return=False)
+        .exclude(invoice_type__in=['pending', 'defective'])
+        .exclude(store__shop_type='repair')
+    )
     credit_repair_qs = filter_repair_shop_invoices_by_delivered_delivery_date(
-        Invoice.objects.filter(invoice_type='credit', is_replacement_return=False, store__shop_type='repair').exclude(
-            status__in=['void', 'draft']
-        ),
+        Invoice.objects.filter(
+            Q(invoice_type='credit') | Q(status='credit'),
+            is_replacement_return=False,
+            store__shop_type='repair',
+        )
+        .exclude(invoice_type__in=['pending', 'defective'])
+        .exclude(status__in=['void', 'draft']),
         date_from,
         date_to,
     )
@@ -457,6 +476,13 @@ def optimized_dashboard_kpis(request):
     mixed_cash_by_store = _by_store_payment_totals(mixed_cash_pmts)
     mixed_upi_by_store = _by_store_payment_totals(mixed_upi_pmts)
 
+    replacement_cash_invoice_by_store = _by_store_invoice_totals(
+        replacement_inv_base.filter(invoice_type='cash')
+    )
+    replacement_upi_invoice_by_store = _by_store_invoice_totals(
+        replacement_inv_base.filter(invoice_type='upi')
+    )
+
     cash_merged = defaultdict(
         lambda: {
             'store_name': '',
@@ -473,9 +499,6 @@ def optimized_dashboard_kpis(request):
         cash_merged[sid]['store_name'] = v['store_name'] or cash_merged[sid]['store_name']
         cash_merged[sid]['shop_type'] = v['shop_type'] or cash_merged[sid]['shop_type']
         cash_merged[sid]['from_mixed_cash'] = v['amount']
-    replacement_cash_invoice_by_store = _by_store_invoice_totals(
-        replacement_inv_base.filter(invoice_type='cash')
-    )
     for sid, v in replacement_cash_invoice_by_store.items():
         cash_merged[sid]['store_name'] = v['store_name'] or cash_merged[sid]['store_name']
         cash_merged[sid]['shop_type'] = v['shop_type'] or cash_merged[sid]['shop_type']
@@ -508,9 +531,6 @@ def optimized_dashboard_kpis(request):
         upi_merged[sid]['store_name'] = v['store_name'] or upi_merged[sid]['store_name']
         upi_merged[sid]['shop_type'] = v['shop_type'] or upi_merged[sid]['shop_type']
         upi_merged[sid]['from_mixed_upi'] = v['amount']
-    replacement_upi_invoice_by_store = _by_store_invoice_totals(
-        replacement_inv_base.filter(invoice_type='upi')
-    )
     for sid, v in replacement_upi_invoice_by_store.items():
         upi_merged[sid]['store_name'] = v['store_name'] or upi_merged[sid]['store_name']
         upi_merged[sid]['shop_type'] = v['shop_type'] or upi_merged[sid]['shop_type']
@@ -623,32 +643,36 @@ def optimized_dashboard_kpis(request):
     pending_line_cost = _invoice_item_pending_line_cost_case(money)
 
     # All-time pending KPI aligned with Invoices page pending filter:
-    # invoice_type='pending' and non-repair invoices, summed by invoice total.
-    pending_invoices = Invoice.objects.filter(
-        invoice_type='pending',
-        repair__isnull=True,
+    # invoice_type='pending', non-repair, non-replacement, non-void, summed by purchase cost on lines.
+    pending_invoices = (
+        Invoice.objects.filter(
+            invoice_type='pending',
+            repair__isnull=True,
+            is_replacement_return=False,
+        )
+        .exclude(status='void')
     )
 
     pending_items_qs = InvoiceItem.objects.filter(invoice__in=pending_invoices)
 
     pending_invoice_purchase_total = _decimal_or_zero(
-        pending_invoices.aggregate(t=Sum('total', output_field=money))['t']
+        pending_items_qs.aggregate(t=Sum(pending_line_cost, output_field=money))['t']
     )
 
     pending_purchase_store_rows = (
-        pending_invoices.values(
-            'store_id',
-            'store__name',
-            'store__shop_type',
+        pending_items_qs.values(
+            'invoice__store_id',
+            'invoice__store__name',
+            'invoice__store__shop_type',
         )
-        .annotate(total_sum=Sum('total', output_field=money))
-        .order_by('-total_sum', 'store__name')
+        .annotate(total_sum=Sum(pending_line_cost, output_field=money))
+        .order_by('-total_sum', 'invoice__store__name')
     )
     pending_purchase_by_store = [
         {
-            'store_id': r['store_id'],
-            'store_name': r['store__name'] or '',
-            'shop_type': r['store__shop_type'] or '',
+            'store_id': r['invoice__store_id'],
+            'store_name': r['invoice__store__name'] or '',
+            'shop_type': r['invoice__store__shop_type'] or '',
             'amount': float(_decimal_or_zero(r['total_sum'])),
         }
         for r in pending_purchase_store_rows
@@ -679,13 +703,13 @@ def optimized_dashboard_kpis(request):
     ]
 
     pending_invoice_purchase_retail = _decimal_or_zero(
-        pending_invoices.filter(store__shop_type='retail').aggregate(
-            t=Sum('total', output_field=money)
+        pending_items_qs.filter(invoice__store__shop_type='retail').aggregate(
+            t=Sum(pending_line_cost, output_field=money)
         )['t']
     )
     pending_invoice_purchase_wholesale = _decimal_or_zero(
-        pending_invoices.filter(store__shop_type='wholesale').aggregate(
-            t=Sum('total', output_field=money)
+        pending_items_qs.filter(invoice__store__shop_type='wholesale').aggregate(
+            t=Sum(pending_line_cost, output_field=money)
         )['t']
     )
 
@@ -778,18 +802,19 @@ def optimized_dashboard_kpis(request):
         created_at__date__gte=date_from,
         created_at__date__lte=date_to,
         repair__isnull=True,
+        is_replacement_return=False,
         store__shop_type='retail',
         invoice_type__in=['cash', 'upi', 'mixed', 'credit'],
     ).exclude(invoice_type='defective').exclude(status__in=['void', 'draft'])
-    counter_qs = annotate_invoice_list_profit(counter_inv, profile='invoice_list')
-    counter_profit = _sum_list_profit(counter_qs, money)
+    counter_qs = annotate_invoice_list_profit(counter_inv, profile='invoice_list').select_related('store')
+    counter_rows, counter_profit = compute_invoice_list_profits(counter_qs)
 
     # _list_profit is built on per-invoice aggregates; Django cannot Sum() it in a second GROUP BY, so roll up in Python.
     by_store_acc = defaultdict(
         lambda: {'store_name': '', 'shop_type': '', 'amount': Decimal('0.00')}
     )
     by_type_acc = defaultdict(lambda: Decimal('0.00'))
-    for inv in counter_qs.select_related('store'):
+    for inv in counter_rows:
         p = _decimal_or_zero(getattr(inv, '_list_profit', None))
         sid = inv.store_id
         st = inv.store
@@ -824,17 +849,18 @@ def optimized_dashboard_kpis(request):
     repair_inv = Invoice.objects.filter(
         store__in=repair_stores_all,
         repair__isnull=False,
+        is_replacement_return=False,
         repair__status__in=['done', 'delivered'],
     ).exclude(status__in=['void', 'draft']).exclude(invoice_type='pending')
     repair_inv = filter_repair_invoices_for_repair_profit(repair_inv, date_from, date_to)
-    repair_qs = annotate_invoice_list_profit(repair_inv, profile='repair_list')
-    repair_profit = _sum_list_profit(repair_qs, money)
+    repair_qs = annotate_invoice_list_profit(repair_inv, profile='repair_list').select_related('store')
+    repair_rows, repair_profit = compute_invoice_list_profits(repair_qs)
 
     repair_by_type_acc = defaultdict(lambda: Decimal('0.00'))
     repair_by_store_acc = defaultdict(
         lambda: {'store_name': '', 'shop_type': '', 'amount': Decimal('0.00')}
     )
-    for inv in repair_qs.select_related('store'):
+    for inv in repair_rows:
         p = _decimal_or_zero(getattr(inv, '_list_profit', None))
         itype = inv.invoice_type or 'other'
         repair_by_type_acc[itype] += p
@@ -886,20 +912,22 @@ def optimized_dashboard_kpis(request):
     ).exclude(status__in=['void', 'draft'])
     counter_inv_pb = inv_base_pb.filter(
         repair__isnull=True,
+        is_replacement_return=False,
         store__shop_type='retail',
         invoice_type__in=['cash', 'upi', 'mixed', 'credit'],
     ).exclude(invoice_type='defective')
     counter_pb_qs = annotate_invoice_list_profit(counter_inv_pb, profile='invoice_list')
-    counter_profit_billing_period = _sum_list_profit(counter_pb_qs, money)
+    _, counter_profit_billing_period = compute_invoice_list_profits(counter_pb_qs)
 
     repair_inv_pb = Invoice.objects.filter(
         store__in=repair_stores_all,
         repair__isnull=False,
+        is_replacement_return=False,
         repair__status__in=['done', 'delivered'],
     ).exclude(status__in=['void', 'draft']).exclude(invoice_type='pending')
     repair_inv_pb = filter_repair_invoices_for_repair_profit(repair_inv_pb, pb_from, pb_to)
     repair_pb_qs = annotate_invoice_list_profit(repair_inv_pb, profile='repair_list')
-    repair_profit_billing_period = _sum_list_profit(repair_pb_qs, money)
+    _, repair_profit_billing_period = compute_invoice_list_profits(repair_pb_qs)
     overall_profit_billing_period = counter_profit_billing_period + repair_profit_billing_period
 
     stock_barcode_qs = Barcode.objects.filter(tag__in=['new', 'returned']).exclude(
@@ -1381,6 +1409,7 @@ def overall_profit_billing_period_details(request):
         created_at__date__gte=date_from,
         created_at__date__lte=date_to,
         repair__isnull=True,
+        is_replacement_return=False,
         store__shop_type='retail',
         invoice_type__in=['cash', 'upi', 'mixed', 'credit'],
     ).exclude(status__in=['void', 'draft']).exclude(invoice_type='defective')
@@ -1392,6 +1421,7 @@ def overall_profit_billing_period_details(request):
         created_at__date__gte=date_from,
         created_at__date__lte=date_to,
         repair__isnull=True,
+        is_replacement_return=False,
         store__shop_type='wholesale',
         invoice_type__in=['cash', 'upi', 'mixed', 'credit'],
     ).exclude(status__in=['void', 'draft']).exclude(invoice_type='defective')
@@ -1402,6 +1432,7 @@ def overall_profit_billing_period_details(request):
     repair_inv = Invoice.objects.filter(
         store__in=repair_stores_all,
         repair__isnull=False,
+        is_replacement_return=False,
         repair__status__in=['done', 'delivered'],
     ).exclude(status__in=['void', 'draft']).exclude(invoice_type='pending')
     repair_inv = filter_repair_invoices_for_repair_profit(repair_inv, date_from, date_to)
@@ -1409,10 +1440,14 @@ def overall_profit_billing_period_details(request):
         'store', 'customer', 'repair'
     )
 
+    counter_rows, counter_profit = compute_invoice_list_profits(counter_qs)
+    wholesale_rows, wholesale_profit = compute_invoice_list_profits(wholesale_qs)
+    repair_rows, repair_profit = compute_invoice_list_profits(repair_qs)
+
     invoice_ids = (
-        list(counter_qs.values_list('id', flat=True))
-        + list(wholesale_qs.values_list('id', flat=True))
-        + list(repair_qs.values_list('id', flat=True))
+        [inv.id for inv in counter_rows]
+        + [inv.id for inv in wholesale_rows]
+        + [inv.id for inv in repair_rows]
     )
     mixed_ids = list(
         Invoice.objects.filter(id__in=invoice_ids, invoice_type='mixed').values_list('id', flat=True)
@@ -1454,14 +1489,15 @@ def overall_profit_billing_period_details(request):
         total = _decimal_or_zero(inv.total)
         inv_cash = Decimal('0.00')
         inv_online = Decimal('0.00')
-        if inv.invoice_type == 'cash':
-            inv_cash = total
-        elif inv.invoice_type == 'upi':
-            inv_online = total
-        elif inv.invoice_type == 'mixed':
-            split = mixed_split_map.get(inv.id, {})
-            inv_cash = _decimal_or_zero(split.get('cash'))
-            inv_online = _decimal_or_zero(split.get('upi'))
+        if inv.status != 'credit':
+            if inv.invoice_type == 'cash':
+                inv_cash = total
+            elif inv.invoice_type == 'upi':
+                inv_online = total
+            elif inv.invoice_type == 'mixed':
+                split = mixed_split_map.get(inv.id, {})
+                inv_cash = _decimal_or_zero(split.get('cash'))
+                inv_online = _decimal_or_zero(split.get('upi'))
         rec['invoice_count'] += 1
         rec['profit_total'] += profit
         rec['cash_total'] += inv_cash
@@ -1494,17 +1530,14 @@ def overall_profit_billing_period_details(request):
             'source': bucket_label,
         })
 
-    for inv in counter_qs:
+    for inv in counter_rows:
         _push_invoice(inv, 'counter')
-    for inv in wholesale_qs:
+    for inv in wholesale_rows:
         _push_invoice(inv, 'wholesale')
-    for inv in repair_qs:
+    for inv in repair_rows:
         _push_invoice(inv, 'repair')
 
     stores = []
-    counter_profit = Decimal('0.00')
-    wholesale_profit = Decimal('0.00')
-    repair_profit = Decimal('0.00')
     for rec in by_store.values():
         rec['invoices'].sort(
             key=lambda r: (r['created_at'] or '', r['invoice_number']),
@@ -1516,9 +1549,6 @@ def overall_profit_billing_period_details(request):
         stores.append(rec)
     stores.sort(key=lambda r: (-r['profit_total'], r['store_name']))
 
-    counter_profit = _sum_list_profit(counter_qs, money)
-    wholesale_profit = _sum_list_profit(wholesale_qs, money)
-    repair_profit = _sum_list_profit(repair_qs, money)
     overall_profit = counter_profit + wholesale_profit + repair_profit
     expenses_total = _decimal_or_zero(
         Expenses.objects.filter(

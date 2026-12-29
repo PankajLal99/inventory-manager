@@ -663,3 +663,98 @@ class ReportsTests(TestCase):
         )
         self.assertEqual(response2.data['kpis']['defective_move_out_net_period'], 0.0)
         self.assertEqual(response2.data['kpis']['defective_move_out_net_loss'], 70.0)
+
+    def test_dashboard_counter_profit_matches_invoices_with_trade_in_and_excludes_replacement_return(self):
+        """
+        counter_profit subtracts trade-in purchase cost from computed_total (matching Invoices page)
+        and excludes is_replacement_return=True invoices.
+        """
+        self.store.shop_type = 'retail'
+        self.store.save(update_fields=['shop_type'])
+        product = TestDataFactory.create_product()
+        purchase = TestDataFactory.create_purchase(user=self.user, status='finalized')
+        pi_returned = TestDataFactory.create_purchase_item(
+            purchase=purchase,
+            product=product,
+            unit_price=Decimal('60.00'),
+        )
+        bc_returned = TestDataFactory.create_barcode(
+            product=product, tag='returned', purchase_item=pi_returned
+        )
+
+        # Counter invoice with trade-in:
+        # New item sold at 200 (cost 120), trade-in credit 80 (returned cost 60).
+        # Invoices page: computed_paid = 200 - 80 = 120; computed_total = 120 - 60 = 60 -> profit = 60.
+        inv = TestDataFactory.create_invoice(
+            user=self.user,
+            customer=self.customer,
+            store=self.store,
+            invoice_type='cash',
+            status='paid',
+        )
+        inv.trade_in_credit = Decimal('80.00')
+        inv.pos_trade_ins = [{'barcode': bc_returned.barcode, 'credit': '80.00'}]
+        inv.total = Decimal('120.00')
+        inv.paid_amount = Decimal('120.00')
+        inv.save(update_fields=['trade_in_credit', 'pos_trade_ins', 'total', 'paid_amount'])
+        InvoiceItem.objects.create(
+            invoice=inv,
+            product=product,
+            quantity=Decimal('1'),
+            unit_price=Decimal('200.00'),
+            line_total=Decimal('200.00'),
+            purchase_price=Decimal('120.00'),
+        )
+
+        # Standalone replacement return invoice must NOT enter counter_profit.
+        rep_inv = TestDataFactory.create_invoice(
+            user=self.user,
+            customer=self.customer,
+            store=self.store,
+            invoice_type='cash',
+            status='paid',
+        )
+        rep_inv.is_replacement_return = True
+        rep_inv.total = Decimal('50.00')
+        rep_inv.save(update_fields=['total', 'is_replacement_return'])
+        InvoiceItem.objects.create(
+            invoice=rep_inv,
+            product=product,
+            quantity=Decimal('1'),
+            unit_price=Decimal('50.00'),
+            line_total=Decimal('50.00'),
+            purchase_price=Decimal('30.00'),
+        )
+
+        today = timezone.now().date().isoformat()
+        dash_res = self.client.get(f'/api/v1/reports/dashboard-kpis/?date_from={today}&date_to={today}')
+        self.assertEqual(dash_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(dash_res.data['kpis']['counter_profit'], 60.0)
+
+        inv_res = self.client.get(f'/api/v1/pos/invoices/?date_from={today}&date_to={today}')
+        self.assertEqual(inv_res.status_code, status.HTTP_200_OK)
+        inv_profit = sum(
+            float(r['computed_paid']) - float(r['computed_total'])
+            for r in inv_res.data['results']
+        )
+        self.assertEqual(dash_res.data['kpis']['counter_profit'], inv_profit)
+
+    def test_dashboard_status_credit_on_cash_invoice_classified_as_credit(self):
+        """Invoices with status='credit' and invoice_type='cash' go to total_credit, not total_cash."""
+        self.store.shop_type = 'retail'
+        self.store.save(update_fields=['shop_type'])
+        inv = TestDataFactory.create_invoice(
+            user=self.user,
+            customer=self.customer,
+            store=self.store,
+            invoice_type='cash',
+            status='credit',
+        )
+        inv.total = Decimal('250.00')
+        inv.save(update_fields=['total'])
+
+        today = timezone.now().date().isoformat()
+        dash_res = self.client.get(f'/api/v1/reports/dashboard-kpis/?date_from={today}&date_to={today}')
+        self.assertEqual(dash_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(dash_res.data['kpis']['total_cash'], 0.0)
+        self.assertEqual(dash_res.data['kpis']['total_credit'], 250.0)

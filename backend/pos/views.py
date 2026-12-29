@@ -472,6 +472,108 @@ def annotate_invoice_list_profit(queryset, profile='invoice_list'):
     )
 
 
+def resolve_trade_in_costs_for_invoices(invoices):
+    """
+    Bulk-resolve returned purchase cost for any invoices with pos_trade_ins.
+    Returns {invoice_id: Decimal(total_trade_in_cost)}.
+    """
+    trade_in_item_ids = set()
+    trade_in_barcodes = set()
+    for inv in invoices:
+        tis = getattr(inv, 'pos_trade_ins', None)
+        if not isinstance(tis, list) or not tis:
+            continue
+        for entry in tis:
+            if not isinstance(entry, dict):
+                continue
+            if entry.get('invoice_item_id'):
+                try:
+                    trade_in_item_ids.add(int(entry['invoice_item_id']))
+                except (TypeError, ValueError):
+                    pass
+            if entry.get('barcode'):
+                trade_in_barcodes.add(str(entry['barcode']).strip().upper())
+
+    if not trade_in_item_ids and not trade_in_barcodes:
+        return {}
+
+    ti_cost_by_item_id = {}
+    if trade_in_item_ids:
+        for ii in InvoiceItem.objects.filter(pk__in=trade_in_item_ids).select_related('barcode__purchase_item'):
+            cost = ii.purchase_price
+            if (cost is None or cost <= 0) and ii.barcode and ii.barcode.purchase_item:
+                cost = ii.barcode.purchase_item.unit_price
+            if cost and cost > 0:
+                ti_cost_by_item_id[ii.id] = Decimal(str(cost))
+
+    ti_cost_by_barcode = {}
+    if trade_in_barcodes:
+        from django.db.models.functions import Upper
+        from backend.catalog.models import Barcode
+        for bc in (
+            Barcode.all_objects.annotate(_bc_upper=Upper('barcode'))
+            .filter(_bc_upper__in=trade_in_barcodes)
+            .select_related('purchase_item')
+        ):
+            if bc.purchase_item and bc.purchase_item.unit_price and bc.purchase_item.unit_price > 0:
+                ti_cost_by_barcode[bc.barcode.upper()] = Decimal(str(bc.purchase_item.unit_price))
+
+    zero = Decimal('0.00')
+    cost_map = {}
+    for inv in invoices:
+        tis = getattr(inv, 'pos_trade_ins', None)
+        if not isinstance(tis, list) or not tis:
+            continue
+        total_cost = zero
+        for entry in tis:
+            if not isinstance(entry, dict):
+                continue
+            c_val = None
+            if entry.get('invoice_item_id'):
+                try:
+                    c_val = ti_cost_by_item_id.get(int(entry['invoice_item_id']))
+                except (TypeError, ValueError):
+                    pass
+            if (c_val is None or c_val <= 0) and entry.get('barcode'):
+                c_val = ti_cost_by_barcode.get(str(entry['barcode']).strip().upper())
+            if c_val and c_val > 0:
+                total_cost += c_val
+        if total_cost > zero:
+            cost_map[inv.id] = total_cost
+    return cost_map
+
+
+def compute_invoice_list_profits(annotated_qs):
+    """
+    Evaluate an annotate_invoice_list_profit queryset and adjust _list_profit
+    for pos_trade_ins purchase cost and non-negative clamping, matching
+    Invoices page (computed_paid - computed_total) 100%.
+    Returns (invoices_list, total_profit_decimal).
+    """
+    invoices = list(annotated_qs)
+    if not invoices:
+        return invoices, Decimal('0.00')
+
+    trade_in_costs = resolve_trade_in_costs_for_invoices(invoices)
+    zero = Decimal('0.00')
+    total_profit = zero
+    for inv in invoices:
+        items_count = getattr(inv, '_items_count', 0) or 0
+        if items_count > 0:
+            items_paid = Decimal(str(getattr(inv, '_items_paid_agg', zero) or zero))
+            items_total = Decimal(str(getattr(inv, '_items_total_agg', zero) or zero))
+            ti_credit = Decimal(str(getattr(inv, 'trade_in_credit', zero) or zero))
+            ti_cost = trade_in_costs.get(inv.id, zero)
+            computed_paid = max(items_paid - ti_credit, zero)
+            computed_total = max(items_total - ti_cost, zero)
+            profit = computed_paid - computed_total
+            inv._list_profit = profit
+        else:
+            profit = Decimal(str(getattr(inv, '_list_profit', zero) or zero))
+        total_profit += profit
+    return invoices, total_profit
+
+
 def _with_invoice_list_prefetches(queryset):
     """
     Preload nested relations used by InvoiceSerializer (detail/create) payloads.
@@ -4136,8 +4238,13 @@ def _serialize_invoice_list_fast(queryset):
 
     ti_cost_by_barcode = {}
     if trade_in_barcodes:
+        from django.db.models.functions import Upper
         from backend.catalog.models import Barcode
-        for bc in Barcode.all_objects.filter(barcode__in=trade_in_barcodes).select_related('purchase_item'):
+        for bc in (
+            Barcode.all_objects.annotate(_bc_upper=Upper('barcode'))
+            .filter(_bc_upper__in=trade_in_barcodes)
+            .select_related('purchase_item')
+        ):
             if bc.purchase_item and bc.purchase_item.unit_price and bc.purchase_item.unit_price > 0:
                 ti_cost_by_barcode[bc.barcode.upper()] = Decimal(str(bc.purchase_item.unit_price))
 

@@ -346,7 +346,7 @@ export default function Dashboard() {
   }, [unlocked]);
 
   const { data: dashboardData, isLoading } = useQuery({
-    queryKey: ['dashboard-kpis-v16', dateFrom, dateTo],
+    queryKey: ['dashboard-kpis-v17', dateFrom, dateTo],
     queryFn: async () => {
       const response = await reportsApi.dashboardKpis({
         date_from: dateFrom,
@@ -371,12 +371,14 @@ export default function Dashboard() {
             repair?: number;
             mix_cash?: number;
             manual_cash?: number;
+            replacement_returns?: number;
           };
           online_breakdown?: {
             retail_counter?: number;
             repair?: number;
             mix_upi?: number;
             manual_upi?: number;
+            replacement_returns?: number;
           };
           total_pending?: number;
           total_pending_yet_to_finalize_purchase?: number;
@@ -698,6 +700,8 @@ export default function Dashboard() {
     state: { title, totalFormatted, breakdownRows, subtitle, periodLabel: dashboardPeriodLabel, valueType },
   });
 
+  const cashReplacementReturns = Number(cashBreakdown.replacement_returns ?? 0);
+  const onlineReplacementReturns = Number(onlineBreakdown.replacement_returns ?? 0);
   const totalCashRows: BreakdownRow[] = [
     { label: 'Retail (counter) — cash invoices', amount: Number(cashBreakdown.retail_counter ?? 0) },
     {
@@ -706,6 +710,9 @@ export default function Dashboard() {
     },
     { label: 'Mix cash (mixed-payment cash legs)', amount: Number(cashBreakdown.mix_cash ?? 0) },
     { label: 'Manual cash (ledger, no invoice)', amount: Number(cashBreakdown.manual_cash ?? 0) },
+    ...(cashReplacementReturns !== 0
+      ? [{ label: 'Replacement returns (cash refunds)', amount: cashReplacementReturns }]
+      : []),
   ];
   const totalOnlineRows: BreakdownRow[] = [
     { label: 'Retail (counter) — UPI invoices', amount: Number(onlineBreakdown.retail_counter ?? 0) },
@@ -715,6 +722,9 @@ export default function Dashboard() {
     },
     { label: 'Mix UPI (mixed-payment UPI legs)', amount: Number(onlineBreakdown.mix_upi ?? 0) },
     { label: 'Manual UPI (ledger, no invoice)', amount: Number(onlineBreakdown.manual_upi ?? 0) },
+    ...(onlineReplacementReturns !== 0
+      ? [{ label: 'Replacement returns (UPI refunds)', amount: onlineReplacementReturns }]
+      : []),
   ];
   const totalCreditRows: BreakdownRow[] =
     creditByStore.length > 0
@@ -979,7 +989,7 @@ export default function Dashboard() {
                 />
                 <DashboardMetricCard
                   title="Replacement & Exchange Profit"
-                  subtitle={`${replacementItemsCount} return(s) · ${exchangeItemsCount} swap(s)`}
+                  subtitle={`${replacementItemsCount} return(s) · ${exchangeItemsCount} swap(s) · Credit: ₹${formatNumber(replacementReturnsTotal, 2)}`}
                   icon={<BarChart3 className="h-5 w-5 text-indigo-700" />}
                   totalFormatted={`₹${formatNumber(totalReplacementAndExchangeProfit, 2)}`}
                   gradientClass="bg-gradient-to-br from-indigo-50 to-purple-100"
@@ -988,7 +998,6 @@ export default function Dashboard() {
                   breakdownRows={[
                     { label: 'Return Extra Kept (Sold − Accepted)', amount: replacementExtraProfit },
                     { label: 'Change-to-Change Swap Profit', amount: exchangeProfitTotal },
-                    { label: 'Total Replacement Credit Given', amount: -replacementReturnsTotal },
                   ]}
                 />
               </div>
