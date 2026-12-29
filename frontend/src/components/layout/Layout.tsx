@@ -43,7 +43,6 @@ import {
   Keyboard,
   Printer,
   ClipboardList,
-  CalendarDays,
   Coins,
   Boxes,
   Tags,
@@ -360,7 +359,7 @@ export default function Layout() {
         { path: '/credit-ledger', icon: BookOpen, label: 'Credit Ledger', showFor: ['Admin',] },
         { path: '/personal-ledger', icon: BookOpen, label: 'Personal Ledger', showFor: ['Admin', 'Admin2'] },
         { path: '/internal-ledger', icon: BookOpen, label: 'Shop Boys Ledger', showFor: ['Admin', 'RetailAdmin', 'Retail', 'Repair'] },
-        { path: '/payment-reminders', icon: CalendarDays, label: 'Payment Reminders', showFor: ['Admin', 'RetailAdmin', 'WholesaleAdmin'] },
+        // { path: '/payment-reminders', icon: CalendarDays, label: 'Payment Reminders', showFor: ['Admin', 'RetailAdmin', 'WholesaleAdmin'] }, // Hidden for now
         { path: '/expenses', icon: Coins, label: 'Expenses', showFor: ['Admin', 'Super', 'RetailAdmin', 'WholesaleAdmin', 'Temp', 'Retail', 'Wholesale'] },
         { path: '/payments', icon: Coins, label: 'Payments', showFor: ['Admin', 'RetailAdmin', 'Retail'] },
         { path: '/salary-book', icon: Wallet, label: 'Salary Book', showFor: ['Admin'] },
