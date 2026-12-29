@@ -422,32 +422,6 @@ export default function Products() {
     gcTime: PRODUCTS_REF_STALE_MS,
   });
 
-  const { data: unknownProbeData } = useQuery({
-    queryKey: ['products', 'unknown-probe'],
-    queryFn: async ({ signal }) => {
-      const response = await productsApi.list(
-        { tag: 'unknown', exclude_other_custom: 'true', lite: 'true', page: 1, limit: 1 },
-        { signal }
-      );
-      return response.data;
-    },
-    staleTime: PRODUCTS_LIST_STALE_MS,
-    gcTime: PRODUCTS_REF_STALE_MS,
-    retry: false,
-  });
-
-  const hasUnknownProducts = useMemo(() => {
-    if (!unknownProbeData) return false;
-    const rows = Array.isArray((unknownProbeData as any).results)
-      ? (unknownProbeData as any).results
-      : Array.isArray((unknownProbeData as any).data)
-        ? (unknownProbeData as any).data
-        : Array.isArray(unknownProbeData)
-          ? unknownProbeData
-          : [];
-    return rows.length > 0 || Number((unknownProbeData as any).count || 0) > 0;
-  }, [unknownProbeData]);
-
   const { data: storesResponse } = useQuery({
     queryKey: ['stores'],
     queryFn: async () => {
