@@ -434,7 +434,26 @@ class CheckoutTests(APITestCase):
         self.assertEqual(len(new_inv.pos_trade_ins), 1)
 
         inv1.refresh_from_db()
-        self.assertEqual(inv1.items.count(), 0)
+        self.assertEqual(inv1.items.count(), 1)
+        self.assertEqual(inv1.subtotal, Decimal('100.00'))
+        self.assertEqual(inv1.total, Decimal('100.00'))
+        self.assertEqual(inv1.paid_amount, Decimal('100.00'))
+        self.assertEqual(inv1.due_amount, Decimal('0.00'))
+        self.assertTrue(
+            Payment.objects.filter(
+                invoice=inv1,
+                payment_method='refund',
+                amount=Decimal('-100.00'),
+                reference=f'REFUND-{inv1.invoice_number}',
+            ).exists()
+        )
+        self.assertTrue(
+            LedgerEntry.objects.filter(
+                invoice=inv1,
+                entry_type='credit',
+                amount=Decimal('100.00'),
+            ).exists()
+        )
         bc_old.refresh_from_db()
         self.assertEqual(bc_old.tag, 'returned')
 
@@ -3475,3 +3494,507 @@ class InvoiceListReplacementProfitTests(APITestCase):
         summary_both = r_both.data['replacement_profit_summary']
         self.assertEqual(Decimal(summary_both['replacement_profit']), Decimal('20.00'))
         self.assertEqual(Decimal(summary_both['non_overlapping_profit']), Decimal('0.00'))
+
+    def test_replacement_actual_sold_price_on_pending_cleared_bill(self):
+        """
+        Pending-cleared bill (system S_sys=100, cost C=90) with Owner/Admin actual_sold_unit_price=120:
+        - Allows accepted_return_price=120 (Case A) and reduces customer ledger by 120.
+        - Original invoice (100) and original ledger entry remain untouched.
+        - Profit summary uses S_real=120 (replacement_profit=0, unrecorded_gap_total=20).
+        - Non-pending-cleared bill and non-admin user are blocked from setting actual_sold_unit_price.
+        """
+        from django.contrib.auth.models import Group
+
+        admin_group, _ = Group.objects.get_or_create(name='Admin')
+        admin_user = User.objects.create_user(username=f'admin_{uuid.uuid4().hex[:6]}', password='password')
+        admin_user.groups.add(admin_group)
+
+        staff_group, _ = Group.objects.get_or_create(name='Retail')
+        staff_user = User.objects.create_user(username=f'staff_{uuid.uuid4().hex[:6]}', password='password')
+        staff_user.groups.add(staff_group)
+
+        orig_inv = Invoice.objects.create(
+            invoice_number=f'INV-PC-{uuid.uuid4().hex[:8]}',
+            store=self.store,
+            customer=self.customer,
+            status='credit',
+            invoice_type='credit',
+            pending_cleared_at=timezone.now() - timedelta(days=2),
+            subtotal=Decimal('100.00'),
+            total=Decimal('100.00'),
+            paid_amount=Decimal('0.00'),
+            due_amount=Decimal('0.00'),
+            created_by=admin_user,
+        )
+        LedgerEntry.objects.create(
+            customer=self.customer,
+            invoice=orig_inv,
+            entry_type='debit',
+            amount=Decimal('100.00'),
+            description='Bulk auto-settled',
+            created_by=admin_user,
+        )
+        self.customer.credit_balance = Decimal('-100.00')
+        self.customer.save(update_fields=['credit_balance'])
+
+        bc = Barcode.objects.create(
+            product=self.product,
+            barcode=f'PCBC{uuid.uuid4().hex[:8].upper()}',
+            short_code=f'PC{uuid.uuid4().hex[:6].upper()}',
+            tag='sold',
+        )
+        orig_item = InvoiceItem.objects.create(
+            invoice=orig_inv,
+            product=self.product,
+            barcode=bc,
+            sold_barcode_value=bc.barcode,
+            quantity=Decimal('1.000'),
+            unit_price=Decimal('100.00'),
+            line_total=Decimal('100.00'),
+            purchase_price=Decimal('90.00'),
+        )
+
+        create_url = reverse('replacement-pos-create')
+
+        # 1. Staff user cannot set actual_sold_unit_price
+        self.client.force_authenticate(user=staff_user)
+        r_staff = self.client.post(
+            create_url,
+            {
+                'mode': 'instant',
+                'settlement_invoice_type': 'credit',
+                'customer': self.customer.id,
+                'lines': [{
+                    'original_invoice_item_id': orig_item.id,
+                    'return_tag': 'returned',
+                    'accepted_return_price': '120.00',
+                    'actual_sold_unit_price': '120.00',
+                }],
+            },
+            format='json',
+        )
+        self.assertEqual(r_staff.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 2. Admin user can set actual_sold_unit_price=120 and accepted_return_price=120
+        self.client.force_authenticate(user=admin_user)
+        r_ok = self.client.post(
+            create_url,
+            {
+                'mode': 'instant',
+                'settlement_invoice_type': 'credit',
+                'customer': self.customer.id,
+                'lines': [{
+                    'original_invoice_item_id': orig_item.id,
+                    'return_tag': 'returned',
+                    'accepted_return_price': '120.00',
+                    'actual_sold_unit_price': '120.00',
+                }],
+            },
+            format='json',
+        )
+        self.assertEqual(r_ok.status_code, status.HTTP_201_CREATED, r_ok.data)
+        self.assertEqual(Decimal(r_ok.data['total']), Decimal('120.00'))
+        self.assertEqual(Decimal(r_ok.data['items'][0]['original_sold_unit_price']), Decimal('100.00'))
+        self.assertEqual(Decimal(r_ok.data['items'][0]['actual_sold_unit_price']), Decimal('120.00'))
+
+        # Original invoice & ledger untouched; new credit entry reduced balance by 120 (-100 + 120 = +20)
+        orig_inv.refresh_from_db()
+        self.assertEqual(orig_inv.total, Decimal('100.00'))
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.credit_balance, Decimal('20.00'))
+
+        # Staff user fetching invoice detail should not see actual_sold_unit_price
+        self.client.force_authenticate(user=staff_user)
+        r_detail_staff = self.client.get(reverse('invoice-detail', kwargs={'pk': r_ok.data['id']}))
+        self.assertEqual(r_detail_staff.status_code, status.HTTP_200_OK)
+        self.assertIsNone(r_detail_staff.data['items'][0]['actual_sold_unit_price'])
+
+        # Profit summary uses S_real=120 -> replacement_profit=0.00
+        self.client.force_authenticate(user=admin_user)
+        today_str = timezone.localdate().isoformat()
+        r_list = self.client.get(reverse('invoice-list-create'), {
+            'date_from': today_str,
+            'date_to': today_str,
+            'store': self.store.id,
+        })
+        self.assertEqual(r_list.status_code, status.HTTP_200_OK)
+        rps = r_list.data['replacement_profit_summary']
+        self.assertEqual(Decimal(rps['original_sold_total']), Decimal('120.00'))
+        self.assertEqual(Decimal(rps['refunded_total']), Decimal('120.00'))
+        self.assertEqual(Decimal(rps['replacement_profit']), Decimal('0.00'))
+
+        # 3. Non-pending-cleared bill rejects actual_sold_unit_price
+        normal_inv = Invoice.objects.create(
+            invoice_number=f'INV-NM-{uuid.uuid4().hex[:8]}',
+            store=self.store,
+            customer=self.customer,
+            status='paid',
+            invoice_type='cash',
+            pending_cleared_at=None,
+            subtotal=Decimal('100.00'),
+            total=Decimal('100.00'),
+            paid_amount=Decimal('100.00'),
+            due_amount=Decimal('0.00'),
+            created_by=admin_user,
+        )
+        bc2 = Barcode.objects.create(
+            product=self.product,
+            barcode=f'NMBC{uuid.uuid4().hex[:8].upper()}',
+            short_code=f'NM{uuid.uuid4().hex[:6].upper()}',
+            tag='sold',
+        )
+        normal_item = InvoiceItem.objects.create(
+            invoice=normal_inv,
+            product=self.product,
+            barcode=bc2,
+            sold_barcode_value=bc2.barcode,
+            quantity=Decimal('1.000'),
+            unit_price=Decimal('100.00'),
+            line_total=Decimal('100.00'),
+        )
+        r_normal = self.client.post(
+            create_url,
+            {
+                'mode': 'instant',
+                'settlement_invoice_type': 'credit',
+                'customer': self.customer.id,
+                'lines': [{
+                    'original_invoice_item_id': normal_item.id,
+                    'return_tag': 'returned',
+                    'accepted_return_price': '120.00',
+                    'actual_sold_unit_price': '120.00',
+                }],
+            },
+            format='json',
+        )
+        self.assertEqual(r_normal.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_replacement_actual_sold_price_edge_cases(self):
+        """
+        Edge cases for pending_cleared_at + actual_sold_unit_price:
+        - Case B (R=110, returned -> ledger -110, profit +10)
+        - Case E (R=120, defective, C=90 -> profit -90, defective tag)
+        - Cap exceeded (R > max(orig, actual) -> 400; blank actual defaults to orig=100 -> 400 on R=110)
+        - Multi-qty (5 pcs @ actual=120, R=110 -> ledger -550, profit +50)
+        - Cash settlement -> 0 new ledger rows, Payment=120
+        - Invalid actual_sold_unit_price (<= 0 or non-numeric -> 400)
+        - Cart item PATCH permissions & pending_cleared_at guard
+        - Pending draft -> finalize with credit reduces ledger by R
+        """
+        from django.contrib.auth.models import Group
+        from backend.inventory.models import Stock
+
+        admin_group, _ = Group.objects.get_or_create(name='Admin')
+        admin_user = User.objects.create_user(username=f'admin_ec_{uuid.uuid4().hex[:6]}', password='password')
+        admin_user.groups.add(admin_group)
+
+        staff_group, _ = Group.objects.get_or_create(name='Retail')
+        staff_user = User.objects.create_user(username=f'staff_ec_{uuid.uuid4().hex[:6]}', password='password')
+        staff_user.groups.add(staff_group)
+
+        def make_pending_cleared_line(*, qty=Decimal('1.000'), cost=Decimal('90.00'), pending_cleared=True):
+            inv = Invoice.objects.create(
+                invoice_number=f'INV-EC-{uuid.uuid4().hex[:8]}',
+                store=self.store,
+                customer=self.customer,
+                status='credit',
+                invoice_type='credit',
+                pending_cleared_at=(timezone.now() - timedelta(days=2)) if pending_cleared else None,
+                subtotal=(Decimal('100.00') * qty).quantize(Decimal('0.01')),
+                total=(Decimal('100.00') * qty).quantize(Decimal('0.01')),
+                created_by=admin_user,
+            )
+            bc = Barcode.objects.create(
+                product=self.product,
+                barcode=f'ECBC{uuid.uuid4().hex[:8].upper()}',
+                short_code=f'EC{uuid.uuid4().hex[:6].upper()}',
+                tag='sold',
+            )
+            item = InvoiceItem.objects.create(
+                invoice=inv,
+                product=self.product,
+                barcode=bc,
+                sold_barcode_value=bc.barcode,
+                quantity=qty,
+                unit_price=Decimal('100.00'),
+                line_total=(Decimal('100.00') * qty).quantize(Decimal('0.01')),
+                purchase_price=cost,
+            )
+            return inv, bc, item
+
+        create_url = reverse('replacement-pos-create')
+        self.client.force_authenticate(user=admin_user)
+
+        # 1. Invalid actual_sold_unit_price (0, negative, non-numeric)
+        _, _, item_inv = make_pending_cleared_line()
+        for bad_val in ['0', '-50', 'abc']:
+            r_bad = self.client.post(
+                create_url,
+                {
+                    'mode': 'instant',
+                    'settlement_invoice_type': 'credit',
+                    'customer': self.customer.id,
+                    'lines': [{
+                        'original_invoice_item_id': item_inv.id,
+                        'return_tag': 'returned',
+                        'accepted_return_price': '100.00',
+                        'actual_sold_unit_price': bad_val,
+                    }],
+                },
+                format='json',
+            )
+            self.assertEqual(r_bad.status_code, status.HTTP_400_BAD_REQUEST, f'Expected 400 for {bad_val}')
+
+        # 2. Cap exceeded: accepted > actual (120.01 > 120.00) -> 400
+        r_over = self.client.post(
+            create_url,
+            {
+                'mode': 'instant',
+                'settlement_invoice_type': 'credit',
+                'customer': self.customer.id,
+                'lines': [{
+                    'original_invoice_item_id': item_inv.id,
+                    'return_tag': 'returned',
+                    'accepted_return_price': '120.01',
+                    'actual_sold_unit_price': '120.00',
+                }],
+            },
+            format='json',
+        )
+        self.assertEqual(r_over.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 3. Blank actual_sold_unit_price defaults to original (100.00), so R=110.00 -> 400
+        r_blank_over = self.client.post(
+            create_url,
+            {
+                'mode': 'instant',
+                'settlement_invoice_type': 'credit',
+                'customer': self.customer.id,
+                'lines': [{
+                    'original_invoice_item_id': item_inv.id,
+                    'return_tag': 'returned',
+                    'accepted_return_price': '110.00',
+                }],
+            },
+            format='json',
+        )
+        self.assertEqual(r_blank_over.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 4. Case B: R=110, actual=120, returned -> ledger +110, profit +10
+        self.customer.refresh_from_db()
+        start_bal = self.customer.credit_balance
+        r_case_b = self.client.post(
+            create_url,
+            {
+                'mode': 'instant',
+                'settlement_invoice_type': 'credit',
+                'customer': self.customer.id,
+                'lines': [{
+                    'original_invoice_item_id': item_inv.id,
+                    'return_tag': 'returned',
+                    'accepted_return_price': '110.00',
+                    'actual_sold_unit_price': '120.00',
+                }],
+            },
+            format='json',
+        )
+        self.assertEqual(r_case_b.status_code, status.HTTP_201_CREATED, r_case_b.data)
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.credit_balance - start_bal, Decimal('110.00'))
+
+        # 5. Case E: R=120, actual=120, cost=90, defective -> barcode defective, stock unchanged, profit -90
+        _, bc_def, item_def = make_pending_cleared_line()
+        stock_before = Stock.objects.filter(product=self.product, store=self.store).values_list('quantity', flat=True).first() or Decimal('0.000')
+        def_day = (timezone.localdate() - timedelta(days=1)).isoformat()
+        r_case_e = self.client.post(
+            create_url,
+            {
+                'mode': 'instant',
+                'settlement_invoice_type': 'credit',
+                'customer': self.customer.id,
+                'replacement_date': def_day,
+                'lines': [{
+                    'original_invoice_item_id': item_def.id,
+                    'return_tag': 'defective',
+                    'accepted_return_price': '120.00',
+                    'actual_sold_unit_price': '120.00',
+                }],
+            },
+            format='json',
+        )
+        self.assertEqual(r_case_e.status_code, status.HTTP_201_CREATED, r_case_e.data)
+        bc_def.refresh_from_db()
+        self.assertEqual(bc_def.tag, 'defective')
+        stock_after = Stock.objects.filter(product=self.product, store=self.store).values_list('quantity', flat=True).first() or Decimal('0.000')
+        self.assertEqual(stock_after, stock_before)
+        r_list_def = self.client.get(reverse('invoice-list-create'), {
+            'date_from': def_day,
+            'date_to': def_day,
+            'store': self.store.id,
+        })
+        self.assertEqual(Decimal(r_list_def.data['replacement_profit_summary']['replacement_profit']), Decimal('-90.00'))
+
+        # 6. Multi-qty (5 pcs): actual=120, R=110 -> ledger +550, profit +50
+        _, _, item_mq = make_pending_cleared_line(qty=Decimal('5.000'))
+        self.customer.refresh_from_db()
+        bal_before_mq = self.customer.credit_balance
+        mq_day = (timezone.localdate() - timedelta(days=2)).isoformat()
+        r_mq = self.client.post(
+            create_url,
+            {
+                'mode': 'instant',
+                'settlement_invoice_type': 'credit',
+                'customer': self.customer.id,
+                'replacement_date': mq_day,
+                'lines': [{
+                    'original_invoice_item_id': item_mq.id,
+                    'return_tag': 'returned',
+                    'accepted_return_price': '110.00',
+                    'actual_sold_unit_price': '120.00',
+                }],
+            },
+            format='json',
+        )
+        self.assertEqual(r_mq.status_code, status.HTTP_201_CREATED, r_mq.data)
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.credit_balance - bal_before_mq, Decimal('550.00'))
+        r_list_mq = self.client.get(reverse('invoice-list-create'), {
+            'date_from': mq_day,
+            'date_to': mq_day,
+            'store': self.store.id,
+        })
+        self.assertEqual(Decimal(r_list_mq.data['replacement_profit_summary']['replacement_profit']), Decimal('50.00'))
+
+        # 7. Cash settlement -> 0 new ledger entries, Payment=120
+        _, _, item_cash = make_pending_cleared_line()
+        ledger_cnt_before = LedgerEntry.objects.filter(customer=self.customer).count()
+        r_cash = self.client.post(
+            create_url,
+            {
+                'mode': 'instant',
+                'settlement_invoice_type': 'cash',
+                'customer': self.customer.id,
+                'lines': [{
+                    'original_invoice_item_id': item_cash.id,
+                    'return_tag': 'returned',
+                    'accepted_return_price': '120.00',
+                    'actual_sold_unit_price': '120.00',
+                }],
+            },
+            format='json',
+        )
+        self.assertEqual(r_cash.status_code, status.HTTP_201_CREATED, r_cash.data)
+        self.assertEqual(LedgerEntry.objects.filter(customer=self.customer).count(), ledger_cnt_before)
+        self.assertTrue(Payment.objects.filter(invoice_id=r_cash.data['id'], payment_method='cash', amount=Decimal('120.00')).exists())
+
+        # 8. Pending draft -> finalize with credit reduces ledger by 120
+        _, _, item_pend = make_pending_cleared_line()
+        self.customer.refresh_from_db()
+        bal_before_pend = self.customer.credit_balance
+        r_draft = self.client.post(
+            create_url,
+            {
+                'mode': 'pending',
+                'customer': self.customer.id,
+                'lines': [{
+                    'original_invoice_item_id': item_pend.id,
+                    'return_tag': 'returned',
+                    'accepted_return_price': '120.00',
+                    'actual_sold_unit_price': '120.00',
+                }],
+            },
+            format='json',
+        )
+        self.assertEqual(r_draft.status_code, status.HTTP_201_CREATED, r_draft.data)
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.credit_balance, bal_before_pend)
+        r_fin = self.client.post(
+            reverse('replacement-pos-finalize', kwargs={'pk': r_draft.data['id']}),
+            {'settlement_invoice_type': 'credit'},
+            format='json',
+        )
+        self.assertEqual(r_fin.status_code, status.HTTP_200_OK, r_fin.data)
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.credit_balance - bal_before_pend, Decimal('120.00'))
+
+        # 9. Cart item PATCH permissions & non-pending-cleared guard
+        cart_resp = self.client.post(reverse('replacement-pos-carts'), {'mode': 'instant'}, format='json')
+        self.assertEqual(cart_resp.status_code, status.HTTP_201_CREATED)
+        cart_id = cart_resp.data['id']
+        _, _, item_cart_pc = make_pending_cleared_line()
+        add_resp = self.client.post(
+            reverse('replacement-pos-cart-add-item', kwargs={'cart_id': cart_id}),
+            {'original_invoice_item_id': item_cart_pc.id},
+            format='json',
+        )
+        self.assertEqual(add_resp.status_code, status.HTTP_201_CREATED)
+        rci_id = add_resp.data['items'][0]['id']
+
+        patch_ok = self.client.patch(
+            reverse('replacement-pos-cart-item-detail', kwargs={'cart_id': cart_id, 'item_id': rci_id}),
+            {'actual_sold_unit_price': '120.00'},
+            format='json',
+        )
+        self.assertEqual(patch_ok.status_code, status.HTTP_200_OK)
+        self.assertEqual(patch_ok.data['items'][0]['actual_sold_unit_price'], '120.00')
+
+        # Non-pending-cleared item in cart rejects actual_sold_unit_price PATCH
+        _, _, item_cart_nm = make_pending_cleared_line(pending_cleared=False)
+        add_nm = self.client.post(
+            reverse('replacement-pos-cart-add-item', kwargs={'cart_id': cart_id}),
+            {'original_invoice_item_id': item_cart_nm.id},
+            format='json',
+        )
+        self.assertEqual(add_nm.status_code, status.HTTP_201_CREATED)
+        rci_nm_id = add_nm.data['items'][1]['id']
+        patch_nm = self.client.patch(
+            reverse('replacement-pos-cart-item-detail', kwargs={'cart_id': cart_id, 'item_id': rci_nm_id}),
+            {'actual_sold_unit_price': '120.00'},
+            format='json',
+        )
+        self.assertEqual(patch_nm.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Staff user cannot PATCH actual_sold_unit_price on their own cart
+        staff_cust = Customer.objects.create(name=f'StaffCust{uuid.uuid4().hex[:6]}', phone=f'9{uuid.uuid4().int % 900000000 + 100000000}')
+        staff_inv = Invoice.objects.create(
+            invoice_number=f'INV-EC-ST-{uuid.uuid4().hex[:8]}',
+            store=self.store,
+            customer=staff_cust,
+            status='credit',
+            invoice_type='credit',
+            pending_cleared_at=timezone.now() - timedelta(days=2),
+            subtotal=Decimal('100.00'),
+            total=Decimal('100.00'),
+            created_by=admin_user,
+        )
+        staff_bc = Barcode.objects.create(
+            product=self.product,
+            barcode=f'STBC{uuid.uuid4().hex[:8].upper()}',
+            short_code=f'ST{uuid.uuid4().hex[:6].upper()}',
+            tag='sold',
+        )
+        item_staff_pc = InvoiceItem.objects.create(
+            invoice=staff_inv,
+            product=self.product,
+            barcode=staff_bc,
+            sold_barcode_value=staff_bc.barcode,
+            quantity=Decimal('1.000'),
+            unit_price=Decimal('100.00'),
+            line_total=Decimal('100.00'),
+            purchase_price=Decimal('90.00'),
+        )
+        self.client.force_authenticate(user=staff_user)
+        staff_cart = self.client.post(reverse('replacement-pos-carts'), {'mode': 'instant'}, format='json').data
+        staff_add_resp = self.client.post(
+            reverse('replacement-pos-cart-add-item', kwargs={'cart_id': staff_cart['id']}),
+            {'original_invoice_item_id': item_staff_pc.id},
+            format='json',
+        )
+        self.assertEqual(staff_add_resp.status_code, status.HTTP_201_CREATED, staff_add_resp.data)
+        staff_rci_id = staff_add_resp.data['items'][0]['id']
+        patch_staff = self.client.patch(
+            reverse('replacement-pos-cart-item-detail', kwargs={'cart_id': staff_cart['id'], 'item_id': staff_rci_id}),
+            {'actual_sold_unit_price': '120.00'},
+            format='json',
+        )
+        self.assertEqual(patch_staff.status_code, status.HTTP_403_FORBIDDEN)

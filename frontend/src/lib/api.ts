@@ -340,7 +340,7 @@ export const posApi = {
       updateCartItem: (
         cartId: number,
         itemId: number,
-        data: { return_tag?: string | null; accepted_return_price?: string }
+        data: { return_tag?: string | null; accepted_return_price?: string; actual_sold_unit_price?: string }
       ) => api.patch(`/pos/replacement-pos/carts/${cartId}/items/${itemId}/`, data),
       deleteCartItem: (cartId: number, itemId: number) =>
         api.delete(`/pos/replacement-pos/carts/${cartId}/items/${itemId}/`),

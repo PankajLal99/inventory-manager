@@ -746,8 +746,27 @@ def pos_invoice_auto_dispatch_view(request, invoice_id: int):
     if not cfg.is_enabled:
         return Response({'invoice_id': invoice.id, 'dispatched_count': 0, 'skipped': 'waba_disabled'})
 
+    is_pending = str(invoice.invoice_type or '').lower() == 'pending'
+    is_replacement = bool(getattr(invoice, 'is_replacement_return', False))
+    store_name = invoice.store.name if getattr(invoice, 'store', None) else ''
+    is_repair = (hasattr(invoice, 'repair') and invoice.repair is not None) or (
+        str(store_name or '').strip().lower() == 'repair'
+    )
+    is_credit = (
+        str(invoice.invoice_type or '').lower() == 'credit'
+        or str(invoice.status or '').lower() == 'credit'
+    )
+    if is_pending and not is_repair:
+        target_event = WABADispatchLog.EVENT_POS_PENDING
+    elif is_credit or is_replacement:
+        target_event = WABADispatchLog.EVENT_POS_INVOICE
+    else:
+        target_event = None
+
     # Prevent duplicate sends from multi-refresh, multiple open tabs, or rapid double-clicks.
-    if not dry_run:
+    # Scope deduplication to target_event so a previously sent pending image does not block
+    # sending the credit invoice image when the pending invoice is completed as credit.
+    if not dry_run and target_event:
         from datetime import timedelta
         from django.core.cache import cache
         from .services import sync_intraflow_delivery_statuses
@@ -755,19 +774,23 @@ def pos_invoice_auto_dispatch_view(request, invoice_id: int):
         # Always refresh real sent/failed status from IntraFlow before retrying.
         sync_intraflow_delivery_statuses(max_age_seconds=0)
 
-        existing_logs = list(
-            WABADispatchLog.objects.filter(
-                event_type__in=[WABADispatchLog.EVENT_POS_INVOICE, WABADispatchLog.EVENT_POS_PENDING],
-                dedupe_key__startswith=f'posinv:{invoice.id}:',
-            )
-            .order_by('-created_at')
-            .values('status', 'created_at')
-        )
-        if not existing_logs:
+        if target_event == WABADispatchLog.EVENT_POS_PENDING:
             existing_logs = list(
                 WABADispatchLog.objects.filter(
                     event_type=WABADispatchLog.EVENT_POS_PENDING,
-                    dedupe_key__startswith=f'pospending:{invoice.id}:',
+                )
+                .filter(
+                    Q(dedupe_key__startswith=f'pospending:{invoice.id}:')
+                    | Q(dedupe_key__startswith=f'posinv:{invoice.id}:')
+                )
+                .order_by('-created_at')
+                .values('status', 'created_at')
+            )
+        else:
+            existing_logs = list(
+                WABADispatchLog.objects.filter(
+                    event_type=WABADispatchLog.EVENT_POS_INVOICE,
+                    dedupe_key__startswith=f'posinv:{invoice.id}:',
                 )
                 .order_by('-created_at')
                 .values('status', 'created_at')
@@ -785,7 +808,7 @@ def pos_invoice_auto_dispatch_view(request, invoice_id: int):
             if existing_logs and existing_logs[0].get('created_at'):
                 if (timezone.now() - existing_logs[0]['created_at']) < timedelta(minutes=15):
                     return Response({'invoice_id': invoice.id, 'dispatched_count': 0, 'skipped': 'auto_retry_cooldown'})
-            if not cache.add(f'waba:auto_retry:lock:{invoice.id}', 1, timeout=180):
+            if not cache.add(f'waba:auto_retry:lock:{target_event}:{invoice.id}', 1, timeout=180):
                 return Response({'invoice_id': invoice.id, 'dispatched_count': 0, 'skipped': 'auto_retry_in_flight'})
             # Global burst guard: at most 1 auto-retry per 60s across all invoices & tabs.
             if not cache.add('waba:auto_retry:global_lock', invoice.id, timeout=60):
@@ -794,7 +817,7 @@ def pos_invoice_auto_dispatch_view(request, invoice_id: int):
             if existing_logs and existing_logs[0].get('created_at'):
                 if (timezone.now() - existing_logs[0]['created_at']) < timedelta(seconds=30):
                     return Response({'invoice_id': invoice.id, 'dispatched_count': 0, 'skipped': 'manual_retry_cooldown'})
-            if not cache.add(f'waba:dispatch:lock:{invoice.id}', 1, timeout=60):
+            if not cache.add(f'waba:dispatch:lock:{target_event}:{invoice.id}', 1, timeout=60):
                 return Response({'invoice_id': invoice.id, 'dispatched_count': 0, 'skipped': 'dispatch_in_flight'})
     rules = cfg.rules or {}
     allowed_pending_users = {
@@ -804,12 +827,6 @@ def pos_invoice_auto_dispatch_view(request, invoice_id: int):
     pending_wholesale_only = bool(rules.get('pending_wholesale_only', True))
     replacement_enabled = bool(rules.get('replacement_pos_enabled', True))
 
-    is_pending = str(invoice.invoice_type or '').lower() == 'pending'
-    is_replacement = bool(getattr(invoice, 'is_replacement_return', False))
-    store_name = invoice.store.name if getattr(invoice, 'store', None) else ''
-    is_repair = (hasattr(invoice, 'repair') and invoice.repair is not None) or (
-        str(store_name or '').strip().lower() == 'repair'
-    )
     creator_username = (invoice.created_by.username or '').strip().lower() if invoice.created_by else ''
     is_wholesale_pending_user = (not pending_wholesale_only) or (creator_username in allowed_pending_users)
 
@@ -827,7 +844,7 @@ def pos_invoice_auto_dispatch_view(request, invoice_id: int):
     elif is_pending and not is_repair:
         pages = render_pos_invoice_pngs(invoice, quantity_only=True)
         logs = dispatch_pos_pending_images(invoice, pages=pages, dry_run=dry_run, force=force)
-    elif str(invoice.invoice_type or '').lower() == 'credit' or str(invoice.status or '').lower() == 'credit' or is_replacement:
+    elif is_credit or is_replacement:
         pages = render_pos_invoice_pngs(invoice, quantity_only=False)
         logs = dispatch_pos_invoice_images(invoice, pages=pages, include_caption=False, dry_run=dry_run, force=force)
     else:

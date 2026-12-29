@@ -389,7 +389,22 @@ class InvoiceItemSerializer(serializers.ModelSerializer):
     original_sold_date = serializers.DateTimeField(
         source='original_invoice.created_at', read_only=True, allow_null=True
     )
+    actual_sold_unit_price = serializers.SerializerMethodField()
+    original_is_pending_cleared = serializers.SerializerMethodField()
     product_purchase_date = serializers.SerializerMethodField()
+
+    def get_original_is_pending_cleared(self, obj):
+        return bool(obj.original_invoice and obj.original_invoice.pending_cleared_at is not None)
+
+    def get_actual_sold_unit_price(self, obj):
+        request = self.context.get('request')
+        if not request or not getattr(request, 'user', None):
+            return None
+        from .replacement_pos import _is_owner_or_admin
+
+        if not _is_owner_or_admin(request.user):
+            return None
+        return str(obj.actual_sold_unit_price) if obj.actual_sold_unit_price is not None else None
 
     def get_product_purchase_date(self, obj):
         bc = obj.barcode or (obj.original_invoice_item.barcode if obj.original_invoice_item else None)
@@ -417,8 +432,8 @@ class InvoiceItemSerializer(serializers.ModelSerializer):
             'tax_amount', 'line_total', 'scanned_at', 'sold_line_credit', 'replaced_quantity', 'replaced_at',
             'replaced_by', 'available_quantity', 'original_invoice', 'original_invoice_item',
             'product_purchase_date', 'original_sold_date', 'original_purchase_date',
-            'replacement_return_tag', 'accepted_return_price', 'original_sold_unit_price', 'original_sold_line_total',
-            'original_invoice_number', 'original_customer_name',
+            'replacement_return_tag', 'accepted_return_price', 'original_sold_unit_price', 'actual_sold_unit_price',
+            'original_is_pending_cleared', 'original_sold_line_total', 'original_invoice_number', 'original_customer_name',
         ]
 
 

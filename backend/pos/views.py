@@ -209,6 +209,15 @@ def _compute_replacement_profit_summary(
         Value(Decimal('0.00')),
         output_field=money_field,
     )
+    real_sold_expr = Case(
+        When(
+            actual_sold_unit_price__isnull=False,
+            actual_sold_unit_price__gt=Decimal('0.00'),
+            then=ExpressionWrapper(F('quantity') * F('actual_sold_unit_price'), output_field=money_field),
+        ),
+        default=original_sold_expr,
+        output_field=money_field,
+    )
     refunded_expr = Coalesce(
         F('line_total'),
         Value(Decimal('0.00')),
@@ -230,18 +239,28 @@ def _compute_replacement_profit_summary(
         ),
         output_field=money_field,
     )
+    defective_cost_loss_expr = Case(
+        When(
+            replacement_return_tag='defective',
+            then=ExpressionWrapper(F('quantity') * purchase_rate_expr, output_field=money_field),
+        ),
+        default=Value(Decimal('0.00')),
+        output_field=money_field,
+    )
 
     agg = items_qs.aggregate(
-        original_sold_total=Sum(original_sold_expr, output_field=money_field),
+        original_sold_total=Sum(real_sold_expr, output_field=money_field),
         refunded_total=Sum(refunded_expr, output_field=money_field),
         cost_recovered_total=Sum(cost_recovered_expr, output_field=money_field),
+        defective_cost_loss_total=Sum(defective_cost_loss_expr, output_field=money_field),
         items_count=Count('id'),
     )
     original_sold_total = agg.get('original_sold_total') or Decimal('0.00')
     refunded_total = agg.get('refunded_total') or Decimal('0.00')
     cost_recovered_total = agg.get('cost_recovered_total') or Decimal('0.00')
+    defective_cost_loss_total = agg.get('defective_cost_loss_total') or Decimal('0.00')
     items_count = agg.get('items_count') or 0
-    replacement_profit = original_sold_total - refunded_total
+    replacement_profit = original_sold_total - defective_cost_loss_total - refunded_total
     standalone_refunded_total = refunded_total
     standalone_cost_recovered_total = cost_recovered_total
     replacement_margin_impact = standalone_cost_recovered_total - standalone_refunded_total
@@ -253,10 +272,15 @@ def _compute_replacement_profit_summary(
     elif visible_invoice_ids:
         non_overlapping_qs = items_qs.exclude(original_invoice_id__in=visible_invoice_ids)
         non_ov_agg = non_overlapping_qs.aggregate(
-            orig=Sum(original_sold_expr, output_field=money_field),
+            orig=Sum(real_sold_expr, output_field=money_field),
+            def_loss=Sum(defective_cost_loss_expr, output_field=money_field),
             ref=Sum(refunded_expr, output_field=money_field),
         )
-        non_overlapping_profit = (non_ov_agg.get('orig') or Decimal('0.00')) - (non_ov_agg.get('ref') or Decimal('0.00'))
+        non_overlapping_profit = (
+            (non_ov_agg.get('orig') or Decimal('0.00'))
+            - (non_ov_agg.get('def_loss') or Decimal('0.00'))
+            - (non_ov_agg.get('ref') or Decimal('0.00'))
+        )
     else:
         non_overlapping_profit = replacement_profit
 
@@ -3460,185 +3484,92 @@ def apply_pos_trade_in_line(request, *, invoice_item_id, return_tag, store_id, s
     else:
         refund_amount = Decimal('0.00')
 
-    if return_tag == 'defective':
-        if return_qty >= invoice_item.quantity:
-            invoice_item.delete()
-        else:
-            invoice_item.quantity -= return_qty
-            invoice_item.line_total = (
-                invoice_item.quantity * (invoice_item.manual_unit_price or invoice_item.unit_price)
-                - invoice_item.discount_amount
-                + invoice_item.tax_amount
+    is_defective = return_tag == 'defective'
+    refund_payment_amount = (
+        min(refund_amount, invoice.paid_amount)
+        if invoice.paid_amount > Decimal('0.00') and refund_amount > Decimal('0.00')
+        else Decimal('0.00')
+    )
+
+    if refund_payment_amount > Decimal('0.00'):
+        last_payment = invoice.payments.order_by('-created_at').first()
+        refund_payment_method = last_payment.payment_method if last_payment else 'cash'
+        refund_reference = (
+            f'REFUND-DEFECTIVE-{invoice.invoice_number}'
+            if is_defective
+            else f'REFUND-{invoice.invoice_number}'
+        )
+        refund_notes = (
+            f'Refund for defective items (POS trade-in, Qty: {return_qty}). '
+            f'Original payment method: {refund_payment_method}'
+            if is_defective
+            else f'Refund for returned items (POS trade-in, Qty: {return_qty}). '
+            f'Original payment method: {refund_payment_method}'
+        )
+        refund_payment = Payment.objects.create(
+            invoice=invoice,
+            payment_method='refund',
+            amount=-refund_payment_amount,
+            reference=refund_reference,
+            notes=refund_notes,
+            created_by=request.user,
+        )
+        if not is_defective and invoice.customer:
+            refund_entry = LedgerEntry.objects.create(
+                customer=invoice.customer,
+                invoice=invoice,
+                entry_type='credit',
+                amount=refund_payment_amount,
+                description=(
+                    f'Refund for returned items from Invoice {invoice.invoice_number} '
+                    f'(POS trade-in, Qty: {return_qty})'
+                ),
+                created_by=request.user,
+                created_at=timezone.now(),
             )
-            invoice_item.save()
-        update_invoice_totals(invoice)
-        invoice.refresh_from_db()
+            create_internal_ledger_entry_if_mtshop(
+                invoice.customer,
+                'credit',
+                refund_payment_amount,
+                f'Refund for returned items from Invoice {invoice.invoice_number} (POS trade-in)',
+                request.user,
+                timezone.now(),
+                source_ledger_entry_id=refund_entry.id,
+            )
+            invoice.customer.credit_balance += refund_payment_amount
+            invoice.customer.save(update_fields=['credit_balance'])
 
-        if invoice.paid_amount > invoice.total:
-            excess_payment = invoice.paid_amount - invoice.total
-            invoice.paid_amount = invoice.total
-            invoice.due_amount = Decimal('0.00')
-            if excess_payment > 0:
-                last_payment = invoice.payments.order_by('-created_at').first()
-                refund_payment_method = last_payment.payment_method if last_payment else 'cash'
-                refund_payment = Payment.objects.create(
-                    invoice=invoice,
-                    payment_method='refund',
-                    amount=-excess_payment,
-                    reference=f'REFUND-DEFECTIVE-{invoice.invoice_number}',
-                    notes=(
-                        f'Refund for defective items (POS trade-in, Qty: {return_qty}). '
-                        f'Original payment method: {refund_payment_method}'
-                    ),
-                    created_by=request.user,
-                )
-                create_audit_log(
-                    request=request,
-                    action='payment_refund',
-                    model_name='Payment',
-                    object_id=str(refund_payment.id),
-                    object_name=f"Refund Payment for Defective Items - Invoice {invoice.invoice_number}",
-                    object_reference=invoice.invoice_number,
-                    barcode=None,
-                    changes={
-                        'payment_id': refund_payment.id,
-                        'invoice_id': invoice.id,
-                        'invoice_number': invoice.invoice_number,
-                        'refund_amount': str(excess_payment),
-                        'payment_method': refund_payment_method,
-                        'defective_quantity': str(return_qty),
-                        'context': 'pos_trade_in',
-                    },
-                )
+        audit_changes = {
+            'payment_id': refund_payment.id,
+            'invoice_id': invoice.id,
+            'invoice_number': invoice.invoice_number,
+            'refund_amount': str(refund_payment_amount),
+            'payment_method': refund_payment_method,
+            'context': 'pos_trade_in',
+        }
+        if is_defective:
+            audit_changes['defective_quantity'] = str(return_qty)
+            audit_object_name = f"Refund Payment for Defective Items - Invoice {invoice.invoice_number}"
         else:
-            invoice.due_amount = invoice.total - invoice.paid_amount
-
-        if invoice.due_amount <= Decimal('0.00'):
-            invoice.status = 'paid'
-        elif invoice.paid_amount > Decimal('0.00'):
-            invoice.status = 'partial'
-        elif invoice.status == 'credit' or invoice.invoice_type == 'credit':
-            invoice.status = 'credit'
-        else:
-            invoice.status = 'draft'
-        invoice.save()
-
-        if tag_barcode:
-            tag_barcode.tag = return_tag
-            tag_barcode.save(update_fields=['tag'])
-            invalidate_barcode_cache(tag_barcode)
-
+            audit_changes['return_quantity'] = str(return_qty)
+            audit_object_name = f"Refund Payment for Invoice {invoice.invoice_number}"
         create_audit_log(
             request=request,
-            action='replacement_defective',
-            model_name='InvoiceItem',
-            object_id='deleted',
-            object_name=f"{product.name} (defective, POS trade-in)",
+            action='payment_refund',
+            model_name='Payment',
+            object_id=str(refund_payment.id),
+            object_name=audit_object_name,
             object_reference=invoice.invoice_number,
-            barcode=tag_barcode.barcode if tag_barcode else None,
-            changes={
-                'invoice_id': invoice.id,
-                'invoice_number': invoice.invoice_number,
-                'product_id': product.id,
-                'barcode': tag_barcode.barcode if tag_barcode else None,
-                'defective_quantity': str(return_qty),
-                'context': 'pos_trade_in',
-            },
+            barcode=None,
+            changes=audit_changes,
         )
-    else:
-        item_deleted = False
-        if return_qty >= invoice_item.quantity:
-            invoice_item.delete()
-            item_deleted = True
-        else:
-            invoice_item.quantity -= return_qty
-            invoice_item.line_total = (
-                invoice_item.quantity * (invoice_item.manual_unit_price or invoice_item.unit_price)
-                - invoice_item.discount_amount
-                + invoice_item.tax_amount
-            )
-            invoice_item.save()
-        update_invoice_totals(invoice)
-        invoice.refresh_from_db()
 
-        if invoice.paid_amount > invoice.total:
-            excess_payment = invoice.paid_amount - invoice.total
-            invoice.paid_amount = invoice.total
-            invoice.due_amount = Decimal('0.00')
-            if excess_payment > 0:
-                last_payment = invoice.payments.order_by('-created_at').first()
-                refund_payment_method = last_payment.payment_method if last_payment else 'cash'
-                refund_payment = Payment.objects.create(
-                    invoice=invoice,
-                    payment_method='refund',
-                    amount=-excess_payment,
-                    reference=f'REFUND-{invoice.invoice_number}',
-                    notes=(
-                        f'Refund for returned items (POS trade-in, Qty: {return_qty}). '
-                        f'Original payment method: {refund_payment_method}'
-                    ),
-                    created_by=request.user,
-                )
-                if invoice.customer:
-                    refund_entry = LedgerEntry.objects.create(
-                        customer=invoice.customer,
-                        invoice=invoice,
-                        entry_type='credit',
-                        amount=excess_payment,
-                        description=(
-                            f'Refund for returned items from Invoice {invoice.invoice_number} '
-                            f'(POS trade-in, Qty: {return_qty})'
-                        ),
-                        created_by=request.user,
-                        created_at=timezone.now(),
-                    )
-                    create_internal_ledger_entry_if_mtshop(
-                        invoice.customer,
-                        'credit',
-                        excess_payment,
-                        f'Refund for returned items from Invoice {invoice.invoice_number} (POS trade-in)',
-                        request.user,
-                        timezone.now(),
-                        source_ledger_entry_id=refund_entry.id,
-                    )
-                    invoice.customer.credit_balance += excess_payment
-                    invoice.customer.save(update_fields=['credit_balance'])
-                create_audit_log(
-                    request=request,
-                    action='payment_refund',
-                    model_name='Payment',
-                    object_id=str(refund_payment.id),
-                    object_name=f"Refund Payment for Invoice {invoice.invoice_number}",
-                    object_reference=invoice.invoice_number,
-                    barcode=None,
-                    changes={
-                        'payment_id': refund_payment.id,
-                        'invoice_id': invoice.id,
-                        'invoice_number': invoice.invoice_number,
-                        'refund_amount': str(excess_payment),
-                        'payment_method': refund_payment_method,
-                        'return_quantity': str(return_qty),
-                        'context': 'pos_trade_in',
-                    },
-                )
-        else:
-            invoice.due_amount = invoice.total - invoice.paid_amount
-
-        if invoice.due_amount <= Decimal('0.00'):
-            invoice.status = 'paid'
-        elif invoice.paid_amount > Decimal('0.00'):
-            invoice.status = 'partial'
-        elif invoice.status == 'credit' or invoice.invoice_type == 'credit':
-            invoice.status = 'credit'
-        else:
-            invoice.status = 'draft'
-        invoice.save()
-
-        if tag_barcode:
-            old_tag = tag_barcode.tag
-            tag_barcode.tag = return_tag
-            tag_barcode.save(update_fields=['tag'])
-            invalidate_barcode_cache(tag_barcode)
+    if tag_barcode:
+        old_tag = tag_barcode.tag
+        tag_barcode.tag = return_tag
+        tag_barcode.save(update_fields=['tag'])
+        invalidate_barcode_cache(tag_barcode)
+        if not is_defective:
             create_audit_log(
                 request=request,
                 action='barcode_tag_change',
@@ -3653,6 +3584,25 @@ def apply_pos_trade_in_line(request, *, invoice_item_id, return_tag, store_id, s
                 },
             )
 
+    if is_defective:
+        create_audit_log(
+            request=request,
+            action='replacement_defective',
+            model_name='InvoiceItem',
+            object_id=str(invoice_item_id),
+            object_name=f"{product.name} (defective, POS trade-in)",
+            object_reference=invoice.invoice_number,
+            barcode=tag_barcode.barcode if tag_barcode else None,
+            changes={
+                'invoice_id': invoice.id,
+                'invoice_number': invoice.invoice_number,
+                'product_id': product.id,
+                'barcode': tag_barcode.barcode if tag_barcode else None,
+                'defective_quantity': str(return_qty),
+                'context': 'pos_trade_in',
+            },
+        )
+    else:
         if product.track_inventory:
             try:
                 store = Store.objects.get(pk=store_id) if store_id else invoice.store
@@ -3672,7 +3622,7 @@ def apply_pos_trade_in_line(request, *, invoice_item_id, return_tag, store_id, s
             request=request,
             action='replacement_return',
             model_name='InvoiceItem',
-            object_id=str(invoice_item_id) if not item_deleted else 'deleted',
+            object_id=str(invoice_item_id),
             object_name=f"{product.name} (POS trade-in return)",
             object_reference=invoice.invoice_number,
             barcode=tag_barcode.barcode if tag_barcode else None,
@@ -4601,7 +4551,7 @@ def invoice_detail(request, pk):
     invoice = get_object_or_404(Invoice.objects.prefetch_related('tags'), pk=pk)
     
     if request.method == 'GET':
-        serializer = InvoiceSerializer(invoice, context={'include_replacement_context': True})
+        serializer = InvoiceSerializer(invoice, context={'include_replacement_context': True, 'request': request})
         return Response(serializer.data)
     elif request.method == 'PUT':
         # Only allow editing draft invoices (pending type)

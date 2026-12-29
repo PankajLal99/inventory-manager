@@ -38,6 +38,20 @@ ELIGIBLE_ORIGINAL_INV_STATUSES = frozenset({'paid', 'partial', 'credit'})
 AMBI_MATCH_CAP = 25
 
 
+def _is_owner_or_admin(user) -> bool:
+    """Owner / Admin check (Admin group, or superuser/staff without other app groups)."""
+    if not user or not getattr(user, 'is_authenticated', False):
+        return False
+    user_group_names = list(user.groups.values_list('name', flat=True))
+    if 'Admin' in user_group_names:
+        return True
+    application_groups = ['Admin', 'Retail', 'RetailAdmin', 'Wholesale', 'WholesaleAdmin', 'Repair', 'RepairAdmin']
+    has_application_group = any(g in user_group_names for g in application_groups)
+    if not has_application_group and (getattr(user, 'is_superuser', False) or getattr(user, 'is_staff', False)):
+        return True
+    return False
+
+
 def _norm_scan(value):
     if value is None:
         return ''
@@ -93,6 +107,7 @@ def _serialize_lookup_line(inv_item):
         'sold_unit_price': str(eff.quantize(Decimal('0.01'))),
         'quantity': str(inv_item.quantity),
         'barcode_tag': barcode_obj.tag if barcode_obj else None,
+        'is_pending_cleared': bool(invoice.pending_cleared_at is not None),
     }
 
 
@@ -466,12 +481,24 @@ def _replacement_pos_create_body(request):
         if acc_dec <= Decimal('0'):
             raise ValueError('accepted_return_price must be greater than zero.')
 
+        actual_raw = row.get('actual_sold_unit_price')
+        actual_dec = None
+        if actual_raw not in (None, ''):
+            actual_dec = _parse_decimal(actual_raw, 'actual_sold_unit_price')
+            if actual_dec <= Decimal('0'):
+                raise ValueError('actual_sold_unit_price must be greater than zero.')
+
         if oid_int in seen_ids:
             raise ValueError('Duplicate original_invoice_item_id in request.')
         seen_ids.add(oid_int)
 
         parsed_lines.append(
-            {'original_invoice_item_id': oid_int, 'return_tag': tag, 'accepted_return_price': acc_dec}
+            {
+                'original_invoice_item_id': oid_int,
+                'return_tag': tag,
+                'accepted_return_price': acc_dec,
+                'actual_sold_unit_price': actual_dec,
+            }
         )
         line_ids_requested.append(oid_int)
 
@@ -612,20 +639,35 @@ def _replacement_pos_create_body(request):
             cash_amt_req = request.data.get('cash_amount')
             upi_amt_req = request.data.get('upi_amount')
 
+    is_owner_admin = _is_owner_or_admin(request.user)
+
     for pd in parsed_lines:
         oid = pd['original_invoice_item_id']
         orig = by_pk[oid]
         qty = orig.quantity
 
+        orig_pending_cleared = bool(orig.invoice and orig.invoice.pending_cleared_at is not None)
         ceil_u = effective_sold_unit_price(orig)
         ceil_u_q = ceil_u.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+        actual_raw = pd.get('actual_sold_unit_price')
+        if actual_raw is not None:
+            if not is_owner_admin:
+                raise ValueError('Only Owner/Admin can enter actual_sold_unit_price.')
+            if not orig_pending_cleared:
+                raise ValueError('Actual sold price override is only allowed on pending-cleared bills.')
+            actual_q = actual_raw.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        else:
+            actual_q = ceil_u_q if orig_pending_cleared else None
+
+        max_allowed = max(ceil_u_q, actual_q) if (orig_pending_cleared and actual_q is not None) else ceil_u_q
 
         accepted = pd['accepted_return_price']
         accepted_q = accepted.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
 
-        if accepted_q > ceil_u_q:
+        if accepted_q > max_allowed:
             raise ValueError(
-                'Accepted price cannot exceed original sold unit price for each line.'
+                'Accepted price cannot exceed original/actual sold unit price for each line.'
             )
 
         tag = pd['return_tag']
@@ -663,6 +705,7 @@ def _replacement_pos_create_body(request):
             replacement_return_tag=tag,
             accepted_return_price=accepted_q,
             original_sold_unit_price=ceil_u_q,
+            actual_sold_unit_price=actual_q,
             original_sold_line_total=orig.line_total,
             original_invoice_number=(orig.invoice.invoice_number if orig.invoice else ''),
             original_customer_name=cust_name_snap[:200],
@@ -727,7 +770,7 @@ def _replacement_pos_create_body(request):
     )
 
     invoice.refresh_from_db()
-    return Response(InvoiceSerializer(invoice).data, status=status.HTTP_201_CREATED)
+    return Response(InvoiceSerializer(invoice, context={'request': request}).data, status=status.HTTP_201_CREATED)
 
 
 @api_view(['POST'])
@@ -748,7 +791,7 @@ def replacement_pos_finalize(request, pk):
     # Idempotent finalize: if already finalized, return success payload instead of error.
     if invoice.status != 'draft':
         invoice.refresh_from_db()
-        data = InvoiceSerializer(invoice).data
+        data = InvoiceSerializer(invoice, context={'request': request}).data
         data['already_finalized'] = True
         data['message'] = f'Invoice already finalized as {invoice.status}.'
         return Response(data, status=status.HTTP_200_OK)
@@ -786,7 +829,7 @@ def replacement_pos_finalize(request, pk):
         return Response({'error': str(e), 'message': str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
     invoice.refresh_from_db()
-    return Response(InvoiceSerializer(invoice).data, status=status.HTTP_200_OK)
+    return Response(InvoiceSerializer(invoice, context={'request': request}).data, status=status.HTTP_200_OK)
 
 
 def rollback_replacement_invoice_on_delete(invoice, request, *, restore_stock: bool = True):
@@ -941,7 +984,8 @@ def _release_replacement_cart_item_barcode(item, request, context='replacement_c
         )
 
 
-def _serialize_replacement_cart(cart):
+def _serialize_replacement_cart(cart, *, user=None):
+    is_owner_admin = _is_owner_or_admin(user)
     items_out = []
     qs = (
         cart.items.select_related(
@@ -962,6 +1006,11 @@ def _serialize_replacement_cart(cart):
             'lookup_input': item.lookup_input or '',
             'return_tag': item.return_tag if item.return_tag in RETURN_TAGS else None,
             'accepted_return_price': item.accepted_return_price or '',
+            'actual_sold_unit_price': (
+                (item.actual_sold_unit_price or '')
+                if (is_owner_admin and line_data.get('is_pending_cleared'))
+                else ''
+            ),
             'sort_order': item.sort_order,
         })
         items_out.append(line_data)
@@ -1004,7 +1053,7 @@ def replacement_pos_carts(request):
             .select_related('customer', 'created_by')
             .order_by('created_at', 'id')
         )
-        return Response([_serialize_replacement_cart(c) for c in carts])
+        return Response([_serialize_replacement_cart(c, user=request.user) for c in carts])
 
     data = request.data if isinstance(request.data, dict) else {}
     mode = str(data.get('mode') or 'pending').strip().lower()
@@ -1041,7 +1090,7 @@ def replacement_pos_carts(request):
         upi_amount=str(data.get('upi_amount') or '')[:32],
         created_by=request.user,
     )
-    return Response(_serialize_replacement_cart(cart), status=status.HTTP_201_CREATED)
+    return Response(_serialize_replacement_cart(cart, user=request.user), status=status.HTTP_201_CREATED)
 
 
 @api_view(['GET', 'PATCH', 'DELETE'])
@@ -1054,7 +1103,7 @@ def replacement_pos_cart_detail(request, cart_id):
         return Response({'error': 'Forbidden'}, status=status.HTTP_403_FORBIDDEN)
 
     if request.method == 'GET':
-        return Response(_serialize_replacement_cart(cart))
+        return Response(_serialize_replacement_cart(cart, user=request.user))
 
     if request.method == 'DELETE':
         if cart.locked:
@@ -1117,7 +1166,7 @@ def replacement_pos_cart_detail(request, cart_id):
         update_fields.append('upi_amount')
 
     cart.save(update_fields=update_fields)
-    return Response(_serialize_replacement_cart(cart))
+    return Response(_serialize_replacement_cart(cart, user=request.user))
 
 
 @api_view(['POST'])
@@ -1246,7 +1295,7 @@ def replacement_pos_cart_add_item(request, cart_id):
         cart.customer_id = orig_item.invoice.customer_id
         cart.save(update_fields=['customer', 'updated_at'])
 
-    return Response(_serialize_replacement_cart(cart), status=status.HTTP_201_CREATED)
+    return Response(_serialize_replacement_cart(cart, user=request.user), status=status.HTTP_201_CREATED)
 
 
 @api_view(['PATCH', 'DELETE'])
@@ -1268,7 +1317,7 @@ def replacement_pos_cart_item_detail(request, cart_id, item_id):
     if request.method == 'DELETE':
         _release_replacement_cart_item_barcode(item, request, context='replacement_cart_remove_item')
         item.delete()
-        return Response(_serialize_replacement_cart(cart))
+        return Response(_serialize_replacement_cart(cart, user=request.user))
 
     data = request.data if isinstance(request.data, dict) else {}
     update_fields = ['updated_at']
@@ -1287,8 +1336,23 @@ def replacement_pos_cart_item_detail(request, cart_id, item_id):
         item.accepted_return_price = str(data.get('accepted_return_price') or '')[:32]
         update_fields.append('accepted_return_price')
 
+    if 'actual_sold_unit_price' in data:
+        if not _is_owner_or_admin(request.user):
+            return Response(
+                {'error': 'Only Owner/Admin can edit actual_sold_unit_price.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        orig_inv = item.original_invoice_item.invoice if item.original_invoice_item else None
+        if not orig_inv or orig_inv.pending_cleared_at is None:
+            return Response(
+                {'error': 'Actual sold price override is only allowed on pending-cleared bills.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        item.actual_sold_unit_price = str(data.get('actual_sold_unit_price') or '')[:32]
+        update_fields.append('actual_sold_unit_price')
+
     item.save(update_fields=update_fields)
-    return Response(_serialize_replacement_cart(cart))
+    return Response(_serialize_replacement_cart(cart, user=request.user))
 
 
 @api_view(['POST'])
@@ -1307,4 +1371,4 @@ def replacement_pos_cart_clear(request, cart_id):
     for item in cart.items.all():
         _release_replacement_cart_item_barcode(item, request, context='replacement_cart_clear')
     cart.items.all().delete()
-    return Response(_serialize_replacement_cart(cart))
+    return Response(_serialize_replacement_cart(cart, user=request.user))

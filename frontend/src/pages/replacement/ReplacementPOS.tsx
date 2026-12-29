@@ -2,6 +2,7 @@ import { useMemo, useState, useRef, useCallback, useEffect } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { posApi, customersApi, wabaApi } from '../../lib/api';
+import { auth } from '../../lib/auth';
 import {
   clearReplacementDraft,
 } from '../../lib/replacementDraftStorage';
@@ -55,6 +56,7 @@ type LookupLine = {
   barcode_full?: string | null;
   sold_unit_price: string;
   quantity: string;
+  is_pending_cleared?: boolean;
 };
 
 type ReturnTagChoice = 'returned' | 'unknown' | 'defective';
@@ -70,8 +72,10 @@ type BasketRow = LookupLine & {
   lookup_input?: string | null;
   /** `null` until the user picks a traffic-light tag (never auto-filled). */
   return_tag: ReturnTagChoice | null;
-  /** Per-line accepted credit; server requires &gt; 0 for every line (draft and instant); must not exceed sold unit price. */
+  /** Per-line accepted credit; server requires &gt; 0 for every line (draft and instant); must not exceed max(sold, actual). */
   accepted_return_price: string;
+  /** Owner/Admin-only real sale price on pending_cleared_at bills; defaults to sold_unit_price if blank. */
+  actual_sold_unit_price?: string;
   sort_order?: number;
 };
 
@@ -117,6 +121,24 @@ function acceptedUnitForLine(row: BasketRow): number {
   return Number.isFinite(a) && a > 0 ? a : 0;
 }
 
+function effectiveRealSoldUnitForLine(row: BasketRow, isOwnerAdmin: boolean): number {
+  const sysSold = parseFloat(row.sold_unit_price || '0') || 0;
+  if (isOwnerAdmin && row.is_pending_cleared) {
+    const act = parseFloat(String(row.actual_sold_unit_price ?? '').trim());
+    if (Number.isFinite(act) && act > 0) return act;
+  }
+  return sysSold;
+}
+
+function effectiveMaxUnitForLine(row: BasketRow, isOwnerAdmin: boolean): number {
+  const sysSold = parseFloat(row.sold_unit_price || '0') || 0;
+  if (isOwnerAdmin && row.is_pending_cleared) {
+    const act = parseFloat(String(row.actual_sold_unit_price ?? '').trim());
+    if (Number.isFinite(act) && act > 0) return Math.max(sysSold, act);
+  }
+  return sysSold;
+}
+
 const REPLACEMENT_POS_DRAFT_KEY = 'replacement_pos_draft_v1';
 
 type ReplacementPOSProps = {
@@ -127,6 +149,9 @@ type ReplacementPOSProps = {
 
 export default function ReplacementPOS({ embedded = false, isActive = true, onCartCountChange }: ReplacementPOSProps = {}) {
   const navigate = useNavigate();
+  const user = auth.getUser();
+  const userGroups = user?.groups || [];
+  const isOwnerAdmin = Boolean(user?.is_superuser || userGroups.includes('Admin'));
   const [carts, setCarts] = useState<ReplacementCartData[]>([]);
   const [activeCartId, setActiveCartId] = useState<number | null>(null);
   const [cartsLoading, setCartsLoading] = useState(true);
@@ -477,21 +502,34 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
       basket.length > 0 &&
       basket.every((r) => {
         const acc = parseFloat(String(r.accepted_return_price ?? '').trim());
-        const sold = parseFloat(r.sold_unit_price || '0');
-        return Number.isFinite(acc) && acc > 0 && (sold <= 0 || acc <= sold);
+        const maxAllowed = effectiveMaxUnitForLine(r, isOwnerAdmin);
+        return Number.isFinite(acc) && acc > 0 && (maxAllowed <= 0 || acc <= maxAllowed);
       }),
-    [basket]
+    [basket, isOwnerAdmin]
   );
 
   const totalQty = useMemo(() => basket.reduce((s, r) => s + basketLineQty(r), 0), [basket]);
 
+  const hasPendingClearedItem = useMemo(() => basket.some((r) => Boolean(r.is_pending_cleared)), [basket]);
+  const allPendingClearedItems = useMemo(() => basket.length > 0 && basket.every((r) => Boolean(r.is_pending_cleared)), [basket]);
+
   const totalOriginalSold = useMemo(
     () =>
       basket.reduce((s, r) => {
+        if (r.is_pending_cleared) return s;
         const sold = parseFloat(r.sold_unit_price || '0') || 0;
         return s + sold * basketLineQty(r);
       }, 0),
     [basket]
+  );
+
+  const totalRealSold = useMemo(
+    () =>
+      basket.reduce((s, r) => {
+        const realSold = effectiveRealSoldUnitForLine(r, isOwnerAdmin);
+        return s + realSold * basketLineQty(r);
+      }, 0),
+    [basket, isOwnerAdmin]
   );
 
   const totalOriginalCost = useMemo(
@@ -521,10 +559,13 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
       basket.reduce((s, r) => {
         const acc = acceptedUnitForLine(r);
         if (acc <= 0) return s;
-        const sold = parseFloat(r.sold_unit_price || '0') || 0;
-        return s + Math.max(0, sold - acc) * basketLineQty(r);
+        const realSold = effectiveRealSoldUnitForLine(r, isOwnerAdmin);
+        const qty = basketLineQty(r);
+        const costRaw = parseFloat(r.original_purchase_cost || '0');
+        const defCost = r.return_tag === 'defective' && Number.isFinite(costRaw) && costRaw > 0 ? costRaw : 0;
+        return s + (realSold - defCost - acc) * qty;
       }, 0),
-    [basket]
+    [basket, isOwnerAdmin]
   );
 
   const originalBuyerNames = useMemo(() => {
@@ -683,6 +724,30 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
     }
   };
 
+  const handleUpdateItemActualPrice = (row: BasketRow, nextActualPrice: string) => {
+    if (isCartLocked) {
+      showToast('Unlock the cart to edit items.', 'info');
+      return;
+    }
+    setBasket((prev) =>
+      prev.map((b) =>
+        b.original_invoice_item_id === row.original_invoice_item_id
+          ? { ...b, actual_sold_unit_price: nextActualPrice }
+          : b
+      )
+    );
+    if (activeCartId && row.id) {
+      const timerKey = row.id + 1_000_000;
+      if (priceTimersRef.current[timerKey]) clearTimeout(priceTimersRef.current[timerKey]);
+      priceTimersRef.current[timerKey] = setTimeout(() => {
+        posApi.replacement.replacementPos
+          .updateCartItem(activeCartId, row.id!, { actual_sold_unit_price: nextActualPrice })
+          .then((res) => upsertCartInList(res.data))
+          .catch(() => {});
+      }, 300);
+    }
+  };
+
   const handleRemoveItem = async (row: BasketRow) => {
     if (isCartLocked) {
       showToast('Unlock the cart to remove items.', 'info');
@@ -773,10 +838,10 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
     for (const row of basket) {
       const raw = String(row.accepted_return_price ?? '').trim();
       const acc = parseFloat(raw);
-      const sold = parseFloat(row.sold_unit_price || '0');
-      if (raw !== '' && Number.isFinite(acc) && acc > 0 && acc > sold) {
+      const maxAllowed = effectiveMaxUnitForLine(row, isOwnerAdmin);
+      if (raw !== '' && Number.isFinite(acc) && acc > 0 && maxAllowed > 0 && acc > maxAllowed) {
         showToast(
-          `Accepted price cannot exceed sold unit price (₹${formatNumber(sold)}) for ${row.product_name || 'item'}`,
+          `Accepted price cannot exceed sold unit price (₹${formatNumber(maxAllowed)}) for ${row.product_name || 'item'}`,
           'error',
         );
         return;
@@ -808,11 +873,17 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
       lines: basket.map((b) => {
         const raw = String(b.accepted_return_price ?? '').trim();
         const parsed = parseFloat(raw);
-        return {
+        const actualRaw = String(b.actual_sold_unit_price ?? '').trim();
+        const actualParsed = parseFloat(actualRaw);
+        const linePayload: any = {
           original_invoice_item_id: b.original_invoice_item_id,
           return_tag: b.return_tag as ReturnTagChoice,
           accepted_return_price: String(parsed),
         };
+        if (isOwnerAdmin && b.is_pending_cleared && actualRaw !== '' && Number.isFinite(actualParsed) && actualParsed > 0) {
+          linePayload.actual_sold_unit_price = String(actualParsed);
+        }
+        return linePayload;
       }),
     });
   };
@@ -1548,7 +1619,8 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                       <span>
                         {' '}
                         — {m.original_invoice_number}
-                        {m.store_name ? ` · ${m.store_name}` : ''} (sold ₹{formatNumber(parseFloat(m.sold_unit_price || '0'))})
+                        {m.store_name ? ` · ${m.store_name}` : ''}
+                        {!m.is_pending_cleared ? ` (sold ₹${formatNumber(parseFloat(m.sold_unit_price || '0'))})` : ''}
                       </span>
                     </div>
                   </button>
@@ -1591,17 +1663,20 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                   const unitSold = parseFloat(row.sold_unit_price || '0') || 0;
                   const unitCostRaw = parseFloat(row.original_purchase_cost || '');
                   const hasUnitCost = Number.isFinite(unitCostRaw) && unitCostRaw > 0;
+                  const realSold = effectiveRealSoldUnitForLine(row, isOwnerAdmin);
+                  const maxAllowedUnit = effectiveMaxUnitForLine(row, isOwnerAdmin);
                   const acceptedRaw = String(row.accepted_return_price ?? '').trim();
                   const acceptedParsed = parseFloat(acceptedRaw);
                   const acceptedTooHigh =
                     acceptedRaw !== '' &&
                     Number.isFinite(acceptedParsed) &&
                     acceptedParsed > 0 &&
-                    unitSold > 0 &&
-                    acceptedParsed > unitSold;
+                    maxAllowedUnit > 0 &&
+                    acceptedParsed > maxAllowedUnit;
+                  const actualEntered = String(row.actual_sold_unit_price ?? '').trim() !== '';
                   const extraLine =
-                    Number.isFinite(acceptedParsed) && acceptedParsed > 0 && unitSold >= acceptedParsed
-                      ? (unitSold - acceptedParsed) * qty
+                    Number.isFinite(acceptedParsed) && acceptedParsed > 0 && (!row.is_pending_cleared || actualEntered)
+                      ? (realSold - (row.return_tag === 'defective' && hasUnitCost ? unitCostRaw : 0) - acceptedParsed) * qty
                       : null;
 
                   return (
@@ -1679,15 +1754,38 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                             </span>
                           </div>
 
-                          <div className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-right min-w-[90px] flex flex-col justify-center">
-                            <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">Sold Price</span>
-                            <span className="text-sm font-bold text-gray-900">₹{formatNumber(unitSold)}</span>
-                            {hasUnitCost && unitSold > 0 && (
-                              <span className="text-[10px] font-medium text-emerald-700 leading-tight">
-                                Margin ₹{formatNumber(unitSold - unitCostRaw)}
+                          {!row.is_pending_cleared && (
+                            <div className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-right min-w-[90px] flex flex-col justify-center">
+                              <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">Sold Price</span>
+                              <span className="text-sm font-bold text-gray-900">₹{formatNumber(unitSold)}</span>
+                              {hasUnitCost && unitSold > 0 && (
+                                <span className="text-[10px] font-medium text-emerald-700 leading-tight">
+                                  Margin ₹{formatNumber(unitSold - unitCostRaw)}
+                                </span>
+                              )}
+                            </div>
+                          )}
+
+                          {isOwnerAdmin && row.is_pending_cleared && (
+                            <div className="rounded-lg border border-indigo-200 bg-indigo-50/40 px-2.5 py-1.5 w-[132px] flex flex-col justify-center">
+                              <span className="text-[10px] font-semibold uppercase tracking-wide text-indigo-700 mb-0.5 text-right">
+                                Actual Sold (₹)
                               </span>
-                            )}
-                          </div>
+                              <div className="relative">
+                                <span className="absolute left-2 top-1/2 -translate-y-1/2 text-indigo-500 text-xs font-semibold">₹</span>
+                                <Input
+                                  type="number"
+                                  step="0.01"
+                                  min="0"
+                                  placeholder="0"
+                                  title="Owner/Admin only: real price charged on bulk-settled bill"
+                                  className="w-full pl-5 pr-2 py-1 text-sm font-bold border border-indigo-300 bg-white rounded-md h-8 text-right"
+                                  value={row.actual_sold_unit_price ?? ''}
+                                  onChange={(e) => handleUpdateItemActualPrice(row, e.target.value)}
+                                />
+                              </div>
+                            </div>
+                          )}
 
                           <div
                             className={`flex flex-col items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 min-w-[92px] ${
@@ -1758,7 +1856,7 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                                 step="0.01"
                                 min="0"
                                 placeholder="0"
-                                title={`Required per line: greater than 0, not above sold ₹${formatNumber(unitSold)}`}
+                                title={`Required per line: greater than 0, not above ₹${formatNumber(maxAllowedUnit)}`}
                                 className={`w-full pl-5 pr-2 py-1 text-sm font-bold border rounded-md h-8 text-right ${
                                   acceptedTooHigh
                                     ? 'bg-red-50 border-red-400 ring-1 ring-red-200'
@@ -1772,17 +1870,17 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                             </div>
                             {acceptedTooHigh ? (
                               <span className="text-[10px] text-red-600 font-semibold mt-0.5 text-right">
-                                Max ₹{formatNumber(unitSold)}
+                                {row.is_pending_cleared && !actualEntered ? 'Exceeds limit' : `Max ₹${formatNumber(maxAllowedUnit)}`}
                               </span>
                             ) : extraLine !== null ? (
-                              <span className="text-[10px] font-semibold text-emerald-700 mt-0.5 text-right">
-                                Extra: +₹{formatNumber(extraLine)}
+                              <span className={`text-[10px] font-semibold mt-0.5 text-right ${extraLine >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+                                {extraLine >= 0 ? `Extra: +₹${formatNumber(extraLine)}` : `Loss: -₹${formatNumber(Math.abs(extraLine))}`}
                               </span>
-                            ) : (
+                            ) : !row.is_pending_cleared || actualEntered ? (
                               <span className="text-[10px] text-gray-400 mt-0.5 text-right">
-                                ≤ ₹{formatNumber(unitSold)}
+                                ≤ ₹{formatNumber(maxAllowedUnit)}
                               </span>
-                            )}
+                            ) : null}
                           </div>
 
                           <button
@@ -1902,17 +2000,29 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                     {hasKnownOriginalCost ? `₹${formatNumber(totalOriginalCost)}` : '—'}
                   </span>
                 </div>
-                <div className="flex justify-between items-center">
-                  <span className="text-sm font-medium text-gray-600">Sold Price Total</span>
-                  <span className="text-sm font-semibold text-gray-900">₹{formatNumber(totalOriginalSold)}</span>
-                </div>
+                {!allPendingClearedItems && (
+                  <div className="flex justify-between items-center">
+                    <span className="text-sm font-medium text-gray-600">Sold Price Total</span>
+                    <span className="text-sm font-semibold text-gray-900">₹{formatNumber(totalOriginalSold)}</span>
+                  </div>
+                )}
+                {isOwnerAdmin && hasPendingClearedItem && (
+                  <div className="flex justify-between items-center">
+                    <span className="text-sm font-medium text-indigo-700">Actual Sold Total (Private)</span>
+                    <span className="text-sm font-semibold text-indigo-900">₹{formatNumber(totalRealSold)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between items-center">
                   <span className="text-sm font-medium text-gray-600">Accepted Credit (Ledger)</span>
                   <span className="text-lg font-bold text-blue-700">₹{formatNumber(totalAcceptedCredit)}</span>
                 </div>
-                <div className="flex justify-between items-center bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
-                  <span className="text-xs font-semibold text-emerald-900">Extra Kept (Replacement Profit)</span>
-                  <span className="text-base font-bold text-emerald-700">+₹{formatNumber(totalExtraMargin)}</span>
+                <div className={`flex justify-between items-center border rounded-lg px-3 py-2 ${totalExtraMargin >= 0 ? 'bg-emerald-50 border-emerald-200' : 'bg-red-50 border-red-200'}`}>
+                  <span className={`text-xs font-semibold ${totalExtraMargin >= 0 ? 'text-emerald-900' : 'text-red-900'}`}>
+                    Extra Kept (Replacement Profit)
+                  </span>
+                  <span className={`text-base font-bold ${totalExtraMargin >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>
+                    {totalExtraMargin >= 0 ? `+₹${formatNumber(totalExtraMargin)}` : `-₹${formatNumber(Math.abs(totalExtraMargin))}`}
+                  </span>
                 </div>
               </div>
 
@@ -1920,9 +2030,13 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                 <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 text-xs text-slate-700 leading-relaxed">
                   <div className="font-semibold text-slate-900 mb-1">How this is calculated:</div>
                   <div>
-                    Sold <strong>₹{formatNumber(totalOriginalSold)}</strong> &minus; Accepted{' '}
+                    {isOwnerAdmin && totalRealSold !== totalOriginalSold ? 'Actual Sold' : 'Sold'}{' '}
+                    <strong>₹{formatNumber(isOwnerAdmin ? totalRealSold : totalOriginalSold)}</strong> &minus; Accepted{' '}
                     <strong>₹{formatNumber(totalAcceptedCredit)}</strong> ={' '}
-                    <strong className="text-emerald-700">₹{formatNumber(totalExtraMargin)} extra</strong> goes to Invoices &amp; Dashboard Replacement Profit.{' '}
+                    <strong className={totalExtraMargin >= 0 ? 'text-emerald-700' : 'text-red-700'}>
+                      {totalExtraMargin >= 0 ? `₹${formatNumber(totalExtraMargin)} extra` : `-₹${formatNumber(Math.abs(totalExtraMargin))} loss`}
+                    </strong>{' '}
+                    goes to Invoices &amp; Dashboard Replacement Profit.{' '}
                     {selectedCustomer
                       ? settlementType === 'credit'
                         ? `₹${formatNumber(totalAcceptedCredit)} is reduced in ${selectedCustomer.name}'s ledger.`

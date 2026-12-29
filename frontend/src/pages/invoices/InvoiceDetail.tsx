@@ -2050,7 +2050,8 @@ export default function InvoiceDetail() {
         ? `₹ ${escapeHtml(formatAmountINR(Math.abs(n)))} (Cr)`
         : `₹ ${escapeHtml(formatAmountINR(n))}`;
 
-    const showLedgerBalances = true;
+    // Temporarily hide Old Balance / Total Outstanding on A4 invoice
+    const showLedgerBalances = false;
     const totalLabel = tradeInCreditAmount > 0 ? 'Net Total' : 'Total';
 
     const summaryBlock = `
@@ -3324,15 +3325,37 @@ export default function InvoiceDetail() {
         <Card className="no-print border-indigo-200 bg-indigo-50/40">
           {isReplacementReturn && (() => {
             const items = Array.isArray(inv?.items) ? inv.items : [];
+            const allOrigPendingCleared = items.length > 0 && items.every((it: any) => Boolean(it.original_is_pending_cleared));
             const origSoldTotal = items.reduce((s: number, it: any) => {
+              if (it.original_is_pending_cleared) return s;
               const qty = parseFloat(String(it.quantity ?? '1')) || 1;
               const lineOrig = it.original_sold_line_total != null
                 ? parseFloat(String(it.original_sold_line_total))
                 : (parseFloat(String(it.original_sold_unit_price ?? it.unit_price ?? '0')) || 0) * qty;
               return s + (Number.isFinite(lineOrig) ? lineOrig : 0);
             }, 0);
+            const hasActualSoldOverride = isAdmin && items.some((it: any) => it.actual_sold_unit_price != null);
+            const realSoldTotal = items.reduce((s: number, it: any) => {
+              const qty = parseFloat(String(it.quantity ?? '1')) || 1;
+              const unitReal = isAdmin && it.actual_sold_unit_price != null
+                ? parseFloat(String(it.actual_sold_unit_price))
+                : null;
+              if (unitReal != null && Number.isFinite(unitReal) && unitReal > 0) {
+                return s + unitReal * qty;
+              }
+              const lineOrig = it.original_sold_line_total != null
+                ? parseFloat(String(it.original_sold_line_total))
+                : (parseFloat(String(it.original_sold_unit_price ?? it.unit_price ?? '0')) || 0) * qty;
+              return s + (Number.isFinite(lineOrig) ? lineOrig : 0);
+            }, 0);
+            const defectiveCostTotal = items.reduce((s: number, it: any) => {
+              if (String(it.replacement_return_tag || '').toLowerCase() !== 'defective') return s;
+              const qty = parseFloat(String(it.quantity ?? '1')) || 1;
+              const c = parseFloat(String(it.purchase_price ?? '0')) || 0;
+              return s + c * qty;
+            }, 0);
             const acceptedTotal = parseFloat(String(inv?.total ?? '0')) || 0;
-            const extraProfit = origSoldTotal - acceptedTotal;
+            const extraProfit = realSoldTotal - defectiveCostTotal - acceptedTotal;
             const origBuyers = Array.from(new Set(items.map((it: any) => (it.original_customer_name || '').trim()).filter(Boolean)));
             const purchaseDates = Array.from(new Set(items.map((it: any) => it.original_purchase_date ? formatAppDate(it.original_purchase_date, { empty: '' }) : '').filter(Boolean)));
             return (
@@ -3363,20 +3386,30 @@ export default function InvoiceDetail() {
                     <span className="font-semibold text-indigo-700">{inv?.customer_name || '—'}</span>
                   </div>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                  <div className="bg-white rounded-lg border border-gray-200 p-2.5 flex justify-between items-center">
-                    <span className="text-gray-600">Original Sold Total</span>
-                    <span className="font-bold text-gray-900">₹{formatNumber(origSoldTotal)}</span>
-                  </div>
+                <div className={`grid grid-cols-1 ${allOrigPendingCleared ? 'sm:grid-cols-2' : 'sm:grid-cols-3'} gap-3 text-xs`}>
+                  {!allOrigPendingCleared && (
+                    <div className="bg-white rounded-lg border border-gray-200 p-2.5 flex justify-between items-center">
+                      <span className="text-gray-600">Original Sold Total</span>
+                      <span className="font-bold text-gray-900">₹{formatNumber(origSoldTotal)}</span>
+                    </div>
+                  )}
                   <div className="bg-white rounded-lg border border-blue-200 p-2.5 flex justify-between items-center">
                     <span className="text-gray-600">Accepted Credit (Ledger)</span>
                     <span className="font-bold text-blue-700">₹{formatNumber(acceptedTotal)}</span>
                   </div>
-                  <div className="bg-emerald-50 rounded-lg border border-emerald-200 p-2.5 flex justify-between items-center">
-                    <span className="font-semibold text-emerald-900">Extra Kept (Replacement Profit)</span>
-                    <span className="font-bold text-emerald-700">+₹{formatNumber(extraProfit)}</span>
+                  <div className={`rounded-lg border p-2.5 flex justify-between items-center ${extraProfit >= 0 ? 'bg-emerald-50 border-emerald-200' : 'bg-red-50 border-red-200'}`}>
+                    <span className={`font-semibold ${extraProfit >= 0 ? 'text-emerald-900' : 'text-red-900'}`}>Extra Kept (Replacement Profit)</span>
+                    <span className={`font-bold ${extraProfit >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>
+                      {extraProfit >= 0 ? `+₹${formatNumber(extraProfit)}` : `-₹${formatNumber(Math.abs(extraProfit))}`}
+                    </span>
                   </div>
                 </div>
+                {hasActualSoldOverride && (
+                  <div className="bg-white rounded-lg border border-indigo-200 p-2.5 flex justify-between items-center text-xs">
+                    <span className="text-indigo-700 font-medium">Actual Sold Total (Owner/Admin)</span>
+                    <span className="font-bold text-indigo-900">₹{formatNumber(realSoldTotal)}</span>
+                  </div>
+                )}
                 {items.length > 0 && (
                   <div className="overflow-x-auto rounded-lg border border-indigo-100 bg-white">
                     <table className="w-full text-left text-xs border-collapse">
@@ -3387,6 +3420,9 @@ export default function InvoiceDetail() {
                           <th className="py-2 px-2.5">Sold Date</th>
                           <th className="py-2 px-2.5">Sold To (Customer)</th>
                           <th className="py-2 px-2.5 text-right">Sold Price</th>
+                          {hasActualSoldOverride && (
+                            <th className="py-2 px-2.5 text-right text-indigo-800">Actual Sold</th>
+                          )}
                           <th className="py-2 px-3 text-right">Accepted</th>
                         </tr>
                       </thead>
@@ -3413,8 +3449,15 @@ export default function InvoiceDetail() {
                               {it.original_customer_name || inv?.customer_name || '—'}
                             </td>
                             <td className="py-2 px-2.5 text-right font-semibold text-gray-900 whitespace-nowrap">
-                              ₹{formatNumber(it.original_sold_unit_price ?? it.unit_price ?? 0)}
+                              {it.original_is_pending_cleared
+                                ? '—'
+                                : `₹${formatNumber(it.original_sold_unit_price ?? it.unit_price ?? 0)}`}
                             </td>
+                            {hasActualSoldOverride && (
+                              <td className="py-2 px-2.5 text-right font-semibold text-indigo-700 whitespace-nowrap">
+                                ₹{formatNumber(it.actual_sold_unit_price ?? it.original_sold_unit_price ?? it.unit_price ?? 0)}
+                              </td>
+                            )}
                             <td className="py-2 px-3 text-right font-semibold text-blue-700 whitespace-nowrap">
                               ₹{formatNumber(it.accepted_return_price ?? it.manual_unit_price ?? 0)}
                             </td>
@@ -4597,11 +4640,8 @@ export default function InvoiceDetail() {
                 <ShoppingBag className="h-4 w-4" />
                 Invoice Items ({(() => {
                   if (!inv.items || !Array.isArray(inv.items) || inv.items.length === 0) return 0;
-                  // Filter out items with quantity 0
-                  const activeItems = inv.items.filter((item: any) => {
-                    const qty = checkoutQuantities[item.id] ?? item.quantity.toString();
-                    return parseFloat(qty) > 0;
-                  });
+                  // Keep items with saved quantity > 0 visible while editing in checkout modal
+                  const activeItems = inv.items.filter((item: any) => parseFloat(item.quantity) > 0);
                   return groupItemsByProduct(activeItems).length;
                 })()})
               </h4>
@@ -4625,11 +4665,8 @@ export default function InvoiceDetail() {
                       </thead>
                       <tbody className="bg-white divide-y divide-gray-200">
                         {(() => {
-                          // Filter out items with quantity 0 for display
-                          const activeItems = inv.items.filter((item: any) => {
-                            const qty = checkoutQuantities[item.id] ?? item.quantity.toString();
-                            return parseFloat(qty) > 0;
-                          });
+                          // Keep items with saved quantity > 0 visible while editing so clearing/typing qty doesn't hide the row
+                          const activeItems = inv.items.filter((item: any) => parseFloat(item.quantity) > 0);
                           const groupedItems = groupItemsByProduct(activeItems);
                           return groupedItems.map((group, groupIndex) => {
                             // Calculate total quantity from all items in group
@@ -4688,7 +4725,16 @@ export default function InvoiceDetail() {
                                               min={0}
                                               placeholder="Required"
                                               value={purchaseVal}
-                                              onChange={(e) => setCheckoutPurchasePrices((p) => ({ ...p, [firstItem.id]: e.target.value }))}
+                                              onChange={(e) => {
+                                                const val = e.target.value;
+                                                setCheckoutPurchasePrices((p) => {
+                                                  const next = { ...p };
+                                                  group.items.forEach((gi: any) => {
+                                                    next[gi.id] = val;
+                                                  });
+                                                  return next;
+                                                });
+                                              }}
                                               className={`w-24 text-right text-sm ${isPurchaseInvalid ? 'border-red-500 ring-red-500' : ''}`}
                                               title="Cost (purchase price) - Required"
                                               required
@@ -4749,17 +4795,37 @@ export default function InvoiceDetail() {
                                           type="number"
                                           step="1"
                                           min="0"
-                                          value={totalQuantity}
+                                          value={group.items.length === 1 && checkoutQuantities[firstItem.id] === '' ? '' : totalQuantity}
                                           onChange={(e) => {
-                                            const newQty = parseFloat(e.target.value) || 0;
-                                            // Distribute quantity proportionally across items
+                                            const val = e.target.value;
+                                            if (group.items.length === 1 && val === '') {
+                                              setCheckoutQuantities({ ...checkoutQuantities, [firstItem.id]: '' });
+                                              return;
+                                            }
+                                            const newQty = Math.max(0, parseInt(val, 10) || 0);
                                             const newQuantities = { ...checkoutQuantities };
-                                            group.items.forEach((item) => {
-                                              const currentQty = parseInt(checkoutQuantities[item.id] ?? item.quantity.toString()) || 0;
-                                              const proportion = totalQuantity > 0 ? currentQty / totalQuantity : 1 / group.items.length;
-                                              newQuantities[item.id] = Math.max(0, Math.floor(newQty * proportion)).toString();
-                                            });
+                                            if (group.items.length === 1) {
+                                              newQuantities[firstItem.id] = newQty.toString();
+                                            } else {
+                                              let assigned = 0;
+                                              group.items.forEach((item, idx) => {
+                                                if (idx === group.items.length - 1) {
+                                                  newQuantities[item.id] = Math.max(0, newQty - assigned).toString();
+                                                } else {
+                                                  const currentQty = parseInt(checkoutQuantities[item.id] ?? item.quantity.toString()) || 0;
+                                                  const proportion = totalQuantity > 0 ? currentQty / totalQuantity : 1 / group.items.length;
+                                                  const q = Math.max(0, Math.floor(newQty * proportion));
+                                                  assigned += q;
+                                                  newQuantities[item.id] = q.toString();
+                                                }
+                                              });
+                                            }
                                             setCheckoutQuantities(newQuantities);
+                                          }}
+                                          onBlur={(e) => {
+                                            if (group.items.length === 1 && e.target.value === '') {
+                                              setCheckoutQuantities({ ...checkoutQuantities, [firstItem.id]: '0' });
+                                            }
                                           }}
                                           className="w-20 text-center font-semibold"
                                         />
@@ -5048,11 +5114,8 @@ export default function InvoiceDetail() {
                   {/* Mobile Card View */}
                   <div className="md:hidden divide-y divide-gray-200 max-h-96 overflow-y-auto">
                     {(() => {
-                      // Filter out items with quantity 0 for display
-                      const activeItems = inv.items.filter((item: any) => {
-                        const qty = checkoutQuantities[item.id] ?? item.quantity.toString();
-                        return parseFloat(qty) > 0;
-                      });
+                      // Keep items with saved quantity > 0 visible while editing so clearing/typing qty doesn't hide the row
+                      const activeItems = inv.items.filter((item: any) => parseFloat(item.quantity) > 0);
                       const groupedItems = groupItemsByProduct(activeItems);
                       return groupedItems.map((group, groupIndex) => {
                         // Calculate total quantity from all items in group
@@ -5108,7 +5171,16 @@ export default function InvoiceDetail() {
                                               min={0}
                                               placeholder="Required"
                                               value={purchaseVal}
-                                              onChange={(e) => setCheckoutPurchasePrices((p) => ({ ...p, [firstItem.id]: e.target.value }))}
+                                              onChange={(e) => {
+                                                const val = e.target.value;
+                                                setCheckoutPurchasePrices((p) => {
+                                                  const next = { ...p };
+                                                  group.items.forEach((gi: any) => {
+                                                    next[gi.id] = val;
+                                                  });
+                                                  return next;
+                                                });
+                                              }}
                                               className={`w-20 text-right text-sm ${isPurchaseInvalid ? 'border-red-500 ring-red-500' : ''}`}
                                               required
                                             />
@@ -5173,29 +5245,39 @@ export default function InvoiceDetail() {
                                         type="number"
                                         step="1"
                                         min="0"
-                                        value={totalQuantity}
+                                        value={group.items.length === 1 && checkoutQuantities[firstItem.id] === '' ? '' : totalQuantity}
                                         onChange={(e) => {
                                           const val = e.target.value;
                                           if (val === '' || /^\d+$/.test(val)) {
-                                            const newQty = parseInt(val) || 0;
+                                            if (group.items.length === 1 && val === '') {
+                                              setCheckoutQuantities({ ...checkoutQuantities, [firstItem.id]: '' });
+                                              return;
+                                            }
+                                            const newQty = parseInt(val, 10) || 0;
                                             const newQuantities = { ...checkoutQuantities };
-                                            group.items.forEach((item) => {
-                                              const currentQty = parseInt(checkoutQuantities[item.id] ?? item.quantity.toString()) || 0;
-                                              const proportion = totalQuantity > 0 ? currentQty / totalQuantity : 1 / group.items.length;
-                                              newQuantities[item.id] = Math.max(0, Math.floor(newQty * proportion)).toString();
-                                            });
+                                            if (group.items.length === 1) {
+                                              newQuantities[firstItem.id] = newQty.toString();
+                                            } else {
+                                              let assigned = 0;
+                                              group.items.forEach((item, idx) => {
+                                                if (idx === group.items.length - 1) {
+                                                  newQuantities[item.id] = Math.max(0, newQty - assigned).toString();
+                                                } else {
+                                                  const currentQty = parseInt(checkoutQuantities[item.id] ?? item.quantity.toString()) || 0;
+                                                  const proportion = totalQuantity > 0 ? currentQty / totalQuantity : 1 / group.items.length;
+                                                  const q = Math.max(0, Math.floor(newQty * proportion));
+                                                  assigned += q;
+                                                  newQuantities[item.id] = q.toString();
+                                                }
+                                              });
+                                            }
                                             setCheckoutQuantities(newQuantities);
                                           }
                                         }}
                                         onBlur={(e) => {
-                                          const val = Math.max(0, parseInt(e.target.value) || 0);
-                                          const newQuantities = { ...checkoutQuantities };
-                                          group.items.forEach((item) => {
-                                            const currentQty = parseInt(checkoutQuantities[item.id] ?? item.quantity.toString()) || 0;
-                                            const proportion = totalQuantity > 0 ? currentQty / totalQuantity : 1 / group.items.length;
-                                            newQuantities[item.id] = Math.max(0, Math.floor(val * proportion)).toString();
-                                          });
-                                          setCheckoutQuantities(newQuantities);
+                                          if (group.items.length === 1 && e.target.value === '') {
+                                            setCheckoutQuantities({ ...checkoutQuantities, [firstItem.id]: '0' });
+                                          }
                                         }}
                                         className="w-20 text-center font-semibold"
                                       />
@@ -5517,14 +5599,20 @@ export default function InvoiceDetail() {
 
                   // Guard invoice type changes: invoice must have products and each line total must be > 0.
                   const currentItems = Array.isArray(inv?.items) ? inv.items : [];
-                  if (currentItems.length === 0) {
+                  const activeItems = currentItems.filter((item: any) => {
+                    const quantity = checkoutQuantities[item.id]
+                      ? parseInt(checkoutQuantities[item.id]) || 0
+                      : parseInt(item.quantity) || 0;
+                    return quantity > 0;
+                  });
+                  if (activeItems.length === 0) {
                     alert('Please add at least one product before changing invoice type.');
                     return;
                   }
                   const nextCheckoutPrices = { ...checkoutPrices };
                   const nextCheckoutPurchasePrices = { ...checkoutPurchasePrices };
                   const invalidCustomPurchaseItems: string[] = [];
-                  const invalidLine = currentItems.find((item: any) => {
+                  const invalidLine = activeItems.find((item: any) => {
                     const quantity = checkoutQuantities[item.id]
                       ? parseInt(checkoutQuantities[item.id]) || 0
                       : parseInt(item.quantity) || 0;
