@@ -1717,15 +1717,15 @@ export default function InvoiceDetail() {
       }
     }
 
-    // Prepare items with updated quantities and prices
-    // Filter out items with quantity 0 (they will be deleted by backend)
-    // Use freshInv instead of inv to ensure we have the latest data
+    // Prepare items with updated quantities and prices.
+    // Include quantity: 0 items in the payload so the backend deletes them.
+    // Use freshInv instead of inv to ensure we have the latest data.
     const items = freshInv.items
       .map((item: any): any => {
-        const quantity = checkoutQuantities[item.id]
+        const quantity = checkoutQuantities[item.id] !== undefined
           ? parseInt(checkoutQuantities[item.id]) || 0
           : parseInt(item.quantity) || 0;
-        const price = checkoutPrices[item.id]
+        const price = checkoutPrices[item.id] && parseFloat(checkoutPrices[item.id]) > 0
           ? parseFloat(checkoutPrices[item.id])
           : (parseFloat(item.manual_unit_price) || parseFloat(item.unit_price) || 0);
         const payload: any = {
@@ -1745,11 +1745,12 @@ export default function InvoiceDetail() {
           }
         }
         return payload;
-      })
-      .filter((item: any) => item.quantity > 0); // Remove items with quantity 0
+      });
+
+    const activeItemsForSubmit = items.filter((item: any) => item.quantity > 0);
 
     // Check if there are any items left after filtering
-    if (items.length === 0) {
+    if (activeItemsForSubmit.length === 0) {
       alert('Invoice must have at least one item with quantity greater than 0.');
       return;
     }
@@ -1772,7 +1773,7 @@ export default function InvoiceDetail() {
 
     // Validate that all items have prices for cash/upi/mixed invoices (not required for pending)
     if (checkoutInvoiceType !== 'pending') {
-      const itemsWithoutPrice = items.filter((item: any) => !item.manual_unit_price || item.manual_unit_price <= 0);
+      const itemsWithoutPrice = activeItemsForSubmit.filter((item: any) => !item.manual_unit_price || item.manual_unit_price <= 0);
       if (itemsWithoutPrice.length > 0) {
         alert(`Please enter prices for all items.${itemsWithoutPrice.length} item(s) are missing prices.`);
         return;
@@ -6045,14 +6046,14 @@ export default function InvoiceDetail() {
                     return;
                   }
 
-                  // Prepare items with updated quantities and prices (same as handleCheckoutSubmit)
-                  // Filter out items with quantity 0 (they will be deleted by backend)
+                  // Prepare items with updated quantities and prices (same as handleCheckoutSubmit).
+                  // Include quantity: 0 items in the payload so the backend deletes them.
                   const items = freshInv.items
                     .map((item: any): any => {
-                      const quantity = checkoutQuantities[item.id]
+                      const quantity = checkoutQuantities[item.id] !== undefined
                         ? parseInt(checkoutQuantities[item.id]) || 0
                         : parseInt(item.quantity) || 0;
-                      const price = checkoutPrices[item.id]
+                      const price = checkoutPrices[item.id] && parseFloat(checkoutPrices[item.id]) > 0
                         ? parseFloat(checkoutPrices[item.id])
                         : (parseFloat(item.manual_unit_price) || parseFloat(item.unit_price) || 0);
 
@@ -6073,17 +6074,18 @@ export default function InvoiceDetail() {
                         }
                       }
                       return payload;
-                    })
-                    .filter((item: any) => item.quantity > 0); // Remove items with quantity 0
+                    });
+
+                  const activeItemsForSubmit = items.filter((item: any) => item.quantity > 0);
 
                   // Check if there are any items left after filtering
-                  if (items.length === 0) {
+                  if (activeItemsForSubmit.length === 0) {
                     alert('Invoice must have at least one item with quantity greater than 0.');
                     return;
                   }
 
                   // Validate that all items have prices
-                  const itemsWithoutPrice = items.filter((item: any) => !item.manual_unit_price || item.manual_unit_price <= 0);
+                  const itemsWithoutPrice = activeItemsForSubmit.filter((item: any) => !item.manual_unit_price || item.manual_unit_price <= 0);
                   if (itemsWithoutPrice.length > 0) {
                     alert(`Please enter prices for all items.${itemsWithoutPrice.length} item(s) are missing prices.`);
                     return;
