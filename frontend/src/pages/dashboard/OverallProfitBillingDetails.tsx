@@ -250,12 +250,13 @@ export default function OverallProfitBillingDetails() {
                       <th className="px-4 py-2.5 font-medium text-gray-700 text-right">Repair Profit</th>
                       <th className="px-4 py-2.5 font-medium text-gray-700 text-right">Retail Profit</th>
                       <th className="px-4 py-2.5 font-medium text-gray-700 text-right">Wholesale Profit</th>
+                      <th className="px-4 py-2.5 font-medium text-gray-700 text-right">Total Profit</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
                     {dayWiseProfitRows.length === 0 ? (
                       <tr>
-                        <td className="px-4 py-3 text-gray-500" colSpan={4}>No day-wise profit data available.</td>
+                        <td className="px-4 py-3 text-gray-500" colSpan={5}>No day-wise profit data available.</td>
                       </tr>
                     ) : (
                       dayWiseProfitRows.map((row) => (
@@ -286,6 +287,9 @@ export default function OverallProfitBillingDetails() {
                           <td className="px-4 py-2.5 text-right tabular-nums">₹{formatNumber(row.repairProfit, 2)}</td>
                           <td className="px-4 py-2.5 text-right tabular-nums">₹{formatNumber(row.retailProfit, 2)}</td>
                           <td className="px-4 py-2.5 text-right tabular-nums">₹{formatNumber(row.wholesaleProfit, 2)}</td>
+                          <td className="px-4 py-2.5 text-right tabular-nums font-medium text-gray-900">
+                            ₹{formatNumber(row.repairProfit + row.retailProfit + row.wholesaleProfit, 2)}
+                          </td>
                         </tr>
                           );
                         })()
@@ -304,6 +308,14 @@ export default function OverallProfitBillingDetails() {
                         </td>
                         <td className="px-4 py-2.5 text-right tabular-nums text-gray-900">
                           ₹{formatNumber(dayWiseProfitTotals.wholesaleProfit, 2)}
+                        </td>
+                        <td className="px-4 py-2.5 text-right tabular-nums text-gray-900">
+                          ₹{formatNumber(
+                            dayWiseProfitTotals.repairProfit +
+                              dayWiseProfitTotals.retailProfit +
+                              dayWiseProfitTotals.wholesaleProfit,
+                            2,
+                          )}
                         </td>
                       </tr>
                     </tfoot>

@@ -346,7 +346,7 @@ export default function Dashboard() {
   }, [unlocked]);
 
   const { data: dashboardData, isLoading } = useQuery({
-    queryKey: ['dashboard-kpis-v17', dateFrom, dateTo],
+    queryKey: ['dashboard-kpis-v18', dateFrom, dateTo],
     queryFn: async () => {
       const response = await reportsApi.dashboardKpis({
         date_from: dateFrom,
@@ -392,10 +392,12 @@ export default function Dashboard() {
           pending_invoice_purchase_retail?: number;
           pending_invoice_purchase_wholesale?: number;
           counter_profit?: number;
+          wholesale_profit?: number;
           repair_profit?: number;
           overall_profit?: number;
           overall_profit_billing_period?: number;
           counter_profit_billing_period?: number;
+          wholesale_profit_billing_period?: number;
           repair_profit_billing_period?: number;
           replacement_returns_total?: number;
           replacement_extra_profit?: number;
@@ -541,6 +543,7 @@ export default function Dashboard() {
     ? dashboardData.pending_purchase_item_stats_by_store
     : [];
   const counterProfit = Number(kpis.counter_profit ?? 0);
+  const wholesaleProfit = Number(kpis.wholesale_profit ?? 0);
   const repairProfit = Number(kpis.repair_profit ?? 0);
   const overallProfit = Number(kpis.overall_profit ?? 0);
   const stockValue = Number(kpis.stock_value ?? 0);
@@ -609,6 +612,7 @@ export default function Dashboard() {
     : [];
   const overallProfitBilling = Number(kpis.overall_profit_billing_period ?? 0);
   const counterProfitBilling = Number(kpis.counter_profit_billing_period ?? 0);
+  const wholesaleProfitBilling = Number(kpis.wholesale_profit_billing_period ?? 0);
   const repairProfitBilling = Number(kpis.repair_profit_billing_period ?? 0);
   const replacementExtraProfit = Number(kpis.replacement_extra_profit ?? 0);
   const replacementReturnsTotal = Number(kpis.replacement_returns_total ?? 0);
@@ -755,10 +759,12 @@ export default function Dashboard() {
   ];
   const overallProfitRows: BreakdownRow[] = [
     { label: 'Retail (counter)', amount: counterProfit },
+    { label: 'Wholesale', amount: wholesaleProfit },
     { label: 'Repair', amount: repairProfit },
   ];
   const overallProfitBillingRows: BreakdownRow[] = [
     { label: 'Retail (counter)', amount: counterProfitBilling },
+    { label: 'Wholesale', amount: wholesaleProfitBilling },
     { label: 'Repair', amount: repairProfitBilling },
   ];
   const manualPaymentsRows: BreakdownRow[] = [

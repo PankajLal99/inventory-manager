@@ -891,7 +891,18 @@ def optimized_dashboard_kpis(request):
         key=lambda x: (-x['amount'], x['store_name']),
     )
 
-    overall_profit = counter_profit + repair_profit
+    wholesale_inv = Invoice.objects.filter(
+        created_at__date__gte=date_from,
+        created_at__date__lte=date_to,
+        repair__isnull=True,
+        is_replacement_return=False,
+        store__shop_type='wholesale',
+        invoice_type__in=['cash', 'upi', 'mixed', 'credit'],
+    ).exclude(invoice_type='defective').exclude(status__in=['void', 'draft'])
+    wholesale_qs = annotate_invoice_list_profit(wholesale_inv, profile='invoice_list')
+    _, wholesale_profit = compute_invoice_list_profits(wholesale_qs)
+
+    overall_profit = counter_profit + wholesale_profit + repair_profit
 
     rep_summary_period = _compute_replacement_profit_summary(
         date_from=date_from,
@@ -928,7 +939,16 @@ def optimized_dashboard_kpis(request):
     repair_inv_pb = filter_repair_invoices_for_repair_profit(repair_inv_pb, pb_from, pb_to)
     repair_pb_qs = annotate_invoice_list_profit(repair_inv_pb, profile='repair_list')
     _, repair_profit_billing_period = compute_invoice_list_profits(repair_pb_qs)
-    overall_profit_billing_period = counter_profit_billing_period + repair_profit_billing_period
+    wholesale_inv_pb = inv_base_pb.filter(
+        repair__isnull=True,
+        is_replacement_return=False,
+        store__shop_type='wholesale',
+        invoice_type__in=['cash', 'upi', 'mixed', 'credit'],
+    ).exclude(invoice_type='defective')
+    wholesale_pb_qs = annotate_invoice_list_profit(wholesale_inv_pb, profile='invoice_list')
+    _, wholesale_profit_billing_period = compute_invoice_list_profits(wholesale_pb_qs)
+
+    overall_profit_billing_period = counter_profit_billing_period + wholesale_profit_billing_period + repair_profit_billing_period
 
     stock_barcode_qs = Barcode.objects.filter(tag__in=['new', 'returned']).exclude(
         purchase_item__purchase__status='draft',
@@ -1096,10 +1116,12 @@ def optimized_dashboard_kpis(request):
             'pending_invoice_purchase_retail': float(pending_invoice_purchase_retail),
             'pending_invoice_purchase_wholesale': float(pending_invoice_purchase_wholesale),
             'counter_profit': float(counter_profit),
+            'wholesale_profit': float(wholesale_profit),
             'repair_profit': float(repair_profit),
             'overall_profit': float(overall_profit),
             'overall_profit_billing_period': float(overall_profit_billing_period),
             'counter_profit_billing_period': float(counter_profit_billing_period),
+            'wholesale_profit_billing_period': float(wholesale_profit_billing_period),
             'repair_profit_billing_period': float(repair_profit_billing_period),
             'replacement_returns_total': float(replacement_returns_total),
             'replacement_extra_profit': float(replacement_extra_profit),
@@ -1159,7 +1181,9 @@ def overall_pending_invoice_details(request):
         Invoice.objects.filter(
             invoice_type='pending',
             repair__isnull=True,
+            is_replacement_return=False,
         )
+        .exclude(status='void')
         .select_related('store', 'customer')
         .order_by('-created_at', '-id')
     )
