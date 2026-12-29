@@ -413,7 +413,7 @@ export default function InvoiceDetail() {
         const raw = it.accepted_return_price ?? it.manual_unit_price ?? '';
         const num = parseFloat(String(raw));
         initialPrices[it.id] = Number.isFinite(num) && num > 0 ? String(num) : '';
-        const actRaw = it.actual_sold_unit_price ?? it.original_sold_unit_price ?? '';
+        const actRaw = it.actual_sold_unit_price ?? '';
         const actNum = parseFloat(String(actRaw));
         initialActual[it.id] = Number.isFinite(actNum) && actNum > 0 ? String(actNum) : '';
       }
