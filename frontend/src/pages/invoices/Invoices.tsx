@@ -293,6 +293,7 @@ export default function Invoices() {
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
   );
   const [visibleRowLimit, setVisibleRowLimit] = useState<number>(100);
+  const [showSalesBifurcation, setShowSalesBifurcation] = useState<boolean>(false);
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const mq = window.matchMedia('(max-width: 767px)');
@@ -570,8 +571,12 @@ export default function Invoices() {
   const retailCreditInvoices = creditFooterInvoices.filter((inv) => !isWholesaleInvoice(inv));
   const wholesaleCreditInvoices = creditFooterInvoices.filter((inv) => isWholesaleInvoice(inv));
 
-  const paidSales = paidFooterInvoices.reduce((s, inv) => s + invoiceDisplayPaid(inv), 0);
-  const paidSalesQty = sumQty(paidFooterInvoices);
+  const retailPaidSales = retailPaidInvoices.reduce((s, inv) => s + invoiceDisplayPaid(inv), 0);
+  const wholesalePaidSales = wholesalePaidInvoices.reduce((s, inv) => s + invoiceDisplayPaid(inv), 0);
+  const retailCreditSales = retailCreditInvoices.reduce((s, inv) => s + invoiceDisplayPaid(inv), 0);
+  const wholesaleCreditSales = wholesaleCreditInvoices.reduce((s, inv) => s + invoiceDisplayPaid(inv), 0);
+  const totalSales = retailPaidSales + wholesalePaidSales + retailCreditSales + wholesaleCreditSales;
+  const totalSalesQty = sumQty(footerTotalsInvoices);
   const retailPaidDifference = retailPaidInvoices.reduce(
     (s, inv) => s + (invoiceDisplayPaid(inv) - invoiceDisplayTotal(inv)),
     0,
@@ -598,10 +603,6 @@ export default function Invoices() {
   const wholesaleCreditQty = sumQty(wholesaleCreditInvoices);
   const creditDifference = retailCreditDifference + wholesaleCreditDifference;
 
-  const pendingAmount = filteredInvoices
-    .filter((inv) => String(inv.invoice_type || '').toLowerCase() === 'pending')
-    .reduce((s, inv) => s + parseAmount(inv.display_total ?? inv.total), 0);
-
   const replacementProfitSummary = rawData?.replacement_profit_summary || null;
   const standaloneReplRefunded = parseAmount(replacementProfitSummary?.standalone_refunded_total);
   const standaloneReplCostRecovered = parseAmount(replacementProfitSummary?.standalone_cost_recovered_total);
@@ -609,6 +610,9 @@ export default function Invoices() {
   const standaloneReplItemsCount = Number(replacementProfitSummary?.items_count || 0);
   const exchangeProfitTotal = parseAmount(replacementProfitSummary?.exchange_profit_total);
   const exchangeItemsCount = Number(replacementProfitSummary?.exchange_items_count || 0);
+  const repairProfitSummary = rawData?.repair_profit_summary || null;
+  const repairProfit = parseAmount(repairProfitSummary?.repair_profit);
+  const repairProfitCount = Number(repairProfitSummary?.count || 0);
   const replacementCostTotal = showReplacement
     ? -filteredInvoices.reduce((s, inv) => s + invoiceDisplayTotal(inv), 0)
     : 0;
@@ -616,7 +620,7 @@ export default function Invoices() {
     ? -filteredInvoices.reduce((s, inv) => s + invoiceDisplayPaid(inv), 0)
     : 0;
   const replacementMarginTotal = replacementPaidTotal - replacementCostTotal;
-  const combinedProfit = paidDifference + creditDifference + replacementMarginImpact;
+  const combinedProfit = paidDifference + creditDifference + replacementMarginImpact + repairProfit;
 
   // Exchange-only bifurcation (computed strictly from exchange_snapshots, never mixed with whole-invoice costing)
   const exchangeBifurcation = (() => {
@@ -1352,18 +1356,66 @@ export default function Invoices() {
               )}
               {canSeeTotalColumn && filteredInvoices.length > 0 && !showExchange && (
                 <>
-                  <TableRow className="bg-green-50/80 border-t border-gray-200 font-medium">
+                  <TableRow
+                    className="bg-green-50/80 border-t border-gray-200 font-medium cursor-pointer hover:bg-green-100/70 transition-colors"
+                    onClick={() => setShowSalesBifurcation((prev) => !prev)}
+                  >
                     <TableCell colSpan={5}>
-                      <span>Total Sales</span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <ChevronDown className={`h-4 w-4 text-gray-500 transition-transform ${showSalesBifurcation ? 'rotate-180' : ''}`} />
+                        <span>Total Sales</span>
+                      </span>
                       <span className="ml-2 text-xs text-gray-500 font-normal">
-                        ({formatQuantity(paidSalesQty)} qty) — Cash / UPI / Mixed collected on paid bills
+                        ({formatQuantity(totalSalesQty)} qty) — Paid (Cash / UPI / Mixed) + Credit (Retail &amp; Wholesale)
                       </span>
                     </TableCell>
-                    <TableCell align="right" className={paidSales < 0 ? 'text-red-600' : 'text-green-700'}>
-                      {formatSignedINR(paidSales)}
+                    <TableCell align="right" className={totalSales < 0 ? 'text-red-600' : 'text-green-700'}>
+                      {formatSignedINR(totalSales)}
                     </TableCell>
                     <TableCell>{' '}</TableCell>
                   </TableRow>
+                  {showSalesBifurcation && (
+                    <>
+                      <TableRow className="bg-green-50/30 border-t border-green-100 text-xs">
+                        <TableCell colSpan={5} className="pl-8 text-gray-600">
+                          Retail Paid ({formatQuantity(retailPaidQty)} qty) — Cash / UPI / Mixed
+                        </TableCell>
+                        <TableCell align="right" className="text-gray-700 font-medium">
+                          {formatSignedINR(retailPaidSales)}
+                        </TableCell>
+                        <TableCell>{' '}</TableCell>
+                      </TableRow>
+                      <TableRow className="bg-green-50/30 border-t border-green-100 text-xs">
+                        <TableCell colSpan={5} className="pl-8 text-gray-600">
+                          Retail Credit ({formatQuantity(retailCreditQty)} qty) — Credit done on day
+                        </TableCell>
+                        <TableCell align="right" className="text-amber-800 font-medium">
+                          {formatSignedINR(retailCreditSales)}
+                        </TableCell>
+                        <TableCell>{' '}</TableCell>
+                      </TableRow>
+                      {wholesalePaidInvoices.length > 0 && (
+                        <TableRow className="bg-green-50/30 border-t border-green-100 text-xs">
+                          <TableCell colSpan={5} className="pl-8 text-gray-600">
+                            Wholesale Paid ({formatQuantity(wholesalePaidQty)} qty) — Cash / UPI / Mixed
+                          </TableCell>
+                          <TableCell align="right" className="text-gray-700 font-medium">
+                            {formatSignedINR(wholesalePaidSales)}
+                          </TableCell>
+                          <TableCell>{' '}</TableCell>
+                        </TableRow>
+                      )}
+                      <TableRow className="bg-green-50/30 border-t border-green-100 text-xs">
+                        <TableCell colSpan={5} className="pl-8 text-gray-600">
+                          Wholesale Credit ({formatQuantity(wholesaleCreditQty)} qty) — Credit done on day
+                        </TableCell>
+                        <TableCell align="right" className="text-orange-800 font-medium">
+                          {formatSignedINR(wholesaleCreditSales)}
+                        </TableCell>
+                        <TableCell>{' '}</TableCell>
+                      </TableRow>
+                    </>
+                  )}
                   <TableRow className="bg-gray-50 border-t border-gray-200 font-medium">
                     <TableCell colSpan={5}>
                       <span>Retail Profit</span>
@@ -1399,18 +1451,6 @@ export default function Invoices() {
                     </TableCell>
                     <TableCell align="right" className={wholesaleCreditDifference < 0 ? 'text-red-600' : 'text-orange-800'}>
                       {formatSignedINR(wholesaleCreditDifference)}
-                    </TableCell>
-                    <TableCell>{' '}</TableCell>
-                  </TableRow>
-                  <TableRow className="bg-yellow-50/80 border-t border-gray-200 font-medium">
-                    <TableCell colSpan={5}>
-                      <span>Pending</span>
-                      <span className="ml-2 text-xs text-yellow-800/80 font-normal">
-                        — Unsettled draft bills (not included in profit)
-                      </span>
-                    </TableCell>
-                    <TableCell align="right" className={pendingAmount < 0 ? 'text-red-600' : 'text-yellow-800'}>
-                      {formatSignedINR(pendingAmount)}
                     </TableCell>
                     <TableCell>{' '}</TableCell>
                   </TableRow>
@@ -1462,11 +1502,23 @@ export default function Invoices() {
                     </TableCell>
                     <TableCell>{' '}</TableCell>
                   </TableRow>
+                  <TableRow className="bg-purple-50/70 border-t border-gray-200 font-medium">
+                    <TableCell colSpan={5}>
+                      <span>Repairing Profit</span>
+                      <span className="ml-2 text-xs text-purple-800/80 font-normal">
+                        ({repairProfitCount} job{repairProfitCount === 1 ? '' : 's'}) — Done &amp; Delivered repair jobs
+                      </span>
+                    </TableCell>
+                    <TableCell align="right" className={repairProfit < 0 ? 'text-red-600' : 'text-purple-800'}>
+                      {formatSignedINR(repairProfit)}
+                    </TableCell>
+                    <TableCell>{' '}</TableCell>
+                  </TableRow>
                   <TableRow className="bg-gray-100 border-t-2 border-gray-300 font-semibold">
                     <TableCell colSpan={5}>
                       <span>Grand Total Profit</span>
                       <span className="ml-2 text-xs text-gray-600 font-normal">
-                        — Retail + Wholesale Credit − Replacement
+                        — Retail + Wholesale Credit + Repairing − Replacement
                       </span>
                     </TableCell>
                     <TableCell align="right" className={combinedProfit < 0 ? 'text-red-600' : 'text-emerald-700'}>
@@ -1652,9 +1704,40 @@ export default function Invoices() {
             )}
             {canSeeTotalColumn && filteredInvoices.length > 0 && !showExchange && (
               <div className="rounded-lg border border-gray-200 bg-gray-50 space-y-2 px-4 py-3 text-sm font-medium">
-                <div className="flex justify-between items-center">
-                  <span className="text-gray-700">Total Sales ({formatQuantity(paidSalesQty)} qty)</span>
-                  <span className={paidSales < 0 ? 'text-red-600' : 'text-green-700'}>{formatSignedINR(paidSales)}</span>
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setShowSalesBifurcation((prev) => !prev)}
+                    className="w-full flex justify-between items-center text-left"
+                  >
+                    <span className="inline-flex items-center gap-1.5 text-gray-700">
+                      <ChevronDown className={`h-4 w-4 text-gray-500 transition-transform ${showSalesBifurcation ? 'rotate-180' : ''}`} />
+                      <span>Total Sales ({formatQuantity(totalSalesQty)} qty)</span>
+                    </span>
+                    <span className={totalSales < 0 ? 'text-red-600' : 'text-green-700'}>{formatSignedINR(totalSales)}</span>
+                  </button>
+                  {showSalesBifurcation && (
+                    <div className="mt-1.5 pl-5 space-y-1 text-xs font-normal text-gray-600 border-l-2 border-green-200">
+                      <div className="flex justify-between">
+                        <span>Retail Paid ({formatQuantity(retailPaidQty)} qty)</span>
+                        <span className="font-medium text-gray-800">{formatSignedINR(retailPaidSales)}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Retail Credit ({formatQuantity(retailCreditQty)} qty)</span>
+                        <span className="font-medium text-amber-800">{formatSignedINR(retailCreditSales)}</span>
+                      </div>
+                      {wholesalePaidInvoices.length > 0 && (
+                        <div className="flex justify-between">
+                          <span>Wholesale Paid ({formatQuantity(wholesalePaidQty)} qty)</span>
+                          <span className="font-medium text-gray-800">{formatSignedINR(wholesalePaidSales)}</span>
+                        </div>
+                      )}
+                      <div className="flex justify-between">
+                        <span>Wholesale Credit ({formatQuantity(wholesaleCreditQty)} qty)</span>
+                        <span className="font-medium text-orange-800">{formatSignedINR(wholesaleCreditSales)}</span>
+                      </div>
+                    </div>
+                  )}
                 </div>
                 <div className="flex justify-between items-center">
                   <span className="text-gray-700">Retail Profit ({formatQuantity(retailProfitQty)} qty)</span>
@@ -1671,10 +1754,6 @@ export default function Invoices() {
                   <span className={wholesaleCreditDifference < 0 ? 'text-red-600' : 'text-orange-800'}>{formatSignedINR(wholesaleCreditDifference)}</span>
                 </div>
                 <div className="flex justify-between items-center">
-                  <span className="text-gray-700">Pending</span>
-                  <span className={pendingAmount < 0 ? 'text-red-600' : 'text-yellow-800'}>{formatSignedINR(pendingAmount)}</span>
-                </div>
-                <div className="flex justify-between items-center">
                   <span className="text-gray-700">
                     Replacement Profit Less (−) ({standaloneReplItemsCount} item{standaloneReplItemsCount === 1 ? '' : 's'})
                     {standaloneReplRefunded > 0 && (
@@ -1687,10 +1766,14 @@ export default function Invoices() {
                     {formatSignedINR(replacementMarginImpact)}
                   </span>
                 </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-gray-700">Repairing Profit ({repairProfitCount} job{repairProfitCount === 1 ? '' : 's'})</span>
+                  <span className={repairProfit < 0 ? 'text-red-600' : 'text-purple-800'}>{formatSignedINR(repairProfit)}</span>
+                </div>
                 <div className="flex justify-between items-center pt-2 border-t border-gray-200 font-semibold">
                   <span className="text-gray-700">
                     Grand Total Profit
-                    <span className="block text-[11px] text-gray-500 font-normal">Retail + Wholesale Credit − Replacement</span>
+                    <span className="block text-[11px] text-gray-500 font-normal">Retail + Wholesale Credit + Repairing − Replacement</span>
                   </span>
                   <span className={combinedProfit < 0 ? 'text-red-600' : 'text-emerald-700'}>{formatSignedINR(combinedProfit)}</span>
                 </div>

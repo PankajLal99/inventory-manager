@@ -809,6 +809,48 @@ def filter_repair_invoices_for_repair_profit(queryset, date_from, date_to):
     return queryset
 
 
+def _compute_repair_profit_summary(
+    *,
+    store=None,
+    customer=None,
+    search=None,
+    date=None,
+    date_from=None,
+    date_to=None,
+    page_date=None,
+):
+    """Compute repair profit for the current Invoices page scope (aligns with Repairs & Dashboard)."""
+    eff_from = page_date or date or date_from
+    eff_to = page_date or date or date_to
+    repair_stores = Store.objects.filter(shop_type='repair')
+    if store:
+        repair_stores = repair_stores.filter(id=store)
+    repair_inv = (
+        Invoice.objects.filter(
+            store__in=repair_stores,
+            repair__isnull=False,
+            is_replacement_return=False,
+            repair__status__in=['done', 'delivered'],
+        )
+        .exclude(status__in=['void', 'draft'])
+        .exclude(invoice_type='pending')
+    )
+    if customer:
+        repair_inv = repair_inv.filter(customer_id=customer)
+    if search:
+        repair_inv = repair_inv.filter(
+            Q(invoice_number__icontains=search)
+            | Q(customer__name__icontains=search)
+        )
+    repair_inv = filter_repair_invoices_for_repair_profit(repair_inv, eff_from, eff_to)
+    repair_qs = annotate_invoice_list_profit(repair_inv, profile='repair_list')
+    repair_rows, repair_profit = compute_invoice_list_profits(repair_qs)
+    return {
+        'repair_profit': float(repair_profit),
+        'count': len(repair_rows),
+    }
+
+
 def filter_repair_shop_invoices_by_delivered_delivery_date(queryset, date_from, date_to):
     """
     Dashboard Total Cash / Total Online / credit repair rows: attribute only after handover.
@@ -4420,6 +4462,14 @@ def invoice_list_create(request):
                 date_to=date_to,
                 visible_invoice_ids=invoice_ids,
             )
+            repair_profit_summary = _compute_repair_profit_summary(
+                store=store,
+                customer=customer,
+                search=search,
+                date=date,
+                date_from=date_from,
+                date_to=date_to,
+            )
             return Response({
                 'results': results,
                 'count': count,
@@ -4430,6 +4480,7 @@ def invoice_list_create(request):
                 'total_pages': total_pages,
                 'page_date': None,
                 'replacement_profit_summary': replacement_profit_summary,
+                'repair_profit_summary': repair_profit_summary,
                 'overall_pending_summary': _compute_overall_pending_summary(),
             })
 
@@ -4445,6 +4496,14 @@ def invoice_list_create(request):
                 date_to=date_to,
                 visible_invoice_ids=invoice_ids,
             )
+            repair_profit_summary = _compute_repair_profit_summary(
+                store=store,
+                customer=customer,
+                search=search,
+                date=date,
+                date_from=date_from,
+                date_to=date_to,
+            )
             return Response({
                 'results': results,
                 'count': len(results),
@@ -4455,6 +4514,7 @@ def invoice_list_create(request):
                 'total_pages': 1,
                 'page_date': None,
                 'replacement_profit_summary': replacement_profit_summary,
+                'repair_profit_summary': repair_profit_summary,
                 'overall_pending_summary': _compute_overall_pending_summary(),
             })
 
@@ -4504,6 +4564,12 @@ def invoice_list_create(request):
             page_date=page_date,
             visible_invoice_ids=invoice_ids,
         )
+        repair_profit_summary = _compute_repair_profit_summary(
+            store=store,
+            customer=customer,
+            search=search,
+            page_date=page_date,
+        )
         return Response({
             'results': results,
             'count': len(results),
@@ -4514,6 +4580,7 @@ def invoice_list_create(request):
             'total_pages': total_pages,
             'page_date': page_date.isoformat() if page_date else None,
             'replacement_profit_summary': replacement_profit_summary,
+            'repair_profit_summary': repair_profit_summary,
             'overall_pending_summary': _compute_overall_pending_summary(),
         })
     else:  # POST
