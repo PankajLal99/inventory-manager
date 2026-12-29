@@ -1294,16 +1294,37 @@ def openwa_send_view(request):
     text = str(data.get('text') or data.get('message') or '').strip()
     file_url = str(data.get('file_url') or '').strip()
     file_base64 = str(data.get('file_base64') or data.get('image_base64') or '').strip()
+    html_content = str(data.get('html_content') or '').strip()
     filename = str(data.get('filename') or data.get('image_filename') or '').strip()
     mimetype = str(data.get('mimetype') or '').strip()
     contact_name = str(data.get('contact_name') or '').strip()
     bypass_rate_cap = bool(data.get('bypass_rate_cap', True))
 
-    if not to or (not text and not file_url and not file_base64):
+    if not to or (not text and not file_url and not file_base64 and not html_content):
         return Response(
-            {'detail': 'to and at least one of text, file_url, or file_base64 are required.'},
+            {'detail': 'to and at least one of text, file_url, file_base64, or html_content are required.'},
             status=status.HTTP_400_BAD_REQUEST,
         )
+
+    if not file_base64 and not file_url and html_content:
+        import base64 as _base64
+        import io as _io
+        try:
+            from xhtml2pdf import pisa
+        except ImportError:
+            return Response({'detail': 'PDF renderer (xhtml2pdf) is not installed on server.'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        pdf_buf = _io.BytesIO()
+        pisa_status = pisa.CreatePDF(html_content, dest=pdf_buf, encoding='utf-8')
+        pdf_bytes = pdf_buf.getvalue()
+        if pisa_status.err or not pdf_bytes:
+            return Response({'detail': 'Failed to render html_content to PDF.'}, status=status.HTTP_400_BAD_REQUEST)
+        file_base64 = _base64.b64encode(pdf_bytes).decode('ascii')
+        if not filename:
+            filename = 'document.pdf'
+        elif not filename.lower().endswith('.pdf'):
+            filename = f'{filename}.pdf'
+        if not mimetype:
+            mimetype = 'application/pdf'
 
     base_url, pat = _intraflow_config()
     if not base_url:

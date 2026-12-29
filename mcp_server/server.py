@@ -808,12 +808,16 @@ async def send_openwa_message(
     text: str | None = "",
     file_url: str | None = "",
     file_base64: str | None = "",
+    html_content: str | None = "",
     filename: str | None = "",
     mimetype: str | None = "",
     contact_name: str | None = "",
     bypass_rate_cap: bool | None = True,
 ) -> dict[str, Any]:
-    """Send a WhatsApp message or PDF/document/image attachment via OpenWA to a personal phone number (with country code, e.g. 918871435300), @g.us group JID, or chat.whatsapp.com invite link."""
+    """Send a WhatsApp message or PDF/document/image attachment via OpenWA to a personal phone number (with country code, e.g. 918871435300), @g.us group JID, or chat.whatsapp.com invite link.
+
+    For generated reports/PDFs, pass `html_content` (clean HTML with tables/CSS) and `filename` (e.g. 'Report.pdf') — the server renders it to a PDF and sends it via OpenWA without needing base64.
+    """
     payload: dict[str, Any] = {
         "to": (to or "").strip(),
         "text": (text or "").strip(),
@@ -824,6 +828,8 @@ async def send_openwa_message(
         payload["file_url"] = file_url.strip()
     if file_base64 and file_base64.strip():
         payload["file_base64"] = file_base64.strip()
+    if html_content and html_content.strip():
+        payload["html_content"] = html_content.strip()
     if filename and filename.strip():
         payload["filename"] = filename.strip()
     if mimetype and mimetype.strip():
