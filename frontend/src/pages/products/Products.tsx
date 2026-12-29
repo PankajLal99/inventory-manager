@@ -1737,7 +1737,7 @@ export default function Products() {
     adjustmentMutation.mutate(submitData);
   };
 
-  const listEmptyMessage = isLoading
+  const listEmptyMessage = isLoading || (isFetching && loadedProducts.length === 0)
     ? 'Loading products...'
     : (tagFilter === 'defective' && isFetchingDefectiveBarcodes)
       ? 'Loading defective barcodes...'
