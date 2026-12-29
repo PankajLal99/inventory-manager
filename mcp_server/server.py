@@ -85,8 +85,8 @@ mcp = FastMCP(
         "only set `dry_run=False` to send a real WhatsApp message after the user confirms. "
         "To send direct WhatsApp messages or PDFs/documents/images to any personal phone number (e.g. 918871435300), "
         "@g.us group JID, or chat.whatsapp.com invite link via OpenWA, use `send_openwa_message`. "
-        "When sending a generated report or large PDF from ChatGPT, pass `html_content` (clean HTML with tables/CSS) "
-        "and `filename` (e.g. 'Report.pdf') instead of `file_base64` or sandbox:/ URLs — the server renders it to a PDF and sends it via OpenWA. "
+        "IMPORTANT for ChatGPT-generated reports or PDFs: NEVER pass `sandbox:/` URLs in `file_url` and NEVER pass large `file_base64` strings (they fail tool-call serialization). "
+        "Instead, ALWAYS pass `html_content` (clean HTML with headings, summary, and tables) and `filename` (e.g. 'Report.pdf') — the server renders it to a PDF and sends it via OpenWA. "
         "Use `call_api` or `execute_api_batch` for other writes."
     ),
     stateless_http=True,
@@ -820,7 +820,9 @@ async def send_openwa_message(
 ) -> dict[str, Any]:
     """Send a WhatsApp message or PDF/document/image attachment via OpenWA to a personal phone number (with country code, e.g. 918871435300), @g.us group JID, or chat.whatsapp.com invite link.
 
-    For generated reports/PDFs, pass `html_content` (clean HTML with tables/CSS) and `filename` (e.g. 'Report.pdf') — the server renders it to a PDF and sends it via OpenWA without needing base64.
+    IMPORTANT for generated reports/PDFs: DO NOT pass `sandbox:/` paths in `file_url` and DO NOT pass large `file_base64` strings.
+    Instead, pass `html_content` (clean HTML with headings and tables) and `filename` (e.g. 'Report.pdf') — the server renders it to a PDF automatically.
+    Only use `file_url` for public https:// URLs, or `file_base64` for small files (<50 KB).
     """
     payload: dict[str, Any] = {
         "to": (to or "").strip(),
