@@ -345,16 +345,25 @@ def _apply_replacement_pos_checkout(
         if item.original_invoice_item:
             barcode_obj = resolve_invoice_item_barcode(item.original_invoice_item, scanned_override=None, relink=False)
         if barcode_obj:
-            ok, msg = validate_barcode_for_replacement(barcode_obj)
-            if not ok:
-                raise ValueError(msg or 'Barcode became ineligible.')
+            # For pending drafts created after immediate-return was enabled, the
+            # barcode/stock return was already applied at draft creation.
+            already_applied_on_pending = (
+                invoice.replacement_mode == 'pending' and barcode_obj.tag != 'sold'
+            )
+            if not already_applied_on_pending:
+                ok, msg = validate_barcode_for_replacement(barcode_obj)
+                if not ok:
+                    raise ValueError(msg or 'Barcode became ineligible.')
+        else:
+            already_applied_on_pending = invoice.replacement_mode == 'pending'
 
         product = item.product
         if product and product.track_inventory and not barcode_obj:
             pname = product.name if product else 'item'
             raise ValueError(f'Cannot finalize: barcode missing on original line ({pname}).')
 
-        _apply_barcode_stock_for_return(item, tag, physical_store)
+        if not already_applied_on_pending:
+            _apply_barcode_stock_for_return(item, tag, physical_store)
 
     if st == 'mixed':
         invoice.invoice_type = 'mixed'
@@ -755,6 +764,25 @@ def _replacement_pos_create_body(request):
             upi_amount=upi_amt_req,
             replacement_effective_at=replacement_effective_at,
         )
+    else:
+        # Pending replacement drafts still return the physical product immediately
+        # so barcodes move out of 'sold' into their return_tag ('returned'/'defective'/'unknown').
+        for item in invoice.items.select_related(
+            'product', 'variant', 'original_invoice_item', 'original_invoice_item__invoice'
+        ).all():
+            tag = (item.replacement_return_tag or '').strip().lower()
+            if tag not in RETURN_TAGS:
+                tag = 'returned'
+            barcode_obj = None
+            if item.original_invoice_item:
+                barcode_obj = resolve_invoice_item_barcode(
+                    item.original_invoice_item, scanned_override=None, relink=False
+                )
+            if barcode_obj:
+                ok, msg = validate_barcode_for_replacement(barcode_obj)
+                if not ok:
+                    raise ValueError(msg or 'Barcode became ineligible.')
+            _apply_barcode_stock_for_return(item, tag, invoice.store)
 
     if replacement_cart is not None:
         replacement_cart.status = 'completed'
@@ -848,7 +876,7 @@ def rollback_replacement_invoice_on_delete(invoice, request, *, restore_stock: b
       or moved out as defective; then subtract added stock (for non-defective lines)
       and restore barcode.tag back to 'sold'.
     """
-    if invoice.status == 'draft' or (
+    if (
         invoice.status == 'void'
         and invoice.invoice_type == 'pending'
         and not invoice.payments.exists()

@@ -2474,6 +2474,8 @@ class ReplacementPosAPITests(APITestCase):
         self.assertTrue(inv.is_replacement_return)
         self.assertEqual(inv.status, 'draft')
         self.assertEqual(inv.invoice_type, 'pending')
+        self.barcode.refresh_from_db()
+        self.assertEqual(self.barcode.tag, 'returned')
 
     def test_replacement_pos_create_instant_restores_barcode_and_credit(self):
         url = reverse('replacement-pos-create')
