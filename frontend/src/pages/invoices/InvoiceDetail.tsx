@@ -372,6 +372,7 @@ export default function InvoiceDetail() {
   const [replUpiAmount, setReplUpiAmount] = useState('');
   const [replReplacementDate, setReplReplacementDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
   const [replLinePrices, setReplLinePrices] = useState<Record<number, string>>({});
+  const [replActualSoldPrices, setReplActualSoldPrices] = useState<Record<number, string>>({});
 
   // Debounce customer search input
   useEffect(() => {
@@ -407,12 +408,17 @@ export default function InvoiceDetail() {
     }
     if (inv?.is_replacement_return && inv?.replacement_mode === 'pending' && Array.isArray(inv?.items)) {
       const initialPrices: Record<number, string> = {};
+      const initialActual: Record<number, string> = {};
       for (const it of inv.items) {
         const raw = it.accepted_return_price ?? it.manual_unit_price ?? '';
         const num = parseFloat(String(raw));
         initialPrices[it.id] = Number.isFinite(num) && num > 0 ? String(num) : '';
+        const actRaw = it.actual_sold_unit_price ?? it.original_sold_unit_price ?? '';
+        const actNum = parseFloat(String(actRaw));
+        initialActual[it.id] = Number.isFinite(actNum) && actNum > 0 ? String(actNum) : '';
       }
       setReplLinePrices(initialPrices);
+      setReplActualSoldPrices(initialActual);
       if (inv?.customer) {
         setReplSettlementType('credit');
       }
@@ -812,7 +818,11 @@ export default function InvoiceDetail() {
       replacement_date?: string;
       cash_amount?: string | null;
       upi_amount?: string | null;
-      lines?: Array<{ invoice_item_id: number; accepted_return_price: string }>;
+      lines?: Array<{
+        invoice_item_id: number;
+        accepted_return_price: string;
+        actual_sold_unit_price?: string | null;
+      }>;
     }) =>
       posApi.replacement.replacementPos.finalize(invoiceId, payload),
     onSuccess: async () => {
@@ -4281,11 +4291,18 @@ export default function InvoiceDetail() {
             {/* ---- Replacement-return finalize UI (pending mode settlement) ---- */}
             {inv?.is_replacement_return && inv?.replacement_mode === 'pending' && inv?.status === 'draft' ? (() => {
               const replItems = Array.isArray(inv?.items) ? inv.items : [];
+              const getItemMaxSold = (it: any) => {
+                const origSold = parseFloat(String(it.original_sold_unit_price ?? it.unit_price ?? '0')) || 0;
+                if (isAdmin && it.original_is_pending_cleared) {
+                  const editedAct = parseFloat(replActualSoldPrices[it.id] ?? '') || 0;
+                  return Math.max(origSold, editedAct);
+                }
+                const actualSold = it.actual_sold_unit_price != null ? parseFloat(String(it.actual_sold_unit_price)) || 0 : origSold;
+                return Math.max(origSold, actualSold);
+              };
               const replSoldTotal = replItems.reduce((sum: number, it: any) => {
                 const qty = parseFloat(String(it.quantity ?? '1')) || 0;
-                const origSold = parseFloat(String(it.original_sold_unit_price ?? it.unit_price ?? '0')) || 0;
-                const actualSold = it.actual_sold_unit_price != null ? parseFloat(String(it.actual_sold_unit_price)) || 0 : origSold;
-                return sum + qty * Math.max(origSold, actualSold);
+                return sum + qty * getItemMaxSold(it);
               }, 0);
               const replAcceptedTotal = replItems.reduce((sum: number, it: any) => {
                 const qty = parseFloat(String(it.quantity ?? '1')) || 0;
@@ -4294,9 +4311,7 @@ export default function InvoiceDetail() {
               }, 0);
               const replExtraMargin = replSoldTotal - replAcceptedTotal;
               const hasOverMaxLine = replItems.some((it: any) => {
-                const origSold = parseFloat(String(it.original_sold_unit_price ?? it.unit_price ?? '0')) || 0;
-                const actualSold = it.actual_sold_unit_price != null ? parseFloat(String(it.actual_sold_unit_price)) || 0 : origSold;
-                const maxAllowed = Math.max(origSold, actualSold);
+                const maxAllowed = getItemMaxSold(it);
                 const rate = parseFloat(replLinePrices[it.id] ?? '') || 0;
                 return maxAllowed > 0 && rate > maxAllowed + 0.001;
               });
@@ -4327,9 +4342,7 @@ export default function InvoiceDetail() {
                     {replItems.map((it: any) => {
                       const qty = parseFloat(String(it.quantity ?? '1')) || 0;
                       const origCost = parseFloat(String(it.purchase_price ?? it.product_purchase_price ?? '0')) || 0;
-                      const origSold = parseFloat(String(it.original_sold_unit_price ?? it.unit_price ?? '0')) || 0;
-                      const actualSold = it.actual_sold_unit_price != null ? parseFloat(String(it.actual_sold_unit_price)) || 0 : origSold;
-                      const maxAllowed = Math.max(origSold, actualSold);
+                      const maxAllowed = getItemMaxSold(it);
                       const margin = maxAllowed - origCost;
                       const rawVal = replLinePrices[it.id] ?? '';
                       const rateNum = parseFloat(rawVal) || 0;
@@ -4405,13 +4418,36 @@ export default function InvoiceDetail() {
                               <div className="text-[10px] font-semibold uppercase text-gray-500">Orig. Cost</div>
                               <div className="text-sm font-bold text-gray-900">₹{formatNumber(origCost)}</div>
                             </div>
-                            <div className="border border-gray-200 rounded-lg px-2.5 py-1.5 text-center min-w-[86px] flex flex-col justify-center">
-                              <div className="text-[10px] font-semibold uppercase text-gray-500">Sold Price</div>
-                              <div className="text-sm font-bold text-gray-900">₹{formatNumber(maxAllowed)}</div>
-                              <div className={`text-[10px] font-semibold ${margin >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
-                                Margin ₹{formatNumber(margin)}
+                            {!it.original_is_pending_cleared && (
+                              <div className="border border-gray-200 rounded-lg px-2.5 py-1.5 text-center min-w-[86px] flex flex-col justify-center">
+                                <div className="text-[10px] font-semibold uppercase text-gray-500">Sold Price</div>
+                                <div className="text-sm font-bold text-gray-900">₹{formatNumber(maxAllowed)}</div>
+                                <div className={`text-[10px] font-semibold ${margin >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+                                  Margin ₹{formatNumber(margin)}
+                                </div>
                               </div>
-                            </div>
+                            )}
+                            {isAdmin && it.original_is_pending_cleared && (
+                              <div className="border border-indigo-200 bg-indigo-50/40 rounded-lg px-2.5 py-1.5 w-32 flex flex-col justify-center">
+                                <label className="block text-[10px] font-semibold uppercase text-indigo-700 text-right mb-0.5">
+                                  Actual Sold (₹)
+                                </label>
+                                <Input
+                                  type="number"
+                                  step="0.01"
+                                  min="0"
+                                  placeholder="0"
+                                  title="Owner/Admin only: real price charged on bulk-settled bill"
+                                  value={replActualSoldPrices[it.id] ?? ''}
+                                  onChange={(e) => {
+                                    const v = e.target.value;
+                                    setReplActualSoldPrices((prev) => ({ ...prev, [it.id]: v }));
+                                  }}
+                                  className="h-8 text-sm font-bold text-right border-indigo-300 bg-white"
+                                />
+                                <div className="text-[10px] text-indigo-600 text-right mt-0.5">Bulk-settled</div>
+                              </div>
+                            )}
                             {tagStr && (
                               <div className={`border rounded-lg px-2.5 py-1.5 text-center flex flex-col justify-center min-w-[74px] ${tagBadgeCls}`}>
                                 <div className="text-[10px] font-semibold uppercase opacity-80">Tag</div>
@@ -4612,6 +4648,14 @@ export default function InvoiceDetail() {
                         lines: replItems.map((it: any) => ({
                           invoice_item_id: Number(it.id),
                           accepted_return_price: String(parseFloat(replLinePrices[it.id] ?? '0') || 0),
+                          ...(isAdmin && it.original_is_pending_cleared
+                            ? {
+                                actual_sold_unit_price:
+                                  replActualSoldPrices[it.id] !== undefined && replActualSoldPrices[it.id] !== ''
+                                    ? String(parseFloat(replActualSoldPrices[it.id]) || 0)
+                                    : null,
+                              }
+                            : {}),
                         })),
                       });
                     }}

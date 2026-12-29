@@ -803,6 +803,7 @@ def global_search(request):
                         'invoice_id': r_inv.id,
                         'invoice_number': r_inv.invoice_number,
                         'replacement_date': r_date,
+                        'created_at': r_inv.created_at.isoformat() if r_inv.created_at else None,
                         'customer_name': r_inv.customer.name if r_inv.customer else None,
                         'original_customer_name': r_ii.original_customer_name or None,
                         'return_tag': r_ii.replacement_return_tag or None,

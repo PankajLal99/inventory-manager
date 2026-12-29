@@ -899,11 +899,34 @@ def replacement_pos_finalize(request, pk):
                 if item.original_sold_unit_price is not None
                 else item.unit_price or Decimal('0.00')
             ).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
-            actual_q = (
-                item.actual_sold_unit_price.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
-                if item.actual_sold_unit_price is not None
-                else None
-            )
+
+            actual_raw = raw_line.get('actual_sold_unit_price')
+            if actual_raw not in (None, ''):
+                if not _is_owner_or_admin(request.user):
+                    return Response(
+                        {'error': 'Only Owner/Admin can enter actual_sold_unit_price.'},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if not (item.original_invoice and item.original_invoice.pending_cleared_at is not None):
+                    return Response(
+                        {'error': 'Actual sold price override is only allowed on pending-cleared bills.'},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                try:
+                    actual_dec = _parse_decimal(actual_raw, 'actual_sold_unit_price')
+                    if actual_dec < Decimal('0'):
+                        raise ValueError('actual_sold_unit_price cannot be negative.')
+                except ValueError as e:
+                    return Response({'error': str(e), 'message': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+                actual_q = actual_dec.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                item.actual_sold_unit_price = actual_q
+            else:
+                actual_q = (
+                    item.actual_sold_unit_price.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                    if item.actual_sold_unit_price is not None
+                    else None
+                )
+
             max_allowed = max(ceil_u_q, actual_q) if actual_q is not None else ceil_u_q
             if max_allowed > Decimal('0.00') and accepted_q > max_allowed:
                 return Response(
@@ -917,7 +940,14 @@ def replacement_pos_finalize(request, pk):
             item.manual_unit_price = accepted_q
             item.accepted_return_price = accepted_q
             item.line_total = (item.quantity * accepted_q).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
-            item.save(update_fields=['manual_unit_price', 'accepted_return_price', 'line_total'])
+            item.save(
+                update_fields=[
+                    'manual_unit_price',
+                    'accepted_return_price',
+                    'line_total',
+                    'actual_sold_unit_price',
+                ]
+            )
 
         update_invoice_totals(invoice)
 

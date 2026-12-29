@@ -333,7 +333,11 @@ export const posApi = {
           replacement_date?: string;
           cash_amount?: string | null;
           upi_amount?: string | null;
-          lines?: Array<{ invoice_item_id: number; accepted_return_price: string }>;
+          lines?: Array<{
+            invoice_item_id: number;
+            accepted_return_price: string;
+            actual_sold_unit_price?: string | null;
+          }>;
         }
       ) =>
         api.post(`/pos/replacement-pos/${id}/finalize/`, data),
