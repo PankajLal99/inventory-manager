@@ -57,6 +57,7 @@ interface Invoice {
   store: number;
   store_name?: string;
   customer: number | null;
+  credit_customer_id?: number | null;
   customer_name: string | null;
   customer_group_name?: string | null;
   status: string;
@@ -1292,13 +1293,13 @@ export default function Invoices() {
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center gap-1.5">
-                        {invoice.customer && (
+                        {invoice.credit_customer_id && (
                           <Button
                             variant="outline"
                             size="sm"
                             onClick={(e) => {
                               e.stopPropagation();
-                              navigate(`/credit-ledger/${invoice.customer}`);
+                              navigate(`/credit-ledger/${invoice.credit_customer_id}`);
                             }}
                             className="gap-1.5"
                             title="Open customer credit ledger"
@@ -1663,14 +1664,14 @@ export default function Invoices() {
                           <div className="text-sm font-semibold text-green-600">₹{formatNumber(invoiceDisplayPaid(invoice))}</div>
                         </div>
                       </div>
-                      {invoice.customer && (
+                      {invoice.credit_customer_id && (
                         <div className="mt-3 pt-2 border-t border-gray-100 flex justify-end">
                           <Button
                             variant="outline"
                             size="sm"
                             onClick={(e) => {
                               e.stopPropagation();
-                              navigate(`/credit-ledger/${invoice.customer}`);
+                              navigate(`/credit-ledger/${invoice.credit_customer_id}`);
                             }}
                             className="gap-1.5"
                           >

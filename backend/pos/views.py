@@ -4158,6 +4158,15 @@ def _serialize_invoice_list_fast(queryset):
     invoice_ids = [r['id'] for r in rows]
     pending_invoice_ids = [r['id'] for r in rows if r['invoice_type'] == 'pending']
 
+    from backend.credit.models import CreditCustomer
+    customer_ids = {r['customer_id'] for r in rows if r['customer_id']}
+    credit_customer_map = {}
+    if customer_ids:
+        credit_customer_map = dict(
+            CreditCustomer.objects.filter(linked_customer_id__in=customer_ids)
+            .values_list('linked_customer_id', 'id')
+        )
+
     context = _build_invoice_list_context(
         invoice_ids,
         pending_invoice_ids=pending_invoice_ids,
@@ -4306,6 +4315,7 @@ def _serialize_invoice_list_fast(queryset):
             'store': r['store_id'],
             'store_name': r['store__name'],
             'customer': r['customer_id'],
+            'credit_customer_id': credit_customer_map.get(r['customer_id']) if r['customer_id'] else None,
             'customer_name': r['customer__name'],
             'customer_phone': r['customer__phone'],
             'customer_group_name': r['customer__customer_group__name'],

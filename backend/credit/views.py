@@ -1812,13 +1812,20 @@ def credit_ledger_statement(request):
     all sales / returns / payments / manual entries merged into one list,
     then sorted by each event's own datetime.
     """
+    linked_customer_id = request.query_params.get('linked_customer')
     customer_id = request.query_params.get('customer') or request.query_params.get('credit_customer_id')
-    if not customer_id:
+    if not customer_id and not linked_customer_id:
         return Response({'detail': 'customer is required'}, status=status.HTTP_400_BAD_REQUEST)
 
-    try:
-        customer = CreditCustomer.objects.get(pk=customer_id)
-    except CreditCustomer.DoesNotExist:
+    customer = None
+    if linked_customer_id:
+        customer = CreditCustomer.objects.filter(linked_customer_id=linked_customer_id).first()
+    elif customer_id:
+        customer = CreditCustomer.objects.filter(pk=customer_id).first()
+        if customer is None:
+            customer = CreditCustomer.objects.filter(linked_customer_id=customer_id).first()
+
+    if customer is None:
         return Response({'detail': 'Customer not found'}, status=status.HTTP_404_NOT_FOUND)
 
     date_from = request.query_params.get('date_from')

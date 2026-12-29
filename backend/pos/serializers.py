@@ -245,6 +245,16 @@ class CartSerializer(serializers.ModelSerializer):
         model = Cart
         fields = ['id', 'cart_number', 'store', 'customer', 'customer_name', 'customer_phone', 'status', 'invoice_type', 'session', 'created_by', 'created_at', 'updated_at', 'locked', 'pos_trade_ins', 'items']
 
+    def get_credit_customer_id(self, obj):
+        if not obj.customer_id:
+            return None
+        from backend.credit.models import CreditCustomer
+        return (
+            CreditCustomer.objects.filter(linked_customer_id=obj.customer_id)
+            .values_list('id', flat=True)
+            .first()
+        )
+
     def update(self, instance, validated_data):
         # Save only the fields in this request. A full save() would write a stale
         # status loaded before checkout committed and put a finished cart back on POS.
@@ -570,6 +580,7 @@ class InvoiceSerializer(serializers.ModelSerializer):
     computed_total = serializers.SerializerMethodField()
     computed_paid = serializers.SerializerMethodField()
     replacement_summary = serializers.SerializerMethodField()
+    credit_customer_id = serializers.SerializerMethodField()
 
     customer = serializers.PrimaryKeyRelatedField(
         queryset=Invoice._meta.get_field('customer').related_model.objects.all(),
@@ -580,7 +591,7 @@ class InvoiceSerializer(serializers.ModelSerializer):
     class Meta:
         model = Invoice
         fields = [
-            'id', 'invoice_number', 'cart', 'store', 'store_name', 'customer', 'customer_name', 'customer_phone', 'customer_group_name', 'status',
+            'id', 'invoice_number', 'cart', 'store', 'store_name', 'customer', 'credit_customer_id', 'customer_name', 'customer_phone', 'customer_group_name', 'status',
             'invoice_type', 'subtotal', 'discount_amount', 'tax_amount', 'total', 'display_total', 'computed_total', 'computed_paid', 'paid_amount', 'due_amount',
             'trade_in_credit', 'pos_trade_ins', 'exchange_snapshots',
             'is_replacement_return', 'replacement_mode', 'replacement_customer_warning', 'replacement_source_customers',
@@ -590,6 +601,16 @@ class InvoiceSerializer(serializers.ModelSerializer):
             'is_edited', 'edited_on', 'items', 'payments'
         ]
         read_only_fields = ['pending_cleared_at']
+
+    def get_credit_customer_id(self, obj):
+        if not obj.customer_id:
+            return None
+        from backend.credit.models import CreditCustomer
+        return (
+            CreditCustomer.objects.filter(linked_customer_id=obj.customer_id)
+            .values_list('id', flat=True)
+            .first()
+        )
 
     def update(self, instance, validated_data):
         tags = validated_data.pop('tags', None)
