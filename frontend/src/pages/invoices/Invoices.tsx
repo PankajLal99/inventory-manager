@@ -589,6 +589,8 @@ export default function Invoices() {
     0,
   );
   const retailCreditQty = sumQty(retailCreditInvoices);
+  const retailProfitDifference = retailPaidDifference + retailCreditDifference;
+  const retailProfitQty = retailPaidQty + retailCreditQty;
   const wholesaleCreditDifference = wholesaleCreditInvoices.reduce(
     (s, inv) => s + (invoiceDisplayPaid(inv) - invoiceDisplayTotal(inv)),
     0,
@@ -1366,11 +1368,11 @@ export default function Invoices() {
                     <TableCell colSpan={5}>
                       <span>Retail Profit</span>
                       <span className="ml-2 text-xs text-gray-500 font-normal">
-                        ({formatQuantity(retailPaidQty)} qty) — Paid − Total on Retail paid bills
+                        ({formatQuantity(retailProfitQty)} qty) — Paid − Total on Retail paid &amp; credit bills
                       </span>
                     </TableCell>
-                    <TableCell align="right" className={retailPaidDifference < 0 ? 'text-red-600' : 'text-green-700'}>
-                      {formatSignedINR(retailPaidDifference)}
+                    <TableCell align="right" className={retailProfitDifference < 0 ? 'text-red-600' : 'text-green-700'}>
+                      {formatSignedINR(retailProfitDifference)}
                     </TableCell>
                     <TableCell>{' '}</TableCell>
                   </TableRow>
@@ -1388,18 +1390,6 @@ export default function Invoices() {
                       <TableCell>{' '}</TableCell>
                     </TableRow>
                   )}
-                  <TableRow className="bg-amber-50/80 border-t border-gray-200 font-medium">
-                    <TableCell colSpan={5}>
-                      <span>Retail Credit Profit</span>
-                      <span className="ml-2 text-xs text-amber-800/80 font-normal">
-                        ({formatQuantity(retailCreditQty)} qty) — Paid − Total on Retail credit bills (Counter 1 / 2)
-                      </span>
-                    </TableCell>
-                    <TableCell align="right" className={retailCreditDifference < 0 ? 'text-red-600' : 'text-amber-800'}>
-                      {formatSignedINR(retailCreditDifference)}
-                    </TableCell>
-                    <TableCell>{' '}</TableCell>
-                  </TableRow>
                   <TableRow className="bg-orange-50/80 border-t border-gray-200 font-medium">
                     <TableCell colSpan={5}>
                       <span>Wholesale Credit Profit</span>
@@ -1476,7 +1466,7 @@ export default function Invoices() {
                     <TableCell colSpan={5}>
                       <span>Grand Total Profit</span>
                       <span className="ml-2 text-xs text-gray-600 font-normal">
-                        — Retail + Retail Credit + Wholesale Credit − Replacement
+                        — Retail + Wholesale Credit − Replacement
                       </span>
                     </TableCell>
                     <TableCell align="right" className={combinedProfit < 0 ? 'text-red-600' : 'text-emerald-700'}>
@@ -1667,8 +1657,8 @@ export default function Invoices() {
                   <span className={paidSales < 0 ? 'text-red-600' : 'text-green-700'}>{formatSignedINR(paidSales)}</span>
                 </div>
                 <div className="flex justify-between items-center">
-                  <span className="text-gray-700">Retail Profit ({formatQuantity(retailPaidQty)} qty)</span>
-                  <span className={retailPaidDifference < 0 ? 'text-red-600' : 'text-green-700'}>{formatSignedINR(retailPaidDifference)}</span>
+                  <span className="text-gray-700">Retail Profit ({formatQuantity(retailProfitQty)} qty)</span>
+                  <span className={retailProfitDifference < 0 ? 'text-red-600' : 'text-green-700'}>{formatSignedINR(retailProfitDifference)}</span>
                 </div>
                 {wholesalePaidInvoices.length > 0 && (
                   <div className="flex justify-between items-center">
@@ -1676,10 +1666,6 @@ export default function Invoices() {
                     <span className={wholesalePaidDifference < 0 ? 'text-red-600' : 'text-green-700'}>{formatSignedINR(wholesalePaidDifference)}</span>
                   </div>
                 )}
-                <div className="flex justify-between items-center">
-                  <span className="text-gray-700">Retail Credit Profit ({formatQuantity(retailCreditQty)} qty)</span>
-                  <span className={retailCreditDifference < 0 ? 'text-red-600' : 'text-amber-800'}>{formatSignedINR(retailCreditDifference)}</span>
-                </div>
                 <div className="flex justify-between items-center">
                   <span className="text-gray-700">Wholesale Credit Profit ({formatQuantity(wholesaleCreditQty)} qty)</span>
                   <span className={wholesaleCreditDifference < 0 ? 'text-red-600' : 'text-orange-800'}>{formatSignedINR(wholesaleCreditDifference)}</span>
@@ -1704,7 +1690,7 @@ export default function Invoices() {
                 <div className="flex justify-between items-center pt-2 border-t border-gray-200 font-semibold">
                   <span className="text-gray-700">
                     Grand Total Profit
-                    <span className="block text-[11px] text-gray-500 font-normal">Retail + Retail Credit + Wholesale Credit − Replacement</span>
+                    <span className="block text-[11px] text-gray-500 font-normal">Retail + Wholesale Credit − Replacement</span>
                   </span>
                   <span className={combinedProfit < 0 ? 'text-red-600' : 'text-emerald-700'}>{formatSignedINR(combinedProfit)}</span>
                 </div>

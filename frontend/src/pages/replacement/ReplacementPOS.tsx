@@ -122,12 +122,14 @@ function acceptedUnitForLine(row: BasketRow): number {
 }
 
 function effectiveRealSoldUnitForLine(row: BasketRow, isOwnerAdmin: boolean): number {
-  const sysSold = parseFloat(row.sold_unit_price || '0') || 0;
-  if (isOwnerAdmin && row.is_pending_cleared) {
-    const act = parseFloat(String(row.actual_sold_unit_price ?? '').trim());
-    if (Number.isFinite(act) && act > 0) return act;
+  if (row.is_pending_cleared) {
+    if (isOwnerAdmin) {
+      const act = parseFloat(String(row.actual_sold_unit_price ?? '').trim());
+      if (Number.isFinite(act) && act > 0) return act;
+    }
+    return 0;
   }
-  return sysSold;
+  return parseFloat(row.sold_unit_price || '0') || 0;
 }
 
 function effectiveMaxUnitForLine(row: BasketRow, isOwnerAdmin: boolean): number {
@@ -560,6 +562,7 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
         const acc = acceptedUnitForLine(r);
         if (acc <= 0) return s;
         const realSold = effectiveRealSoldUnitForLine(r, isOwnerAdmin);
+        if (r.is_pending_cleared && realSold <= 0) return s;
         const qty = basketLineQty(r);
         const costRaw = parseFloat(r.original_purchase_cost || '0');
         const defCost = r.return_tag === 'defective' && Number.isFinite(costRaw) && costRaw > 0 ? costRaw : 0;
