@@ -4320,353 +4320,371 @@ export default function InvoiceDetail() {
               });
 
               return (
-              <div className="space-y-5">
-                {/* Info banner */}
-                <div className="bg-amber-50 border border-amber-300 rounded-lg p-4 flex items-start gap-3">
-                  <AlertTriangle className="h-5 w-5 text-amber-600 mt-0.5 flex-shrink-0" />
-                  <div>
-                    <p className="text-sm font-semibold text-amber-800">Finalizing Replacement Return Invoice</p>
-                    <p className="text-xs text-amber-700 mt-1">
-                      Enter the accepted return rate for each item below. On finalize, the accepted total is settled
-                      {replSettlementType === 'credit' ? ' by reducing the customer ledger' : ` via ${replSettlementType.toUpperCase()}`}.
-                    </p>
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+                {/* Left Column: Info Banner & Replacement Items (POS layout) */}
+                <div className="lg:col-span-2 space-y-4">
+                  {/* Info banner */}
+                  <div className="bg-amber-50 border border-amber-300 rounded-lg p-4 flex items-start gap-3">
+                    <AlertTriangle className="h-5 w-5 text-amber-600 mt-0.5 flex-shrink-0" />
+                    <div>
+                      <p className="text-sm font-semibold text-amber-800">Finalizing Replacement Return Invoice</p>
+                      <p className="text-xs text-amber-700 mt-1">
+                        Enter the accepted return rate for each item below. On finalize, the accepted total is settled
+                        {replSettlementType === 'credit' ? ' by reducing the customer ledger' : ` via ${replSettlementType.toUpperCase()}`}.
+                      </p>
+                    </div>
                   </div>
-                </div>
 
-                {/* Invoice Items with editable Accepted Rate */}
-                <div className="border border-gray-200 rounded-lg overflow-hidden">
-                  <div className="bg-gray-50 px-4 py-2.5 border-b border-gray-200 flex items-center justify-between">
-                    <span className="text-sm font-semibold text-gray-800">
-                      Replacement Items ({replItems.length})
-                    </span>
-                    <span className="text-xs text-gray-500">Enter accepted rate per unit (≤ sold rate)</span>
-                  </div>
-                  <div className="divide-y divide-gray-200 max-h-80 overflow-y-auto">
-                    {replItems.map((it: any) => {
-                      const qty = parseFloat(String(it.quantity ?? '1')) || 0;
-                      const origCost = parseFloat(String(it.purchase_price ?? it.product_purchase_price ?? '0')) || 0;
-                      const maxAllowed = getItemMaxSold(it);
-                      const margin = maxAllowed - origCost;
-                      const rawVal = replLinePrices[it.id] ?? '';
-                      const rateNum = parseFloat(rawVal) || 0;
-                      const isOverMax = maxAllowed > 0 && rateNum > maxAllowed + 0.001;
-                      const barcodeLabel = it.barcode_value || it.sold_barcode_value || '';
-                      const fmtDate = (d: string | null | undefined) => {
-                        if (!d) return null;
-                        const dt = new Date(d);
-                        if (Number.isNaN(dt.getTime())) return null;
-                        return dt.toLocaleDateString('en-GB');
-                      };
-                      const purchasedStr = fmtDate(it.product_purchase_date);
-                      const soldStr = fmtDate(it.original_sold_date);
-                      const tagStr = String(it.replacement_return_tag || '').toLowerCase();
-                      const tagBadgeCls =
-                        tagStr === 'defective'
-                          ? 'bg-red-50 border-red-200 text-red-700'
-                          : tagStr === 'unknown'
-                            ? 'bg-amber-50 border-amber-200 text-amber-800'
-                            : 'bg-emerald-50 border-emerald-200 text-emerald-700';
+                  {/* Invoice Items with editable Accepted Rate */}
+                  <div className="border border-gray-200 rounded-lg overflow-hidden bg-white">
+                    <div className="bg-gray-50 px-4 py-2.5 border-b border-gray-200 flex items-center justify-between">
+                      <span className="text-sm font-semibold text-gray-800">
+                        Replacement Items ({replItems.length})
+                      </span>
+                      <span className="text-xs text-gray-500">Enter accepted rate per unit (≤ sold rate)</span>
+                    </div>
+                    <div className="divide-y divide-gray-200 max-h-[460px] overflow-y-auto">
+                      {replItems.map((it: any) => {
+                        const qty = parseFloat(String(it.quantity ?? '1')) || 0;
+                        const origCost = parseFloat(String(it.purchase_price ?? it.product_purchase_price ?? '0')) || 0;
+                        const maxAllowed = getItemMaxSold(it);
+                        const margin = maxAllowed - origCost;
+                        const rawVal = replLinePrices[it.id] ?? '';
+                        const rateNum = parseFloat(rawVal) || 0;
+                        const isOverMax = maxAllowed > 0 && rateNum > maxAllowed + 0.001;
+                        const barcodeLabel = it.barcode_value || it.sold_barcode_value || '';
+                        const fmtDate = (d: string | null | undefined) => {
+                          if (!d) return null;
+                          const dt = new Date(d);
+                          if (Number.isNaN(dt.getTime())) return null;
+                          return dt.toLocaleDateString('en-GB');
+                        };
+                        const purchasedStr = fmtDate(it.product_purchase_date);
+                        const soldStr = fmtDate(it.original_sold_date);
+                        const tagStr = String(it.replacement_return_tag || '').toLowerCase();
+                        const tagBadgeCls =
+                          tagStr === 'defective'
+                            ? 'bg-red-50 border-red-200 text-red-700'
+                            : tagStr === 'unknown'
+                              ? 'bg-amber-50 border-amber-200 text-amber-800'
+                              : 'bg-emerald-50 border-emerald-200 text-emerald-700';
 
-                      return (
-                        <div key={it.id} className="p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white">
-                          <div className="min-w-0 flex-1 space-y-1.5">
-                            <div className="text-sm font-bold text-red-900 leading-snug">
-                              {it.product_name || 'Item'}
-                            </div>
-                            <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                              {barcodeLabel && (
-                                <span className="font-mono font-semibold bg-gray-100 border border-gray-200 text-gray-800 px-2 py-0.5 rounded">
-                                  {barcodeLabel}
-                                </span>
-                              )}
-                              {it.original_invoice_number && (
-                                <span className="font-mono bg-white border border-gray-200 text-gray-700 px-2 py-0.5 rounded">
-                                  {it.original_invoice_number}
-                                </span>
-                              )}
-                              {qty > 1 && (
-                                <span className="bg-gray-100 text-gray-700 px-2 py-0.5 rounded font-medium">
-                                  Qty {qty}
-                                </span>
-                              )}
-                            </div>
-                            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                              {purchasedStr && (
-                                <span className="bg-sky-50 border border-sky-200 text-sky-900 px-2 py-0.5 rounded">
-                                  Purchased <strong>{purchasedStr}</strong>
-                                </span>
-                              )}
-                              {soldStr && (
-                                <span className="bg-sky-50 border border-sky-200 text-sky-900 px-2 py-0.5 rounded">
-                                  Sold <strong>{soldStr}</strong>
-                                </span>
-                              )}
-                            </div>
-                            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                              {it.original_customer_name && (
-                                <span className="bg-indigo-50 border border-indigo-200 text-indigo-800 px-2 py-0.5 rounded">
-                                  Buyer <strong>{it.original_customer_name}</strong>
-                                </span>
-                              )}
-                              {it.original_store_name && (
-                                <span className="bg-slate-100 border border-slate-200 text-slate-700 px-2 py-0.5 rounded">
-                                  Store <strong>{it.original_store_name}</strong>
-                                </span>
-                              )}
-                            </div>
-                          </div>
-
-                          <div className="flex flex-wrap items-stretch gap-2 flex-shrink-0">
-                            <div className="border border-gray-200 rounded-lg px-2.5 py-1.5 text-center min-w-[78px] flex flex-col justify-center">
-                              <div className="text-[10px] font-semibold uppercase text-gray-500">Orig. Cost</div>
-                              <div className="text-sm font-bold text-gray-900">₹{formatNumber(origCost)}</div>
-                            </div>
-                            {!it.original_is_pending_cleared && (
-                              <div className="border border-gray-200 rounded-lg px-2.5 py-1.5 text-center min-w-[86px] flex flex-col justify-center">
-                                <div className="text-[10px] font-semibold uppercase text-gray-500">Sold Price</div>
-                                <div className="text-sm font-bold text-gray-900">₹{formatNumber(maxAllowed)}</div>
-                                <div className={`text-[10px] font-semibold ${margin >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
-                                  Margin ₹{formatNumber(margin)}
-                                </div>
+                        return (
+                          <div key={it.id} className="p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white">
+                            <div className="min-w-0 flex-1 space-y-1.5">
+                              <div className="text-sm font-bold text-red-900 leading-snug">
+                                {it.product_name || 'Item'}
                               </div>
-                            )}
-                            {isAdmin && it.original_is_pending_cleared && (
-                              <div className="border border-indigo-200 bg-indigo-50/40 rounded-lg px-2.5 py-1.5 w-32 flex flex-col justify-center">
-                                <label className="block text-[10px] font-semibold uppercase text-indigo-700 text-right mb-0.5">
-                                  Actual Sold (₹)
+                              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                                {barcodeLabel && (
+                                  <span className="font-mono font-semibold bg-gray-100 border border-gray-200 text-gray-800 px-2 py-0.5 rounded">
+                                    {barcodeLabel}
+                                  </span>
+                                )}
+                                {it.original_invoice_number && (
+                                  <span className="font-mono bg-white border border-gray-200 text-gray-700 px-2 py-0.5 rounded">
+                                    {it.original_invoice_number}
+                                  </span>
+                                )}
+                                {qty > 1 && (
+                                  <span className="bg-gray-100 text-gray-700 px-2 py-0.5 rounded font-medium">
+                                    Qty {qty}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                {purchasedStr && (
+                                  <span className="bg-sky-50 border border-sky-200 text-sky-900 px-2 py-0.5 rounded">
+                                    Purchased <strong>{purchasedStr}</strong>
+                                  </span>
+                                )}
+                                {soldStr && (
+                                  <span className="bg-sky-50 border border-sky-200 text-sky-900 px-2 py-0.5 rounded">
+                                    Sold <strong>{soldStr}</strong>
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                {it.original_customer_name && (
+                                  <span className="bg-indigo-50 border border-indigo-200 text-indigo-800 px-2 py-0.5 rounded">
+                                    Buyer <strong>{it.original_customer_name}</strong>
+                                  </span>
+                                )}
+                                {it.original_store_name && (
+                                  <span className="bg-slate-100 border border-slate-200 text-slate-700 px-2 py-0.5 rounded">
+                                    Store <strong>{it.original_store_name}</strong>
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-stretch gap-2 flex-shrink-0">
+                              <div className="border border-gray-200 rounded-lg px-2.5 py-1.5 text-center min-w-[78px] flex flex-col justify-center">
+                                <div className="text-[10px] font-semibold uppercase text-gray-500">Orig. Cost</div>
+                                <div className="text-sm font-bold text-gray-900">₹{formatNumber(origCost)}</div>
+                              </div>
+                              {!it.original_is_pending_cleared && (
+                                <div className="border border-gray-200 rounded-lg px-2.5 py-1.5 text-center min-w-[86px] flex flex-col justify-center">
+                                  <div className="text-[10px] font-semibold uppercase text-gray-500">Sold Price</div>
+                                  <div className="text-sm font-bold text-gray-900">₹{formatNumber(maxAllowed)}</div>
+                                  <div className={`text-[10px] font-semibold ${margin >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+                                    Margin ₹{formatNumber(margin)}
+                                  </div>
+                                </div>
+                              )}
+                              {isAdmin && it.original_is_pending_cleared && (
+                                <div className="border border-indigo-200 bg-indigo-50/40 rounded-lg px-2.5 py-1.5 w-32 flex flex-col justify-center">
+                                  <label className="block text-[10px] font-semibold uppercase text-indigo-700 text-right mb-0.5">
+                                    Actual Sold (₹)
+                                  </label>
+                                  <Input
+                                    type="number"
+                                    step="0.01"
+                                    min="0"
+                                    placeholder="0"
+                                    title="Owner/Admin only: real price charged on bulk-settled bill"
+                                    value={replActualSoldPrices[it.id] ?? ''}
+                                    onChange={(e) => {
+                                      const v = e.target.value;
+                                      setReplActualSoldPrices((prev) => ({ ...prev, [it.id]: v }));
+                                    }}
+                                    className="h-8 text-sm font-bold text-right border-indigo-300 bg-white"
+                                  />
+                                  <div className="text-[10px] text-indigo-600 text-right mt-0.5">Bulk-settled</div>
+                                </div>
+                              )}
+                              {tagStr && (
+                                <div className={`border rounded-lg px-2.5 py-1.5 text-center flex flex-col justify-center min-w-[74px] ${tagBadgeCls}`}>
+                                  <div className="text-[10px] font-semibold uppercase opacity-80">Tag</div>
+                                  <div className="text-xs font-bold uppercase">{tagStr}</div>
+                                </div>
+                              )}
+                              <div className="border border-gray-200 rounded-lg px-2.5 py-1.5 w-32 flex flex-col justify-center">
+                                <label className="block text-[10px] font-semibold uppercase text-gray-500 text-right mb-0.5">
+                                  Accepted (₹)
                                 </label>
                                 <Input
                                   type="number"
                                   step="0.01"
                                   min="0"
+                                  max={maxAllowed > 0 ? maxAllowed : undefined}
                                   placeholder="0"
-                                  title="Owner/Admin only: real price charged on bulk-settled bill"
-                                  value={replActualSoldPrices[it.id] ?? ''}
+                                  value={rawVal}
                                   onChange={(e) => {
                                     const v = e.target.value;
-                                    setReplActualSoldPrices((prev) => ({ ...prev, [it.id]: v }));
+                                    setReplLinePrices((prev) => ({ ...prev, [it.id]: v }));
                                   }}
-                                  className="h-8 text-sm font-bold text-right border-indigo-300 bg-white"
+                                  className={`h-8 text-sm font-bold text-right ${isOverMax ? 'border-red-500 bg-red-50' : ''}`}
                                 />
-                                <div className="text-[10px] text-indigo-600 text-right mt-0.5">Bulk-settled</div>
-                              </div>
-                            )}
-                            {tagStr && (
-                              <div className={`border rounded-lg px-2.5 py-1.5 text-center flex flex-col justify-center min-w-[74px] ${tagBadgeCls}`}>
-                                <div className="text-[10px] font-semibold uppercase opacity-80">Tag</div>
-                                <div className="text-xs font-bold uppercase">{tagStr}</div>
-                              </div>
-                            )}
-                            <div className="border border-gray-200 rounded-lg px-2.5 py-1.5 w-32 flex flex-col justify-center">
-                              <label className="block text-[10px] font-semibold uppercase text-gray-500 text-right mb-0.5">
-                                Accepted (₹)
-                              </label>
-                              <Input
-                                type="number"
-                                step="0.01"
-                                min="0"
-                                max={maxAllowed > 0 ? maxAllowed : undefined}
-                                placeholder="0"
-                                value={rawVal}
-                                onChange={(e) => {
-                                  const v = e.target.value;
-                                  setReplLinePrices((prev) => ({ ...prev, [it.id]: v }));
-                                }}
-                                className={`h-8 text-sm font-bold text-right ${isOverMax ? 'border-red-500 bg-red-50' : ''}`}
-                              />
-                              <div className={`text-[10px] text-right mt-0.5 ${isOverMax ? 'text-red-600 font-semibold' : 'text-gray-400'}`}>
-                                {isOverMax ? `Max ₹${formatNumber(maxAllowed)}` : `≤ ₹${formatNumber(maxAllowed)}`}
+                                <div className={`text-[10px] text-right mt-0.5 ${isOverMax ? 'text-red-600 font-semibold' : 'text-gray-400'}`}>
+                                  {isOverMax ? `Max ₹${formatNumber(maxAllowed)}` : `≤ ₹${formatNumber(maxAllowed)}`}
+                                </div>
                               </div>
                             </div>
                           </div>
-                        </div>
-                      );
-                    })}
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
 
-                {/* Replacement POS-style Summary */}
-                <div className="bg-gray-50 border border-gray-200 rounded-lg p-4 space-y-2">
-                  <div className="flex justify-between text-sm">
-                    <span className="text-gray-600">Original Sold Total</span>
-                    <span className="font-semibold text-gray-900">₹{formatNumber(replSoldTotal)}</span>
-                  </div>
-                  <div className="flex justify-between text-sm">
-                    <span className="text-gray-600">Accepted Return / Credit Total</span>
-                    <span className="font-bold text-green-700 text-base">
-                      ₹{formatNumber(replAcceptedTotal)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between text-sm pt-1 border-t border-gray-200">
-                    <span className={`font-semibold ${replExtraMargin >= 0 ? 'text-emerald-900' : 'text-red-900'}`}>
-                      Extra Kept (Replacement Profit)
-                    </span>
-                    <span className={`font-bold ${replExtraMargin >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>
-                      {replExtraMargin >= 0 ? `+₹${formatNumber(replExtraMargin)}` : `-₹${formatNumber(Math.abs(replExtraMargin))}`}
-                    </span>
-                  </div>
-                  {inv?.customer_name && (
-                    <div className="flex justify-between text-sm">
-                      <span className="text-gray-600">Customer</span>
-                      <span className="font-semibold">{inv.customer_name}</span>
+                {/* Right Column: Settlement Type, Replacement Date, Order Summary & Actions (POS layout) */}
+                <div className="lg:col-span-1 space-y-4 lg:sticky lg:top-0">
+                  {/* Settlement type & Replacement Date */}
+                  <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 space-y-3">
+                    <div>
+                      <label className="block text-sm font-semibold text-gray-900 mb-1.5">Replacement Date</label>
+                      <Input
+                        type="date"
+                        value={replReplacementDate}
+                        onChange={(e) => setReplReplacementDate(e.target.value)}
+                        className="w-full font-semibold border-2 border-blue-300 hover:border-blue-400 bg-white"
+                      />
                     </div>
-                  )}
-                  {replAcceptedTotal > 0 && (
-                    <div className="rounded bg-white border border-slate-200 p-2.5 text-xs text-slate-700 mt-2">
-                      Sold <strong>₹{formatNumber(replSoldTotal)}</strong> &minus; Accepted{' '}
-                      <strong>₹{formatNumber(replAcceptedTotal)}</strong> ={' '}
-                      <strong className={replExtraMargin >= 0 ? 'text-emerald-700' : 'text-red-700'}>
-                        {replExtraMargin >= 0 ? `₹${formatNumber(replExtraMargin)} extra` : `-₹${formatNumber(Math.abs(replExtraMargin))} loss`}
-                      </strong>{' '}
-                      goes to Replacement Profit.{' '}
-                      {replSettlementType === 'credit'
-                        ? `₹${formatNumber(replAcceptedTotal)} will be reduced in ${inv?.customer_name || 'customer'}'s ledger.`
-                        : `₹${formatNumber(replAcceptedTotal)} will be refunded via ${replSettlementType.toUpperCase()} (customer ledger unchanged).`}
+                    <div>
+                      <label className="block text-sm font-semibold text-gray-900 mb-1.5">
+                        <Coins className="h-4 w-4 inline mr-2" />
+                        Settlement Type
+                      </label>
+                      <Select
+                        value={replSettlementType}
+                        onChange={(e) => {
+                          setReplSettlementType(e.target.value as 'cash' | 'upi' | 'mixed' | 'credit');
+                          setReplCashAmount('');
+                          setReplUpiAmount('');
+                        }}
+                        className="w-full font-semibold border-2 border-blue-300 hover:border-blue-400 bg-white"
+                      >
+                        <option value="credit">CREDIT — Reduce from customer ledger</option>
+                        <option value="cash">CASH — Refund in cash</option>
+                        <option value="upi">UPI — Refund via UPI</option>
+                        <option value="mixed">CASH + UPI — Split payment</option>
+                      </Select>
+                      <p className="text-xs text-blue-700 font-medium mt-2">
+                        {replSettlementType === 'credit' && '✓ Accepted total will be credited/reduced in customer ledger.'}
+                        {replSettlementType === 'cash' && '✓ Replacement credit settled in cash.'}
+                        {replSettlementType === 'upi' && '✓ Replacement credit settled via UPI.'}
+                        {replSettlementType === 'mixed' && '✓ Split payment. Enter amounts below.'}
+                      </p>
                     </div>
-                  )}
-                </div>
 
-                {/* Settlement type */}
-                <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 space-y-3">
-                  <label className="block text-sm font-semibold text-gray-900">Replacement Date</label>
-                  <Input
-                    type="date"
-                    value={replReplacementDate}
-                    onChange={(e) => setReplReplacementDate(e.target.value)}
-                    className="w-full font-semibold border-2 border-blue-300 hover:border-blue-400 bg-white"
-                  />
-                  <label className="block text-sm font-semibold text-gray-900">
-                    <Coins className="h-4 w-4 inline mr-2" />
-                    Settlement Type
-                  </label>
-                  <Select
-                    value={replSettlementType}
-                    onChange={(e) => {
-                      setReplSettlementType(e.target.value as 'cash' | 'upi' | 'mixed' | 'credit');
-                      setReplCashAmount('');
-                      setReplUpiAmount('');
-                    }}
-                    className="w-full font-semibold border-2 border-blue-300 hover:border-blue-400 bg-white"
-                  >
-                    <option value="credit">CREDIT — Reduce from customer ledger</option>
-                    <option value="cash">CASH — Refund in cash</option>
-                    <option value="upi">UPI — Refund via UPI</option>
-                    <option value="mixed">CASH + UPI — Split payment</option>
-                  </Select>
-                  <p className="text-xs text-blue-700 font-medium">
-                    {replSettlementType === 'credit' && '✓ Accepted total will be credited/reduced in customer ledger.'}
-                    {replSettlementType === 'cash' && '✓ Replacement credit settled in cash.'}
-                    {replSettlementType === 'upi' && '✓ Replacement credit settled via UPI.'}
-                    {replSettlementType === 'mixed' && '✓ Split payment. Enter amounts below.'}
-                  </p>
-
-                  {/* Split payment inputs */}
-                  {replSettlementType === 'mixed' && (
-                    <div className="mt-2 space-y-2">
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-xs font-medium text-gray-700 mb-1">Cash Amount (₹)</label>
-                          <Input
-                            type="number"
-                            step="0.01"
-                            min="0"
-                            placeholder="0.00"
-                            value={replCashAmount}
-                            onChange={(e) => {
-                              setReplCashAmount(e.target.value);
-                              const cash = parseFloat(e.target.value) || 0;
-                              setReplUpiAmount(String(Math.max(0, replAcceptedTotal - cash)));
-                            }}
-                          />
+                    {/* Split payment inputs */}
+                    {replSettlementType === 'mixed' && (
+                      <div className="mt-2 space-y-2">
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-xs font-medium text-gray-700 mb-1">Cash Amount (₹)</label>
+                            <Input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              placeholder="0.00"
+                              value={replCashAmount}
+                              onChange={(e) => {
+                                setReplCashAmount(e.target.value);
+                                const cash = parseFloat(e.target.value) || 0;
+                                setReplUpiAmount(String(Math.max(0, replAcceptedTotal - cash)));
+                              }}
+                              className="w-full text-xs bg-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-medium text-gray-700 mb-1">UPI Amount (₹)</label>
+                            <Input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              placeholder="0.00"
+                              value={replUpiAmount}
+                              onChange={(e) => {
+                                setReplUpiAmount(e.target.value);
+                                const upi = parseFloat(e.target.value) || 0;
+                                setReplCashAmount(String(Math.max(0, replAcceptedTotal - upi)));
+                              }}
+                              className="w-full text-xs bg-white"
+                            />
+                          </div>
                         </div>
-                        <div>
-                          <label className="block text-xs font-medium text-gray-700 mb-1">UPI Amount (₹)</label>
-                          <Input
-                            type="number"
-                            step="0.01"
-                            min="0"
-                            placeholder="0.00"
-                            value={replUpiAmount}
-                            onChange={(e) => {
-                              setReplUpiAmount(e.target.value);
-                              const upi = parseFloat(e.target.value) || 0;
-                              setReplCashAmount(String(Math.max(0, replAcceptedTotal - upi)));
-                            }}
-                          />
-                        </div>
+                        {replCashAmount && replUpiAmount && (
+                          <p className="text-xs text-gray-600">
+                            Total entered: ₹{formatNumber(
+                              (parseFloat(replCashAmount) || 0) + (parseFloat(replUpiAmount) || 0)
+                            )} / Accepted Total: ₹{formatNumber(replAcceptedTotal)}
+                          </p>
+                        )}
                       </div>
-                      {replCashAmount && replUpiAmount && (
-                        <p className="text-xs text-gray-600">
-                          Total entered: ₹{formatNumber(
-                            (parseFloat(replCashAmount) || 0) + (parseFloat(replUpiAmount) || 0)
-                          )} / Accepted Total: ₹{formatNumber(replAcceptedTotal)}
-                        </p>
-                      )}
-                    </div>
-                  )}
-                </div>
+                    )}
+                  </div>
 
-                {/* Actions */}
-                <div className="flex flex-col sm:flex-row justify-end gap-3 pt-2 border-t border-gray-200">
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      setShowCheckoutModal(false);
-                      setReplSettlementType(inv?.customer ? 'credit' : 'cash');
-                      setReplCashAmount('');
-                      setReplUpiAmount('');
-                      setReplReplacementDate(new Date().toISOString().slice(0, 10));
-                    }}
-                    disabled={finalizeReplacementMutation.isPending}
-                    className="w-full sm:w-auto"
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    onClick={() => {
-                      if (replAcceptedTotal <= 0) {
-                        alert('Please enter accepted rates greater than ₹0 before finalizing.');
-                        return;
-                      }
-                      if (hasOverMaxLine) {
-                        alert('Accepted rate cannot exceed the sold rate for any item.');
-                        return;
-                      }
-                      if (replSettlementType === 'mixed') {
-                        const cash = parseFloat(replCashAmount) || 0;
-                        const upi = parseFloat(replUpiAmount) || 0;
-                        if (cash <= 0 && upi <= 0) {
-                          alert('Please enter cash and UPI amounts for mixed settlement.');
-                          return;
-                        }
-                        if (Math.abs(cash + upi - replAcceptedTotal) > 0.5) {
-                          if (!window.confirm(`Split total ₹${formatNumber(cash + upi)} doesn't match accepted total ₹${formatNumber(replAcceptedTotal)}. Continue anyway?`)) return;
-                        }
-                      }
-                      finalizeReplacementMutation.mutate({
-                        replacement_date: replReplacementDate,
-                        settlement_invoice_type: replSettlementType,
-                        cash_amount: replSettlementType === 'mixed' ? replCashAmount || null : null,
-                        upi_amount: replSettlementType === 'mixed' ? replUpiAmount || null : null,
-                        lines: replItems.map((it: any) => ({
-                          invoice_item_id: Number(it.id),
-                          accepted_return_price: String(parseFloat(replLinePrices[it.id] ?? '0') || 0),
-                          ...(isAdmin && it.original_is_pending_cleared
-                            ? {
-                                actual_sold_unit_price:
-                                  replActualSoldPrices[it.id] !== undefined && replActualSoldPrices[it.id] !== ''
-                                    ? String(parseFloat(replActualSoldPrices[it.id]) || 0)
-                                    : null,
-                              }
-                            : {}),
-                        })),
-                      });
-                    }}
-                    disabled={finalizeReplacementMutation.isPending || replAcceptedTotal <= 0 || hasOverMaxLine}
-                    className="w-full sm:w-auto bg-green-600 hover:bg-green-700"
-                  >
-                    {finalizeReplacementMutation.isPending ? 'Finalizing...' : 'Finalize Return'}
-                  </Button>
+                  {/* Order Summary & Actions (POS layout) */}
+                  <div className="bg-white border border-gray-200 rounded-xl p-4 space-y-4 shadow-sm">
+                    <div className="flex items-center gap-2 pb-3 border-b border-gray-200">
+                      <FileText className="h-5 w-5 text-blue-600" />
+                      <h4 className="text-base font-bold text-gray-900">Order Summary</h4>
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="flex justify-between text-sm">
+                        <span className="text-gray-600">Original Sold Total:</span>
+                        <span className="font-semibold text-gray-900">₹{formatNumber(replSoldTotal)}</span>
+                      </div>
+                      <div className="flex justify-between text-sm">
+                        <span className={`font-medium ${replExtraMargin >= 0 ? 'text-emerald-800' : 'text-red-800'}`}>
+                          Extra Kept (Profit):
+                        </span>
+                        <span className={`font-semibold ${replExtraMargin >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>
+                          {replExtraMargin >= 0 ? `+₹${formatNumber(replExtraMargin)}` : `-₹${formatNumber(Math.abs(replExtraMargin))}`}
+                        </span>
+                      </div>
+                      {inv?.customer_name && (
+                        <div className="flex justify-between text-sm">
+                          <span className="text-gray-600">Customer:</span>
+                          <span className="font-semibold text-gray-900">{inv.customer_name}</span>
+                        </div>
+                      )}
+                      <div className="pt-2 border-t border-gray-200 flex justify-between items-center">
+                        <span className="text-base font-bold text-gray-900">Accepted Total:</span>
+                        <span className="text-xl font-bold text-green-700">₹{formatNumber(replAcceptedTotal)}</span>
+                      </div>
+                    </div>
+
+                    {replAcceptedTotal > 0 && (
+                      <div className="rounded bg-slate-50 border border-slate-200 p-2.5 text-xs text-slate-700">
+                        Sold <strong>₹{formatNumber(replSoldTotal)}</strong> &minus; Accepted{' '}
+                        <strong>₹{formatNumber(replAcceptedTotal)}</strong> ={' '}
+                        <strong className={replExtraMargin >= 0 ? 'text-emerald-700' : 'text-red-700'}>
+                          {replExtraMargin >= 0 ? `₹${formatNumber(replExtraMargin)} extra` : `-₹${formatNumber(Math.abs(replExtraMargin))} loss`}
+                        </strong>{' '}
+                        goes to Replacement Profit.{' '}
+                        {replSettlementType === 'credit'
+                          ? `₹${formatNumber(replAcceptedTotal)} will be reduced in ${inv?.customer_name || 'customer'}'s ledger.`
+                          : `₹${formatNumber(replAcceptedTotal)} will be refunded via ${replSettlementType.toUpperCase()} (customer ledger unchanged).`}
+                      </div>
+                    )}
+
+                    {/* Actions */}
+                    <div className="flex flex-col gap-2.5 pt-3 border-t border-gray-200">
+                      <Button
+                        onClick={() => {
+                          if (replAcceptedTotal <= 0) {
+                            alert('Please enter accepted rates greater than ₹0 before finalizing.');
+                            return;
+                          }
+                          if (hasOverMaxLine) {
+                            alert('Accepted rate cannot exceed the sold rate for any item.');
+                            return;
+                          }
+                          if (replSettlementType === 'mixed') {
+                            const cash = parseFloat(replCashAmount) || 0;
+                            const upi = parseFloat(replUpiAmount) || 0;
+                            if (cash <= 0 && upi <= 0) {
+                              alert('Please enter cash and UPI amounts for mixed settlement.');
+                              return;
+                            }
+                            if (Math.abs(cash + upi - replAcceptedTotal) > 0.5) {
+                              if (!window.confirm(`Split total ₹${formatNumber(cash + upi)} doesn't match accepted total ₹${formatNumber(replAcceptedTotal)}. Continue anyway?`)) return;
+                            }
+                          }
+                          finalizeReplacementMutation.mutate({
+                            replacement_date: replReplacementDate,
+                            settlement_invoice_type: replSettlementType,
+                            cash_amount: replSettlementType === 'mixed' ? replCashAmount || null : null,
+                            upi_amount: replSettlementType === 'mixed' ? replUpiAmount || null : null,
+                            lines: replItems.map((it: any) => ({
+                              invoice_item_id: Number(it.id),
+                              accepted_return_price: String(parseFloat(replLinePrices[it.id] ?? '0') || 0),
+                              ...(isAdmin && it.original_is_pending_cleared
+                                ? {
+                                    actual_sold_unit_price:
+                                      replActualSoldPrices[it.id] !== undefined && replActualSoldPrices[it.id] !== ''
+                                        ? String(parseFloat(replActualSoldPrices[it.id]) || 0)
+                                        : null,
+                                  }
+                                : {}),
+                            })),
+                          });
+                        }}
+                        disabled={finalizeReplacementMutation.isPending || replAcceptedTotal <= 0 || hasOverMaxLine}
+                        className="w-full bg-green-600 hover:bg-green-700"
+                      >
+                        {finalizeReplacementMutation.isPending ? 'Finalizing...' : 'Finalize Return'}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        onClick={() => {
+                          setShowCheckoutModal(false);
+                          setReplSettlementType(inv?.customer ? 'credit' : 'cash');
+                          setReplCashAmount('');
+                          setReplUpiAmount('');
+                          setReplReplacementDate(new Date().toISOString().slice(0, 10));
+                        }}
+                        disabled={finalizeReplacementMutation.isPending}
+                        className="w-full"
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  </div>
                 </div>
               </div>
               );
