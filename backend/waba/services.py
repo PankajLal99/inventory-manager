@@ -9,6 +9,7 @@ import os
 import re
 import urllib.error
 import urllib.request
+import uuid
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
@@ -888,7 +889,10 @@ def dispatch_credit_ledger_images(
         base_caption = f'*ADVANCE-{abs_bal_str}*'
     else:
         base_caption = f'*BAL-{abs_bal_str}*'
-    today_str = timezone.localdate().isoformat()
+    now_local = timezone.localtime()
+    today_str = now_local.date().isoformat()
+    stamp = now_local.strftime('%y%m%d%H%M%S')
+    uid = uuid.uuid4().hex[:6]
     logs: list[WABADispatchLog] = []
     for grp in groups:
         for idx, png_bytes in enumerate(pages, start=1):
@@ -907,7 +911,7 @@ def dispatch_credit_ledger_images(
                     customer=party_customer,
                     fallback_phone=getattr(credit_customer, 'phone', '') or (party_customer.phone if party_customer else '') or '',
                     image_png_bytes=png_bytes,
-                    image_filename=f'credit-ledger-{credit_customer.id}-p{idx}.png',
+                    image_filename=f'credit-ledger-{credit_customer.id}-{stamp}-{uid}-p{idx}.png',
                     dry_run=dry_run,
                     force=force,
                     bypass_rate_cap=bypass_rate_cap,
