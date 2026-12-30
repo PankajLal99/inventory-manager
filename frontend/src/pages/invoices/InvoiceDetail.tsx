@@ -4351,6 +4351,8 @@ export default function InvoiceDetail() {
                       {replItems.map((it: any) => {
                         const qty = parseFloat(String(it.quantity ?? '1')) || 0;
                         const origCost = parseFloat(String(it.purchase_price ?? it.product_purchase_price ?? '0')) || 0;
+                        const sellingPrice = it.product_selling_price != null ? parseFloat(String(it.product_selling_price)) : NaN;
+                        const hasSellingPrice = !Number.isNaN(sellingPrice) && sellingPrice > 0;
                         const maxAllowed = getItemMaxSold(it);
                         const margin = maxAllowed - origCost;
                         const rawVal = replLinePrices[it.id] ?? '';
@@ -4423,6 +4425,12 @@ export default function InvoiceDetail() {
                                 <div className="text-[10px] font-semibold uppercase text-gray-500">Orig. Cost</div>
                                 <div className="text-sm font-bold text-gray-900">₹{formatNumber(origCost)}</div>
                               </div>
+                              {hasSellingPrice && (
+                                <div className="border border-blue-200 bg-blue-50/50 rounded-lg px-2.5 py-1.5 text-center min-w-[82px] flex flex-col justify-center">
+                                  <div className="text-[10px] font-semibold uppercase text-blue-700">Selling Price</div>
+                                  <div className="text-sm font-bold text-blue-800">₹{formatNumber(sellingPrice)}</div>
+                                </div>
+                              )}
                               {!it.original_is_pending_cleared && (
                                 <div className="border border-gray-200 rounded-lg px-2.5 py-1.5 text-center min-w-[86px] flex flex-col justify-center">
                                   <div className="text-[10px] font-semibold uppercase text-gray-500">Sold Price</div>
