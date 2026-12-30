@@ -38,6 +38,9 @@ ELIGIBLE_ORIGINAL_INV_STATUSES = frozenset({'paid', 'partial', 'credit'})
 AMBI_MATCH_CAP = 25
 
 
+ACTUAL_SOLD_PRICE_GROUP = 'ReplacementActualSoldEditor'
+
+
 def _is_owner_or_admin(user) -> bool:
     """Owner / Admin check (Admin group, or superuser/staff without other app groups)."""
     if not user or not getattr(user, 'is_authenticated', False):
@@ -50,6 +53,15 @@ def _is_owner_or_admin(user) -> bool:
     if not has_application_group and (getattr(user, 'is_superuser', False) or getattr(user, 'is_staff', False)):
         return True
     return False
+
+
+def _can_edit_actual_sold_price(user) -> bool:
+    """Allow Owner/Admin or members of ReplacementActualSoldEditor to view/set actual_sold_unit_price."""
+    if _is_owner_or_admin(user):
+        return True
+    if not user or not getattr(user, 'is_authenticated', False):
+        return False
+    return user.groups.filter(name=ACTUAL_SOLD_PRICE_GROUP).exists()
 
 
 def _norm_scan(value):
@@ -679,7 +691,7 @@ def _replacement_pos_create_body(request):
             cash_amt_req = request.data.get('cash_amount')
             upi_amt_req = request.data.get('upi_amount')
 
-    is_owner_admin = _is_owner_or_admin(request.user)
+    can_edit_actual_sold = _can_edit_actual_sold_price(request.user)
 
     for pd in parsed_lines:
         oid = pd['original_invoice_item_id']
@@ -692,8 +704,8 @@ def _replacement_pos_create_body(request):
 
         actual_raw = pd.get('actual_sold_unit_price')
         if actual_raw is not None:
-            if not is_owner_admin:
-                raise ValueError('Only Owner/Admin can enter actual_sold_unit_price.')
+            if not can_edit_actual_sold:
+                raise ValueError('Only Owner/Admin or ReplacementActualSoldEditor can enter actual_sold_unit_price.')
             if not orig_pending_cleared:
                 raise ValueError('Actual sold price override is only allowed on pending-cleared bills.')
             actual_q = actual_raw.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
@@ -915,9 +927,9 @@ def replacement_pos_finalize(request, pk):
 
             actual_raw = raw_line.get('actual_sold_unit_price')
             if actual_raw not in (None, ''):
-                if not _is_owner_or_admin(request.user):
+                if not _can_edit_actual_sold_price(request.user):
                     return Response(
-                        {'error': 'Only Owner/Admin can enter actual_sold_unit_price.'},
+                        {'error': 'Only Owner/Admin or ReplacementActualSoldEditor can enter actual_sold_unit_price.'},
                         status=status.HTTP_400_BAD_REQUEST,
                     )
                 if not (item.original_invoice and item.original_invoice.pending_cleared_at is not None):
@@ -1131,7 +1143,7 @@ def _release_replacement_cart_item_barcode(item, request, context='replacement_c
 
 
 def _serialize_replacement_cart(cart, *, user=None):
-    is_owner_admin = _is_owner_or_admin(user)
+    can_edit_actual_sold = _can_edit_actual_sold_price(user)
     items_out = []
     qs = (
         cart.items.select_related(
@@ -1154,7 +1166,7 @@ def _serialize_replacement_cart(cart, *, user=None):
             'accepted_return_price': item.accepted_return_price or '',
             'actual_sold_unit_price': (
                 (item.actual_sold_unit_price or '')
-                if (is_owner_admin and line_data.get('is_pending_cleared'))
+                if (can_edit_actual_sold and line_data.get('is_pending_cleared'))
                 else ''
             ),
             'sort_order': item.sort_order,

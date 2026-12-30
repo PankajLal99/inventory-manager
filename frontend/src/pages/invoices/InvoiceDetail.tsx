@@ -279,6 +279,7 @@ export default function InvoiceDetail() {
   const user = auth.getUser();
   const userGroups = user?.groups || [];
   const isAdmin = Boolean(user?.is_superuser || userGroups.includes('Admin'));
+  const canEditActualSoldPrice = isAdmin || userGroups.includes('ReplacementActualSoldEditor');
   const isRestrictedUser = (userGroups.includes('Retail') || userGroups.includes('Wholesale')) &&
     !userGroups.includes('Admin') &&
     !userGroups.includes('RetailAdmin') &&
@@ -4301,7 +4302,7 @@ export default function InvoiceDetail() {
               const replItems = Array.isArray(inv?.items) ? inv.items : [];
               const getItemMaxSold = (it: any) => {
                 const origSold = parseFloat(String(it.original_sold_unit_price ?? it.unit_price ?? '0')) || 0;
-                if (isAdmin && it.original_is_pending_cleared) {
+                if (canEditActualSoldPrice && it.original_is_pending_cleared) {
                   const editedAct = parseFloat(replActualSoldPrices[it.id] ?? '') || 0;
                   return Math.max(origSold, editedAct);
                 }
@@ -4431,7 +4432,7 @@ export default function InvoiceDetail() {
                                   </div>
                                 </div>
                               )}
-                              {isAdmin && it.original_is_pending_cleared && (
+                              {canEditActualSoldPrice && it.original_is_pending_cleared && (
                                 <div className="border border-indigo-200 bg-indigo-50/40 rounded-lg px-2.5 py-1.5 w-32 flex flex-col justify-center">
                                   <label className="block text-[10px] font-semibold uppercase text-indigo-700 text-right mb-0.5">
                                     Actual Sold (₹)
@@ -4657,7 +4658,7 @@ export default function InvoiceDetail() {
                             lines: replItems.map((it: any) => ({
                               invoice_item_id: Number(it.id),
                               accepted_return_price: String(parseFloat(replLinePrices[it.id] ?? '0') || 0),
-                              ...(isAdmin && it.original_is_pending_cleared
+                              ...(canEditActualSoldPrice && it.original_is_pending_cleared
                                 ? {
                                     actual_sold_unit_price:
                                       replActualSoldPrices[it.id] !== undefined && replActualSoldPrices[it.id] !== ''

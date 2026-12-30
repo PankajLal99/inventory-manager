@@ -153,7 +153,11 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
   const navigate = useNavigate();
   const user = auth.getUser();
   const userGroups = user?.groups || [];
-  const isOwnerAdmin = Boolean(user?.is_superuser || userGroups.includes('Admin'));
+  const isOwnerAdmin = Boolean(
+    user?.is_superuser ||
+      userGroups.includes('Admin') ||
+      userGroups.includes('ReplacementActualSoldEditor')
+  );
   const hidePaymentOptions =
     userGroups.includes('Wholesale') ||
     userGroups.includes('WholesaleAdmin') ||

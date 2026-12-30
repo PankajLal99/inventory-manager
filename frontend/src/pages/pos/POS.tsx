@@ -490,86 +490,6 @@ export default function POS() {
     },
     []
   );
-  const addTradeInForItem = useCallback(
-    async (cartItemId: number, code: string) => {
-      const trimmed = code.trim();
-      if (!trimmed || cartId == null) return;
-      setItemReplLoading((prev) => ({ ...prev, [cartItemId]: true }));
-      try {
-        const { data } = await posApi.replacement.findInvoiceByBarcode({ barcode: trimmed });
-        const inv = data?.invoice;
-        if (!inv?.items?.length) {
-          showToast('No matching sold item found for this barcode.', 'error');
-          return;
-        }
-        const soldItem = inv.items[0];
-        const invoiceItemId = soldItem.id;
-        if (tradeInLines.some((l) => l.invoice_item_id === invoiceItemId)) {
-          showToast('This item is already in the replacement list.', 'error');
-          return;
-        }
-        const original = soldLineCreditFromInvoiceItem(soldItem);
-        const line: PosTradeInLine = {
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
-          cart_item_id: cartItemId,
-          invoice_item_id: invoiceItemId,
-          source_invoice_id: inv.id,
-          source_invoice_number: inv.invoice_number || '',
-          product_name: soldItem.product_name || soldItem.product?.name || 'Item',
-          barcode: soldItem.barcode_value || soldItem.barcode_full || trimmed,
-          scanned_barcode: trimmed.toUpperCase(),
-          original_line_credit: original,
-          accepted_credit: original,
-          return_tag: null,
-        };
-        setTradeInLinesForCart(cartId, (prev) => [...prev, line]);
-        setItemReplScan((prev) => ({ ...prev, [cartItemId]: '' }));
-      } catch (e: any) {
-        const msg =
-          e?.response?.data?.message ||
-          e?.response?.data?.error ||
-          e?.message ||
-          'Could not look up barcode';
-        showToast(typeof msg === 'string' ? msg : 'Could not look up barcode', 'error');
-      } finally {
-        setItemReplLoading((prev) => ({ ...prev, [cartItemId]: false }));
-      }
-    },
-    [cartId, setTradeInLinesForCart, showToast, tradeInLines]
-  );
-  const setTradeInTagForLine = useCallback(
-    (lineId: string, tag: PosTradeInReturnTag) => {
-      if (cartId == null) return;
-      setTradeInLinesForCart(cartId, (prev) =>
-        prev.map((l) => (l.id === lineId ? { ...l, return_tag: tag } : l))
-      );
-    },
-    [cartId, setTradeInLinesForCart]
-  );
-  const setTradeInCreditForLine = useCallback(
-    (lineId: string, value: string) => {
-      if (cartId == null) return;
-      setTradeInLinesForCart(cartId, (prev) =>
-        prev.map((l) => {
-          if (l.id !== lineId) return l;
-          if (value === '' || value === '.') {
-            return { ...l, accepted_credit: 0 };
-          }
-          const n = parseFloat(value);
-          if (Number.isNaN(n)) return l;
-          return { ...l, accepted_credit: Math.min(Math.max(0, n), l.original_line_credit) };
-        })
-      );
-    },
-    [cartId, setTradeInLinesForCart]
-  );
-  const removeTradeInLine = useCallback(
-    (lineId: string) => {
-      if (cartId == null) return;
-      setTradeInLinesForCart(cartId, (prev) => prev.filter((l) => l.id !== lineId));
-    },
-    [cartId, setTradeInLinesForCart]
-  );
   const clearTradeInForCart = useCallback((id: number) => {
     setTradeInLinesByCart((prev) => {
       if (!(id in prev)) return prev;
@@ -802,6 +722,87 @@ export default function POS() {
   const removeToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
+
+  const addTradeInForItem = useCallback(
+    async (cartItemId: number, code: string) => {
+      const trimmed = code.trim();
+      if (!trimmed || cartId == null) return;
+      setItemReplLoading((prev) => ({ ...prev, [cartItemId]: true }));
+      try {
+        const { data } = await posApi.replacement.findInvoiceByBarcode({ barcode: trimmed });
+        const inv = data?.invoice;
+        if (!inv?.items?.length) {
+          showToast('No matching sold item found for this barcode.', 'error');
+          return;
+        }
+        const soldItem = inv.items[0];
+        const invoiceItemId = soldItem.id;
+        if (tradeInLines.some((l) => l.invoice_item_id === invoiceItemId)) {
+          showToast('This item is already in the replacement list.', 'error');
+          return;
+        }
+        const original = soldLineCreditFromInvoiceItem(soldItem);
+        const line: PosTradeInLine = {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+          cart_item_id: cartItemId,
+          invoice_item_id: invoiceItemId,
+          source_invoice_id: inv.id,
+          source_invoice_number: inv.invoice_number || '',
+          product_name: soldItem.product_name || soldItem.product?.name || 'Item',
+          barcode: soldItem.barcode_value || soldItem.barcode_full || trimmed,
+          scanned_barcode: trimmed.toUpperCase(),
+          original_line_credit: original,
+          accepted_credit: original,
+          return_tag: null,
+        };
+        setTradeInLinesForCart(cartId, (prev) => [...prev, line]);
+        setItemReplScan((prev) => ({ ...prev, [cartItemId]: '' }));
+      } catch (e: any) {
+        const msg =
+          e?.response?.data?.message ||
+          e?.response?.data?.error ||
+          e?.message ||
+          'Could not look up barcode';
+        showToast(typeof msg === 'string' ? msg : 'Could not look up barcode', 'error');
+      } finally {
+        setItemReplLoading((prev) => ({ ...prev, [cartItemId]: false }));
+      }
+    },
+    [cartId, setTradeInLinesForCart, tradeInLines]
+  );
+  const setTradeInTagForLine = useCallback(
+    (lineId: string, tag: PosTradeInReturnTag) => {
+      if (cartId == null) return;
+      setTradeInLinesForCart(cartId, (prev) =>
+        prev.map((l) => (l.id === lineId ? { ...l, return_tag: tag } : l))
+      );
+    },
+    [cartId, setTradeInLinesForCart]
+  );
+  const setTradeInCreditForLine = useCallback(
+    (lineId: string, value: string) => {
+      if (cartId == null) return;
+      setTradeInLinesForCart(cartId, (prev) =>
+        prev.map((l) => {
+          if (l.id !== lineId) return l;
+          if (value === '' || value === '.') {
+            return { ...l, accepted_credit: 0 };
+          }
+          const n = parseFloat(value);
+          if (Number.isNaN(n)) return l;
+          return { ...l, accepted_credit: Math.min(Math.max(0, n), l.original_line_credit) };
+        })
+      );
+    },
+    [cartId, setTradeInLinesForCart]
+  );
+  const removeTradeInLine = useCallback(
+    (lineId: string) => {
+      if (cartId == null) return;
+      setTradeInLinesForCart(cartId, (prev) => prev.filter((l) => l.id !== lineId));
+    },
+    [cartId, setTradeInLinesForCart]
+  );
 
   // Get username helper
   const getCurrentUsername = useCallback((): string | null => {
