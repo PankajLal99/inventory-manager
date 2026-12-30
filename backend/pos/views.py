@@ -4770,8 +4770,8 @@ def invoice_detail(request, pk):
                             item.barcode.tag = 'sold'
                             item.barcode.save(update_fields=['tag'])
 
-            # If invoice_type changed to cash/upi/mixed, set status to paid (fully paid)
-            if invoice_type_changed and invoice.invoice_type in ('cash', 'upi', 'mixed'):
+            # If invoice_type changed to cash/upi/mixed (or was stuck in draft), set status to paid (fully paid)
+            if (invoice_type_changed or invoice.status == 'draft') and invoice.invoice_type in ('cash', 'upi', 'mixed'):
                 invoice.status = 'paid'
                 invoice.paid_amount = invoice.total
                 invoice.due_amount = Decimal('0.00')
@@ -4782,9 +4782,9 @@ def invoice_detail(request, pk):
                         item.barcode.tag = 'sold'
                         item.barcode.save(update_fields=['tag'])
 
-            # If invoice_type changed directly to credit via PATCH:
+            # If invoice_type changed directly to credit via PATCH (or was stuck in draft):
             # Match checkout-credit: clear sale payments, status=credit, paid=0, due=total, ledger debit.
-            if invoice_type_changed and invoice.invoice_type == 'credit':
+            if (invoice_type_changed or invoice.status == 'draft') and invoice.invoice_type == 'credit':
                 if not invoice.customer_id:
                     invoice.invoice_type = old_invoice_type_for_recalc
                     invoice.status = old_status
