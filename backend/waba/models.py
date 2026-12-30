@@ -225,6 +225,7 @@ DEFAULT_MANISH_TRADERS_RULES = {
         'counter1',
         'counter2',
         'manishtraders',
+        'sunny',
     ],
     'credit_ledger_sync_start_date': '2026-12-23',
     'credit_ledger_sync_user_start_dates': {

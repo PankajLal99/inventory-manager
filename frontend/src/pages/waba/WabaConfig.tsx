@@ -103,7 +103,7 @@ export default function WabaConfig() {
       ? creditLedgerUsersDraft
       : Array.isArray(rules.credit_ledger_sync_usernames)
       ? rules.credit_ledger_sync_usernames.join(', ')
-      : 'wholesale, wholesale1, wholesale2, counter1, counter2, manishtraders';
+      : 'wholesale, wholesale1, wholesale2, counter1, counter2, manishtraders, sunny';
   const creditLedgerStartDateValue =
     creditLedgerStartDateDraft !== null
       ? creditLedgerStartDateDraft
