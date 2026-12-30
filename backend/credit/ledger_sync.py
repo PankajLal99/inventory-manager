@@ -264,6 +264,7 @@ DEFAULT_CREDIT_LEDGER_SYNC_USER_START_DATES = {
     'counter1': date(2026, 12, 24),
     'counter2': date(2026, 12, 24),
     'manishtraders': date(2026, 12, 24),
+    'sunny': date(2026, 12, 30),
 }
 
 

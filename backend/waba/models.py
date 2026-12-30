@@ -232,6 +232,7 @@ DEFAULT_MANISH_TRADERS_RULES = {
         'counter1': '2026-12-24',
         'counter2': '2026-12-24',
         'manishtraders': '2026-12-24',
+        'sunny': '2026-12-30',
     },
     'replacement_pos_enabled': True,
     'repair_direct_credit': True,
