@@ -202,7 +202,7 @@ class Command(BaseCommand):
             nightly_cutoff = end_dt - timedelta(hours=1)
             for cc in credit_customers.values():
                 already_sent_nightly = WABADispatchLog.objects.filter(
-                    event_type=WABADispatchLog.EVENT_CREDIT_LEDGER,
+                    event_type='credit_ledger_image',
                     dedupe_key__startswith=f'credledger:{cc.id}:{date_str}:',
                     created_at__gte=nightly_cutoff,
                     status__in=['sent', 'simulated', 'queued', 'queued_intraflow'],
