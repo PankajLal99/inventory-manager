@@ -4295,8 +4295,8 @@ def _serialize_invoice_list_fast(queryset):
         else:
             display_total = float(inv_total)
 
-        computed_total = float(max(items_total_agg - trade_in_cost, zero)) if items_count > 0 else 0.0
-        computed_paid = float(max(items_paid_agg - trade_in_credit, zero)) if items_count > 0 else float(inv_total)
+        computed_total = float(items_total_agg - trade_in_cost) if items_count > 0 else 0.0
+        computed_paid = float(items_paid_agg - trade_in_credit) if items_count > 0 else float(inv_total)
         sold_quantity = float(sold_quantity_map.get(inv_id) or zero_qty)
 
         if r['is_replacement_return']:

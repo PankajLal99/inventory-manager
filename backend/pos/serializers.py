@@ -658,7 +658,7 @@ class InvoiceSerializer(serializers.ModelSerializer):
         item_count = getattr(obj, '_items_count', None)
         if item_count is not None and int(item_count) > 0:
             raw_cost = Decimal(str(getattr(obj, '_items_total_agg', Decimal('0.00')) or Decimal('0.00')))
-            return float(max(raw_cost - _trade_in_cost_for_invoice(obj), Decimal('0.00')))
+            return float(raw_cost - _trade_in_cost_for_invoice(obj))
 
         amount_profile = self.context.get('amount_profile')
         if amount_profile == 'repair_list':
@@ -675,7 +675,7 @@ class InvoiceSerializer(serializers.ModelSerializer):
         if item_count is not None and int(item_count) > 0:
             raw_paid = Decimal(str(getattr(obj, '_items_paid_agg', Decimal('0.00')) or Decimal('0.00')))
             trade_in = Decimal(str(getattr(obj, 'trade_in_credit', Decimal('0.00')) or Decimal('0.00')))
-            return float(max(raw_paid - trade_in, Decimal('0.00')))
+            return float(raw_paid - trade_in)
 
         amount_profile = self.context.get('amount_profile')
         if amount_profile == 'repair_list':
@@ -874,7 +874,7 @@ class InvoiceListSerializer(serializers.ModelSerializer):
         item_count = getattr(obj, '_items_count', None)
         if item_count is not None and int(item_count) > 0:
             raw_cost = Decimal(str(getattr(obj, '_items_total_agg', Decimal('0.00')) or Decimal('0.00')))
-            return float(max(raw_cost - _trade_in_cost_for_invoice(obj), Decimal('0.00')))
+            return float(raw_cost - _trade_in_cost_for_invoice(obj))
         return 0.0
 
     def get_computed_paid(self, obj):
@@ -882,7 +882,7 @@ class InvoiceListSerializer(serializers.ModelSerializer):
         if item_count is not None and int(item_count) > 0:
             raw_paid = Decimal(str(getattr(obj, '_items_paid_agg', Decimal('0.00')) or Decimal('0.00')))
             trade_in = Decimal(str(getattr(obj, 'trade_in_credit', Decimal('0.00')) or Decimal('0.00')))
-            return float(max(raw_paid - trade_in, Decimal('0.00')))
+            return float(raw_paid - trade_in)
         return float(obj.total or Decimal('0.00'))
 
     def get_replacement_summary(self, obj):
