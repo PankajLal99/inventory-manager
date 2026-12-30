@@ -154,6 +154,11 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
   const user = auth.getUser();
   const userGroups = user?.groups || [];
   const isOwnerAdmin = Boolean(user?.is_superuser || userGroups.includes('Admin'));
+  const hidePaymentOptions =
+    userGroups.includes('Wholesale') ||
+    userGroups.includes('WholesaleAdmin') ||
+    user?.username === 'sunny' ||
+    String(user?.id) === 'sunny';
   const [carts, setCarts] = useState<ReplacementCartData[]>([]);
   const [activeCartId, setActiveCartId] = useState<number | null>(null);
   const [cartsLoading, setCartsLoading] = useState(true);
@@ -166,7 +171,9 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
   const [customerSearchSelectedIndex, setCustomerSearchSelectedIndex] = useState(-1);
   const [mode, setMode] = useState<'instant' | 'pending'>('pending');
   const [replacementDate, setReplacementDate] = useState<string>(() => todayYmd());
-  const [settlementType, setSettlementType] = useState<'cash' | 'upi' | 'mixed' | 'credit'>('cash');
+  const [settlementType, setSettlementType] = useState<'cash' | 'upi' | 'mixed' | 'credit'>(
+    hidePaymentOptions ? 'credit' : 'cash'
+  );
   const [cashAmount, setCashAmount] = useState('');
   const [upiAmount, setUpiAmount] = useState('');
   const [barcodeInput, setBarcodeInput] = useState('');
@@ -200,7 +207,7 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
       setSelectedCustomer(null);
       setMode('pending');
       setReplacementDate(todayYmd());
-      setSettlementType('cash');
+      setSettlementType(hidePaymentOptions ? 'credit' : 'cash');
       setCashAmount('');
       setUpiAmount('');
       setBasket([]);
@@ -213,7 +220,11 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
       setMode(cart.mode === 'instant' ? 'instant' : 'pending');
       setReplacementDate(cart.replacement_date || todayYmd());
       setSettlementType(
-        ['cash', 'upi', 'mixed', 'credit'].includes(cart.settlement_type) ? cart.settlement_type : 'cash'
+        hidePaymentOptions
+          ? 'credit'
+          : ['cash', 'upi', 'mixed', 'credit'].includes(cart.settlement_type)
+            ? cart.settlement_type
+            : 'cash'
       );
       setCashAmount(cart.cash_amount || '');
       setUpiAmount(cart.upi_amount || '');
@@ -1489,15 +1500,15 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                       Settlement type
                     </label>
                     <Select
-                      value={settlementType}
+                      value={hidePaymentOptions ? 'credit' : settlementType}
                       disabled={isCartLocked}
                       onChange={(e) => setSettlementType(e.target.value as typeof settlementType)}
                       className="w-full h-11 text-sm font-semibold py-2.5 px-3 border-2 rounded-lg hover:border-gray-400 cursor-pointer transition-all"
                     >
-                      <option value="cash">CASH</option>
-                      <option value="upi">UPI</option>
+                      {!hidePaymentOptions && <option value="cash">CASH</option>}
+                      {!hidePaymentOptions && <option value="upi">UPI</option>}
                       <option value="credit">CREDIT</option>
-                      <option value="mixed">CASH + UPI</option>
+                      {!hidePaymentOptions && <option value="mixed">CASH + UPI</option>}
                     </Select>
                     <p className="mt-2 text-xs text-gray-600 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
                       <strong>CASH:</strong> Deducted from Dashboard Cash on the chosen Replacement Date (not added to Ledger).{' '}

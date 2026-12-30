@@ -39,11 +39,12 @@ import RepairModal from './RepairModal';
 import ReplacementPOS from '../replacement/ReplacementPOS';
 import usePosKeyboardShortcuts from './hooks/usePosKeyboardShortcuts';
 import ShortcutsHelpModal from '../../components/ShortcutsHelpModal';
-import PosTradeInCartModal, {
-  posTradeInCreditOverage,
+import {
   posTradeInCreditTotal,
   posTradeInPayload,
+  soldLineCreditFromInvoiceItem,
   type PosTradeInLine,
+  type PosTradeInReturnTag,
 } from './PosTradeInCartModal';
 import {
   buildThermalPrintCss,
@@ -428,6 +429,10 @@ export default function POS() {
   const [editingManualPrice, setEditingManualPrice] = useState<Record<number, string>>({});
   // const [showManualPriceInput] = useState<Record<number, boolean>>({});
   const [expandedBarcodes, setExpandedBarcodes] = useState<Record<number, boolean>>({});
+  const [expandedReplacements, setExpandedReplacements] = useState<Record<number, boolean>>({});
+  const [itemReplScan, setItemReplScan] = useState<Record<number, string>>({});
+  const [itemReplLoading, setItemReplLoading] = useState<Record<number, boolean>>({});
+  const [replScannerItemId, setReplScannerItemId] = useState<number | null>(null);
   const [priceErrors, setPriceErrors] = useState<Record<number, string>>({});
   const [selectedStoreId, setSelectedStoreId] = useState<number | null>(null); // For Admin users
   const [showProductForm, setShowProductForm] = useState(false);
@@ -448,9 +453,6 @@ export default function POS() {
   } | null>(null);
   const [bulkCheckLoading, setBulkCheckLoading] = useState(false);
   const [bulkAddLoading, setBulkAddLoading] = useState(false);
-  const [showTradeInModal, setShowTradeInModal] = useState(false);
-  /** Cart id the trade-in modal is editing (locked while open so tab switches don't corrupt lines). */
-  const [tradeInModalCartId, setTradeInModalCartId] = useState<number | null>(null);
   const [discardCartTarget, setDiscardCartTarget] = useState<{
     tabId: number;
     label: string;
@@ -471,10 +473,6 @@ export default function POS() {
     () => (cartId != null ? tradeInLinesByCart[cartId] ?? [] : []),
     [cartId, tradeInLinesByCart]
   );
-  const tradeInModalLines = useMemo(
-    () => (tradeInModalCartId != null ? tradeInLinesByCart[tradeInModalCartId] ?? [] : []),
-    [tradeInModalCartId, tradeInLinesByCart]
-  );
   const setTradeInLinesForCart = useCallback(
     (targetCartId: number, lines: PosTradeInLine[] | ((prev: PosTradeInLine[]) => PosTradeInLine[])) => {
       setTradeInLinesByCart((prev) => {
@@ -492,12 +490,85 @@ export default function POS() {
     },
     []
   );
-  const setTradeInModalLines = useCallback(
-    (lines: PosTradeInLine[] | ((prev: PosTradeInLine[]) => PosTradeInLine[])) => {
-      if (tradeInModalCartId == null) return;
-      setTradeInLinesForCart(tradeInModalCartId, lines);
+  const addTradeInForItem = useCallback(
+    async (cartItemId: number, code: string) => {
+      const trimmed = code.trim();
+      if (!trimmed || cartId == null) return;
+      setItemReplLoading((prev) => ({ ...prev, [cartItemId]: true }));
+      try {
+        const { data } = await posApi.replacement.findInvoiceByBarcode({ barcode: trimmed });
+        const inv = data?.invoice;
+        if (!inv?.items?.length) {
+          showToast('No matching sold item found for this barcode.', 'error');
+          return;
+        }
+        const soldItem = inv.items[0];
+        const invoiceItemId = soldItem.id;
+        if (tradeInLines.some((l) => l.invoice_item_id === invoiceItemId)) {
+          showToast('This item is already in the replacement list.', 'error');
+          return;
+        }
+        const original = soldLineCreditFromInvoiceItem(soldItem);
+        const line: PosTradeInLine = {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+          cart_item_id: cartItemId,
+          invoice_item_id: invoiceItemId,
+          source_invoice_id: inv.id,
+          source_invoice_number: inv.invoice_number || '',
+          product_name: soldItem.product_name || soldItem.product?.name || 'Item',
+          barcode: soldItem.barcode_value || soldItem.barcode_full || trimmed,
+          scanned_barcode: trimmed.toUpperCase(),
+          original_line_credit: original,
+          accepted_credit: original,
+          return_tag: null,
+        };
+        setTradeInLinesForCart(cartId, (prev) => [...prev, line]);
+        setItemReplScan((prev) => ({ ...prev, [cartItemId]: '' }));
+      } catch (e: any) {
+        const msg =
+          e?.response?.data?.message ||
+          e?.response?.data?.error ||
+          e?.message ||
+          'Could not look up barcode';
+        showToast(typeof msg === 'string' ? msg : 'Could not look up barcode', 'error');
+      } finally {
+        setItemReplLoading((prev) => ({ ...prev, [cartItemId]: false }));
+      }
     },
-    [tradeInModalCartId, setTradeInLinesForCart]
+    [cartId, setTradeInLinesForCart, showToast, tradeInLines]
+  );
+  const setTradeInTagForLine = useCallback(
+    (lineId: string, tag: PosTradeInReturnTag) => {
+      if (cartId == null) return;
+      setTradeInLinesForCart(cartId, (prev) =>
+        prev.map((l) => (l.id === lineId ? { ...l, return_tag: tag } : l))
+      );
+    },
+    [cartId, setTradeInLinesForCart]
+  );
+  const setTradeInCreditForLine = useCallback(
+    (lineId: string, value: string) => {
+      if (cartId == null) return;
+      setTradeInLinesForCart(cartId, (prev) =>
+        prev.map((l) => {
+          if (l.id !== lineId) return l;
+          if (value === '' || value === '.') {
+            return { ...l, accepted_credit: 0 };
+          }
+          const n = parseFloat(value);
+          if (Number.isNaN(n)) return l;
+          return { ...l, accepted_credit: Math.min(Math.max(0, n), l.original_line_credit) };
+        })
+      );
+    },
+    [cartId, setTradeInLinesForCart]
+  );
+  const removeTradeInLine = useCallback(
+    (lineId: string) => {
+      if (cartId == null) return;
+      setTradeInLinesForCart(cartId, (prev) => prev.filter((l) => l.id !== lineId));
+    },
+    [cartId, setTradeInLinesForCart]
   );
   const clearTradeInForCart = useCallback((id: number) => {
     setTradeInLinesByCart((prev) => {
@@ -509,15 +580,6 @@ export default function POS() {
     posApi.carts.update(id, { pos_trade_ins: [] }).catch(() => {});
     const uname = getUsernameFromToken();
     if (uname) clearStoredTradeInsForCart(uname, id);
-  }, []);
-  const openTradeInModal = useCallback(() => {
-    if (cartId == null) return;
-    setTradeInModalCartId(cartId);
-    setShowTradeInModal(true);
-  }, [cartId]);
-  const closeTradeInModal = useCallback(() => {
-    setShowTradeInModal(false);
-    setTradeInModalCartId(null);
   }, []);
   // Inline purchase price (cost) when item has no selling/purchase price - e.g. custom product
   const [editingPurchasePrice, setEditingPurchasePrice] = useState<Record<number, string>>({});
@@ -2061,7 +2123,12 @@ export default function POS() {
 
   const deleteItemMutation = useMutation({
     mutationFn: (itemId: number) => posApi.carts.deleteItem(cartId!, itemId),
-    onSuccess: async () => {
+    onSuccess: async (_data, deletedItemId) => {
+      if (cartId != null) {
+        setTradeInLinesForCart(cartId, (prev) =>
+          prev.filter((l) => l.cart_item_id !== deletedItemId)
+        );
+      }
       // Refetch cart so cache has fresh data before user can add again (avoids "already in cart" from stale cache)
       await queryClient.refetchQueries({ queryKey: ['cart', cartId] });
       await queryClient.invalidateQueries({ queryKey: ['products'] });
@@ -2428,9 +2495,7 @@ export default function POS() {
 
   // Handle tab switching
   const handleTabSwitch = (tabId: number) => {
-    if (showTradeInModal) {
-      closeTradeInModal();
-    }
+    setReplScannerItemId(null);
     setActiveTabId(tabId);
     setCartId(tabId);
     if (username) {
@@ -2664,12 +2729,6 @@ export default function POS() {
         );
         return;
       }
-      if (posTradeInCreditOverage(tradeInLines, cartGrossSubtotal) >= 0.005) {
-        alert(
-          `Trade-in credit (₹${formatNumber(tradeInCredit)}) cannot exceed the sale total (₹${formatNumber(cartGrossSubtotal)}).`
-        );
-        return;
-      }
     }
 
     // Frontend safeguard: ensure all items have a valid selling price for non-pending invoices
@@ -2733,6 +2792,7 @@ export default function POS() {
     // Validate split payments for mixed type
     if (finalInvoiceType === 'mixed') {
       const total = calculateTotal();
+      const targetTotal = Math.abs(total);
       const cash = parseFloat(cashAmount) || 0;
       const upi = parseFloat(upiAmount) || 0;
 
@@ -2741,8 +2801,8 @@ export default function POS() {
         return;
       }
 
-      if (Math.abs((cash + upi) - total) > 0.01) { // Allow small floating point differences
-        alert(`Split payment amounts (₹${formatNumber(cash + upi)}) do not match invoice total (₹${formatNumber(total)})`);
+      if (Math.abs((cash + upi) - targetTotal) > 0.01) { // Allow small floating point differences
+        alert(`Split payment amounts (₹${formatNumber(cash + upi)}) do not match invoice total (₹${formatNumber(targetTotal)})`);
         return;
       }
     }
@@ -2765,8 +2825,9 @@ export default function POS() {
 
     // Add split payment amounts for mixed type
     if (finalInvoiceType === 'mixed') {
-      checkoutData.cash_amount = parseFloat(cashAmount);
-      checkoutData.upi_amount = parseFloat(upiAmount);
+      const sign = calculateTotal() < 0 ? -1 : 1;
+      checkoutData.cash_amount = sign * parseFloat(cashAmount);
+      checkoutData.upi_amount = sign * parseFloat(upiAmount);
     }
 
     if (!checkoutSubmitLock.tryAcquire()) return;
@@ -2972,12 +3033,6 @@ export default function POS() {
         );
         return;
       }
-      if (posTradeInCreditOverage(tradeInLines, cartGrossSubtotal) >= 0.005) {
-        alert(
-          `Trade-in credit (₹${formatNumber(tradeInCredit)}) cannot exceed the sale total (₹${formatNumber(cartGrossSubtotal)}).`
-        );
-        return;
-      }
     }
 
     const isPendingInvoice = invoiceType === 'pending';
@@ -3024,6 +3079,7 @@ export default function POS() {
 
     if (invoiceType === 'mixed') {
       const total = calculateTotal();
+      const targetTotal = Math.abs(total);
       const cash = parseFloat(cashAmount) || 0;
       const upi = parseFloat(upiAmount) || 0;
 
@@ -3032,8 +3088,8 @@ export default function POS() {
         return;
       }
 
-      if (Math.abs((cash + upi) - total) > 0.01) {
-        alert(`Split payment amounts (₹${formatNumber(cash + upi)}) do not match invoice total (₹${formatNumber(total)})`);
+      if (Math.abs((cash + upi) - targetTotal) > 0.01) {
+        alert(`Split payment amounts (₹${formatNumber(cash + upi)}) do not match invoice total (₹${formatNumber(targetTotal)})`);
         return;
       }
     }
@@ -3048,8 +3104,9 @@ export default function POS() {
     }
 
     if (invoiceType === 'mixed') {
-      checkoutData.cash_amount = parseFloat(cashAmount);
-      checkoutData.upi_amount = parseFloat(upiAmount);
+      const sign = calculateTotal() < 0 ? -1 : 1;
+      checkoutData.cash_amount = sign * parseFloat(cashAmount);
+      checkoutData.upi_amount = sign * parseFloat(upiAmount);
     }
 
     if (!checkoutSubmitLock.tryAcquire()) return;
@@ -3359,11 +3416,7 @@ export default function POS() {
     }, 0);
   }, [cart?.data?.items, editingManualPrice]);
 
-  const tradeInOverage = useMemo(
-    () => posTradeInCreditOverage(tradeInLines, cartGrossSubtotal),
-    [cartGrossSubtotal, tradeInLines]
-  );
-  const calculateTotal = () => Math.max(0, cartGrossSubtotal - tradeInCredit);
+  const calculateTotal = () => cartGrossSubtotal - tradeInCredit;
 
   const snapshotExpectedParts = useMemo(() => {
     const itemCount = cart?.data?.items?.length ?? 0;
@@ -4269,7 +4322,7 @@ export default function POS() {
                             setCashAmount(value);
                             // Auto-calculate UPI amount if total is known
                             if (cart?.data && value) {
-                              const total = calculateTotal();
+                              const total = Math.abs(calculateTotal());
                               const cash = parseFloat(value) || 0;
                               const remaining = Math.max(0, total - cash);
                               // Keep number inputs valid: no comma separators in controlled value.
@@ -4293,7 +4346,7 @@ export default function POS() {
                             setUpiAmount(value);
                             // Auto-calculate Cash amount if total is known
                             if (cart?.data && value) {
-                              const total = calculateTotal();
+                              const total = Math.abs(calculateTotal());
                               const upi = parseFloat(value) || 0;
                               const remaining = Math.max(0, total - upi);
                               // Keep number inputs valid: no comma separators in controlled value.
@@ -4690,25 +4743,6 @@ export default function POS() {
                     disabled={!cartId || isCartLocked}
                   >
                     <ListOrdered className="h-4 w-4" />
-                  </Button>
-                  <Button
-                    onClick={openTradeInModal}
-                    variant="outline"
-                    size="sm"
-                    className="whitespace-nowrap relative"
-                    title={
-                      tradeInLines.length > 0
-                        ? `Trade-in / exchange (${tradeInLines.length} line${tradeInLines.length === 1 ? '' : 's'} on this cart)`
-                        : 'Trade-in / exchange'
-                    }
-                    disabled={!cartId || isCartLocked}
-                  >
-                    <RefreshCw className="h-4 w-4" />
-                    {tradeInLines.length > 0 && (
-                      <span className="absolute -top-1.5 -right-1.5 min-w-[1.1rem] h-[1.1rem] px-0.5 rounded-full bg-amber-500 text-white text-[10px] font-bold leading-[1.1rem] text-center">
-                        {tradeInLines.length}
-                      </span>
-                    )}
                   </Button>
                 </div>
                 {/* Queue Display */}
@@ -5233,6 +5267,11 @@ export default function POS() {
                   const scannedBarcodesDisplay = item.scanned_barcodes_display || scannedBarcodes;
                   const hasBarcodes = scannedBarcodes.length > 0;
                   const isBarcodesExpanded = expandedBarcodes[item.id] || false;
+                  const isReplExpanded = expandedReplacements[item.id] || false;
+                  const itemReplLines = tradeInLines.filter(
+                    (l) => l.cart_item_id === item.id || (l.cart_item_id == null && itemIndex === 0)
+                  );
+                  const itemReplCredit = posTradeInCreditTotal(itemReplLines);
                   const scanSummary = getCartLineScanSummary(item);
                   const lineTotal = effectivePrice * (parseInt(item.quantity || '0') || 0);
                   // Emergency mask: scale money shown on the row; inputs stay editable for checkout.
@@ -5294,6 +5333,32 @@ export default function POS() {
                                 {isBarcodesExpanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
                               </button>
                             )}
+                            {/* Per-line-item Replacement toggle (collapsed by default) */}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedReplacements((prev) => ({
+                                  ...prev,
+                                  [item.id]: !prev[item.id],
+                                }))
+                              }
+                              className={`flex items-center gap-1 text-xs px-2 py-0.5 rounded border transition-colors flex-shrink-0 ${
+                                itemReplLines.length > 0
+                                  ? 'text-amber-800 bg-amber-50 border-amber-300 hover:bg-amber-100'
+                                  : 'text-gray-600 bg-gray-50 border-gray-200 hover:bg-gray-100'
+                              }`}
+                              title={isReplExpanded ? 'Hide replacement details' : 'Show replacement details'}
+                            >
+                              <RefreshCw className="h-3 w-3" />
+                              <span>Replace</span>
+                              {itemReplLines.length > 0 && (
+                                <span className="font-semibold">
+                                  ({itemReplLines.length}
+                                  {itemReplCredit > 0 ? ` · -₹${formatNumber(scaleForEmergencyMask(itemReplCredit))}` : ''})
+                                </span>
+                              )}
+                              {isReplExpanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                            </button>
                             <CartLineScannedTime item={item} variant="badge" />
                           </div>
                           <CartLineScannedTime item={item} variant="row" className="sm:hidden" />
@@ -5697,6 +5762,151 @@ export default function POS() {
                         </div>
                       )}
 
+                      {/* Per-line Replacement Section - Collapsed by default */}
+                      {isReplExpanded && (
+                        <div className="mt-3 pt-3 border-t border-amber-200 bg-amber-50/30 -mx-3 -mb-3 px-3 pb-3 rounded-b-lg space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-gray-800 flex items-center gap-1.5">
+                              <RefreshCw className="h-3.5 w-3.5 text-amber-600" />
+                              Replacement / Trade-in for this item
+                            </span>
+                            {itemReplCredit > 0 && (
+                              <span className="text-xs font-semibold text-emerald-700">
+                                Credit: −₹{formatNumber(scaleForEmergencyMask(itemReplCredit))} · Net: {lineTotal - itemReplCredit < 0 ? `−₹${formatNumber(scaleForEmergencyMask(Math.abs(lineTotal - itemReplCredit)))}` : `₹${formatNumber(scaleForEmergencyMask(lineTotal - itemReplCredit))}`}
+                              </span>
+                            )}
+                          </div>
+
+                          {!isCartLocked && (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <div className="relative flex-1 min-w-[180px]">
+                                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
+                                <Input
+                                  value={itemReplScan[item.id] ?? ''}
+                                  onChange={(e) =>
+                                    setItemReplScan((prev) => ({ ...prev, [item.id]: e.target.value }))
+                                  }
+                                  placeholder="Scan or type sold barcode / short code…"
+                                  className="h-8 pl-8 pr-2 text-xs bg-white"
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      void addTradeInForItem(item.id, itemReplScan[item.id] ?? '');
+                                    }
+                                  }}
+                                  disabled={!!itemReplLoading[item.id]}
+                                  autoComplete="off"
+                                />
+                              </div>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="h-8 px-2.5 text-xs bg-white"
+                                onClick={() => setReplScannerItemId(item.id)}
+                                disabled={!!itemReplLoading[item.id]}
+                              >
+                                <Camera className="h-3.5 w-3.5 mr-1" />
+                                Camera
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                className="h-8 px-3 text-xs"
+                                onClick={() => void addTradeInForItem(item.id, itemReplScan[item.id] ?? '')}
+                                disabled={!!itemReplLoading[item.id] || !(itemReplScan[item.id] ?? '').trim()}
+                              >
+                                {itemReplLoading[item.id] ? '…' : 'Add'}
+                              </Button>
+                            </div>
+                          )}
+
+                          {itemReplLines.length === 0 ? (
+                            <p className="text-xs text-gray-500">
+                              No replacement attached to this item. Scan a sold barcode above to attach one.
+                            </p>
+                          ) : (
+                            <ul className="space-y-2">
+                              {itemReplLines.map((line) => (
+                                <li key={line.id} className="bg-white border border-gray-200 rounded-lg p-2.5 space-y-2">
+                                  <div className="flex justify-between items-start gap-2">
+                                    <div className="min-w-0">
+                                      <ProductName as="p" className="text-xs font-semibold text-gray-900 truncate" name={line.product_name} />
+                                      <p className="text-[11px] text-gray-500 font-mono">
+                                        {line.barcode || '—'} · From {line.source_invoice_number}
+                                      </p>
+                                    </div>
+                                    {!isCartLocked && (
+                                      <button
+                                        type="button"
+                                        onClick={() => removeTradeInLine(line.id)}
+                                        className="p-1 text-red-600 hover:bg-red-50 rounded flex-shrink-0"
+                                        title="Remove replacement"
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" />
+                                      </button>
+                                    )}
+                                  </div>
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                                    <div>
+                                      <span className="text-[11px] text-gray-500 block">Original sale (line)</span>
+                                      <span className="font-semibold text-gray-800">₹{formatNumber(line.original_line_credit)}</span>
+                                      <span className="text-[10px] text-gray-400 block">Reference only</span>
+                                    </div>
+                                    <div>
+                                      <label className="text-[11px] text-gray-600 block mb-0.5" htmlFor={`line-ti-credit-${line.id}`}>
+                                        Credit this sale
+                                      </label>
+                                      <Input
+                                        id={`line-ti-credit-${line.id}`}
+                                        type="number"
+                                        min={0}
+                                        max={line.original_line_credit}
+                                        step="0.01"
+                                        readOnly={isCartLocked}
+                                        value={String(line.accepted_credit)}
+                                        onChange={(e) => setTradeInCreditForLine(line.id, e.target.value)}
+                                        className="h-8 text-xs font-semibold"
+                                      />
+                                      <span className="text-[10px] text-gray-500 block mt-0.5">
+                                        Max ₹{formatNumber(line.original_line_credit)}
+                                      </span>
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <span className="text-[11px] text-gray-500">Condition:</span>
+                                    <button
+                                      type="button"
+                                      disabled={isCartLocked}
+                                      onClick={() => setTradeInTagForLine(line.id, 'returned')}
+                                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
+                                        line.return_tag === 'returned'
+                                          ? 'bg-emerald-700 text-white border-emerald-700'
+                                          : 'bg-white text-emerald-700 border-emerald-400 hover:bg-emerald-50'
+                                      }`}
+                                    >
+                                      Returned
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isCartLocked}
+                                      onClick={() => setTradeInTagForLine(line.id, 'defective')}
+                                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
+                                        line.return_tag === 'defective'
+                                          ? 'bg-red-600 text-white border-red-600'
+                                          : 'bg-white text-red-600 border-red-400 hover:bg-red-50'
+                                      }`}
+                                    >
+                                      Defective
+                                    </button>
+                                  </div>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      )}
+
                     </div>
                   );
                 })}
@@ -5777,15 +5987,15 @@ export default function POS() {
                       <span className="text-sm font-semibold">−₹{formatNumber(scaleForEmergencyMask(tradeInCredit))}</span>
                     </div>
                   )}
-                  {tradeInOverage >= 0.005 && (
-                    <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs font-medium text-red-700">
-                      Trade-in credit exceeds the sale by ₹{formatNumber(scaleForEmergencyMask(tradeInOverage))}.
-                      Reduce the credit or add another item.
-                    </div>
-                  )}
                   <div className="border-t-2 border-gray-200 pt-3 mt-3 flex justify-between items-center">
-                    <span className="text-base font-bold text-gray-900">Total</span>
-                    <span className="text-xl font-bold text-blue-600">₹{formatNumber(scaleForEmergencyMask(calculateTotal()))}</span>
+                    <span className="text-base font-bold text-gray-900">
+                      {calculateTotal() < 0 ? 'Net Refund / Credit' : 'Total'}
+                    </span>
+                    <span className={`text-xl font-bold ${calculateTotal() < 0 ? 'text-emerald-600' : 'text-blue-600'}`}>
+                      {calculateTotal() < 0
+                        ? `−₹${formatNumber(scaleForEmergencyMask(Math.abs(calculateTotal())))}`
+                        : `₹${formatNumber(scaleForEmergencyMask(calculateTotal()))}`}
+                    </span>
                   </div>
                 </>
               ) : (
@@ -5801,19 +6011,19 @@ export default function POS() {
                       <span className="text-sm font-semibold">−₹{formatNumber(scaleForEmergencyMask(tradeInCredit))}</span>
                     </div>
                   )}
-                  {tradeInOverage >= 0.005 && (
-                    <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs font-medium text-red-700">
-                      Trade-in credit exceeds the sale by ₹{formatNumber(scaleForEmergencyMask(tradeInOverage))}.
-                      Reduce the credit or add another item.
-                    </div>
-                  )}
                   <div className="flex justify-between items-center py-2">
                     <span className="text-sm font-medium text-gray-600">Tax</span>
                     <span className="text-sm font-semibold text-gray-900">₹{formatNumber(0)}</span>
                   </div>
                   <div className="border-t-2 border-gray-200 pt-3 mt-3 flex justify-between items-center">
-                    <span className="text-base font-bold text-gray-900">Total</span>
-                    <span className="text-xl font-bold text-blue-600">₹{formatNumber(scaleForEmergencyMask(calculateTotal()))}</span>
+                    <span className="text-base font-bold text-gray-900">
+                      {calculateTotal() < 0 ? 'Net Refund / Credit' : 'Total'}
+                    </span>
+                    <span className={`text-xl font-bold ${calculateTotal() < 0 ? 'text-emerald-600' : 'text-blue-600'}`}>
+                      {calculateTotal() < 0
+                        ? `−₹${formatNumber(scaleForEmergencyMask(Math.abs(calculateTotal())))}`
+                        : `₹${formatNumber(scaleForEmergencyMask(calculateTotal()))}`}
+                    </span>
                   </div>
                 </>
               )}
@@ -5832,7 +6042,6 @@ export default function POS() {
                   !cart?.data?.items ||
                   cart.data.items.length === 0 ||
                   (invoiceType !== 'pending' && (!allItemsHavePrices() || hasPriceErrors())) ||
-                  tradeInOverage >= 0.005 ||
                   (invoiceType === 'mixed' && (!cashAmount || !upiAmount || parseFloat(cashAmount) <= 0 || parseFloat(upiAmount) <= 0))
                 }
                 title={
@@ -5842,8 +6051,6 @@ export default function POS() {
                     ? 'Please select a customer (mandatory)'
                     : invoiceType === 'mixed' && (!cashAmount || !upiAmount || parseFloat(cashAmount) <= 0 || parseFloat(upiAmount) <= 0)
                       ? 'Please enter both cash and UPI amounts'
-                      : tradeInOverage >= 0.005
-                        ? 'Trade-in credit cannot exceed the sale total'
                       : invoiceType !== 'pending' && !allItemsHavePrices()
                         ? 'Please enter prices for all items'
                         : hasPriceErrors()
@@ -5866,7 +6073,6 @@ export default function POS() {
                   !cart?.data?.items ||
                   cart.data.items.length === 0 ||
                   (invoiceType !== 'pending' && (!allItemsHavePrices() || hasPriceErrors())) ||
-                  tradeInOverage >= 0.005 ||
                   (invoiceType === 'mixed' && (!cashAmount || !upiAmount || parseFloat(cashAmount) <= 0 || parseFloat(upiAmount) <= 0))
                 }
                 title={
@@ -5876,8 +6082,6 @@ export default function POS() {
                     ? 'Please select a customer (mandatory)'
                     : invoiceType === 'mixed' && (!cashAmount || !upiAmount || parseFloat(cashAmount) <= 0 || parseFloat(upiAmount) <= 0)
                       ? 'Please enter both cash and UPI amounts'
-                      : tradeInOverage >= 0.005
-                        ? 'Trade-in credit cannot exceed the sale total'
                       : invoiceType !== 'pending' && !allItemsHavePrices()
                         ? 'Please enter prices for all items'
                         : hasPriceErrors()
@@ -5892,14 +6096,19 @@ export default function POS() {
         </div>
       </div>
 
-      <PosTradeInCartModal
-        open={showTradeInModal}
-        onClose={closeTradeInModal}
-        lines={tradeInModalLines}
-        saleSubtotal={cartGrossSubtotal}
-        onLinesChange={setTradeInModalLines}
-        onError={(m) => showToast(m, 'error')}
-      />
+      {replScannerItemId != null && (
+        <BarcodeScanner
+          isOpen={true}
+          onClose={() => setReplScannerItemId(null)}
+          onScan={(code) => {
+            const targetId = replScannerItemId;
+            setReplScannerItemId(null);
+            if (targetId != null) {
+              void addTradeInForItem(targetId, code);
+            }
+          }}
+        />
+      )}
 
       {/* Bulk add barcodes modal */}
       {showBulkModal && (

@@ -12,6 +12,8 @@ export type PosTradeInReturnTag = 'returned' | 'defective';
 
 export interface PosTradeInLine {
   id: string;
+  /** Cart item id this trade-in/replacement is attached to (optional for legacy cart-level lines) */
+  cart_item_id?: number;
   invoice_item_id: number;
   source_invoice_id: number;
   source_invoice_number: string;
@@ -81,18 +83,15 @@ export function soldLineCreditFromInvoiceItem(item: Record<string, unknown>): nu
   return Number.isFinite(lineTotal) && lineTotal > 0 ? lineTotal : 0;
 }
 
-/** Empty list can close; otherwise each line must be valid and total credit must fit the sale. */
-export function isTradeInModalComplete(lines: PosTradeInLine[], saleSubtotal?: number): boolean {
+/** Empty list can close; otherwise each line must be valid. */
+export function isTradeInModalComplete(lines: PosTradeInLine[], _saleSubtotal?: number): boolean {
   if (lines.length === 0) return true;
-  return (
-    lines.every(
-      (l) =>
-        l.return_tag != null &&
-        Number.isFinite(l.accepted_credit) &&
-        l.accepted_credit > 0 &&
-        l.accepted_credit <= l.original_line_credit
-    ) &&
-    (saleSubtotal === undefined || posTradeInCreditOverage(lines, saleSubtotal) < 0.005)
+  return lines.every(
+    (l) =>
+      l.return_tag != null &&
+      Number.isFinite(l.accepted_credit) &&
+      l.accepted_credit > 0 &&
+      l.accepted_credit <= l.original_line_credit
   );
 }
 
@@ -127,10 +126,6 @@ export default function PosTradeInCartModal({
           return;
         }
         const original = soldLineCreditFromInvoiceItem(item);
-        const availableCredit = Math.max(
-          0,
-          saleSubtotal - posTradeInCreditTotal(lines)
-        );
         const line: PosTradeInLine = {
           id: randomId(),
           invoice_item_id: invoiceItemId,
@@ -140,7 +135,7 @@ export default function PosTradeInCartModal({
           barcode: item.barcode_value || item.barcode_full || trimmed,
           scanned_barcode: trimmed.toUpperCase(),
           original_line_credit: original,
-          accepted_credit: Math.min(original, availableCredit),
+          accepted_credit: original,
           return_tag: null,
         };
         onLinesChange([...lines, line]);
@@ -163,14 +158,10 @@ export default function PosTradeInCartModal({
     onLinesChange(
       lines.map((line) => {
         if (line.id !== id) return line;
-        const otherCredit = posTradeInCreditTotal(
-          lines.filter((candidate) => candidate.id !== id)
-        );
-        const availableCredit = Math.max(0, saleSubtotal - otherCredit);
         return {
           ...line,
           return_tag: tag,
-          accepted_credit: Math.min(line.accepted_credit, line.original_line_credit, availableCredit),
+          accepted_credit: Math.min(line.accepted_credit, line.original_line_credit),
         };
       })
     );
@@ -186,10 +177,7 @@ export default function PosTradeInCartModal({
         }
         const n = parseFloat(value);
         if (Number.isNaN(n)) return l;
-        const otherCredit = posTradeInCreditTotal(
-          lines.filter((candidate) => candidate.id !== id)
-        );
-        const clamped = Math.min(Math.max(0, n), cap, Math.max(0, saleSubtotal - otherCredit));
+        const clamped = Math.min(Math.max(0, n), cap);
         return { ...l, accepted_credit: clamped };
       })
     );
@@ -315,32 +303,14 @@ export default function PosTradeInCartModal({
                         id={`ti-credit-${line.id}`}
                         type="number"
                         min={0}
-                        max={Math.min(
-                          line.original_line_credit,
-                          Math.max(
-                            0,
-                            saleSubtotal -
-                              posTradeInCreditTotal(
-                                lines.filter((candidate) => candidate.id !== line.id)
-                              )
-                          )
-                        )}
+                        max={line.original_line_credit}
                         step="0.01"
                         value={String(line.accepted_credit)}
                         onChange={(e) => setAcceptedCredit(line.id, e.target.value)}
                         className="h-9 text-sm"
                       />
                       <span className="text-[10px] text-gray-500 block mt-0.5">
-                        Max ₹{formatNumber(Math.min(
-                          line.original_line_credit,
-                          Math.max(
-                            0,
-                            saleSubtotal -
-                              posTradeInCreditTotal(
-                                lines.filter((candidate) => candidate.id !== line.id)
-                              )
-                          )
-                        ))}
+                        Max ₹{formatNumber(line.original_line_credit)}
                       </span>
                     </div>
                   </div>

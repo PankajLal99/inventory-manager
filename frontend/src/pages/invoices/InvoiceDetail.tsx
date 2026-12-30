@@ -842,7 +842,7 @@ export default function InvoiceDetail() {
         // Do not treat post-success refetch/cache issues as finalize failure.
       }
       setShowCheckoutModal(false);
-      setReplSettlementType('cash');
+      setReplSettlementType(hideCheckoutPaymentOptions || inv?.customer ? 'credit' : 'cash');
       setReplCashAmount('');
       setReplUpiAmount('');
       setReplReplacementDate(new Date().toISOString().slice(0, 10));
@@ -1660,7 +1660,12 @@ export default function InvoiceDetail() {
     setCheckoutPurchasePrices(initialPurchasePrices);
     setCheckoutPriceErrors({}); // Clear any previous errors
     // Preserve current invoice type when opening from Repairs or existing invoice context.
-    setCheckoutInvoiceType(inv?.invoice_type || 'pending');
+    const rawInvoiceType = inv?.invoice_type || 'pending';
+    setCheckoutInvoiceType(
+      hideCheckoutPaymentOptions && !['pending', 'credit'].includes(rawInvoiceType)
+        ? 'pending'
+        : rawInvoiceType
+    );
     setShowCheckoutModal(true);
   };
 
@@ -4320,30 +4325,28 @@ export default function InvoiceDetail() {
               });
 
               return (
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+              <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] gap-4 items-start">
                 {/* Left Column: Info Banner & Replacement Items (POS layout) */}
-                <div className="lg:col-span-2 space-y-4">
-                  {/* Info banner */}
-                  <div className="bg-amber-50 border border-amber-300 rounded-lg p-4 flex items-start gap-3">
-                    <AlertTriangle className="h-5 w-5 text-amber-600 mt-0.5 flex-shrink-0" />
-                    <div>
-                      <p className="text-sm font-semibold text-amber-800">Finalizing Replacement Return Invoice</p>
-                      <p className="text-xs text-amber-700 mt-1">
-                        Enter the accepted return rate for each item below. On finalize, the accepted total is settled
-                        {replSettlementType === 'credit' ? ' by reducing the customer ledger' : ` via ${replSettlementType.toUpperCase()}`}.
-                      </p>
-                    </div>
+                <div className="space-y-3 min-w-0">
+                  {/* Compact Info banner */}
+                  <div className="bg-amber-50 border border-amber-300 rounded-lg px-3.5 py-2.5 flex items-center gap-2.5">
+                    <AlertTriangle className="h-4 w-4 text-amber-600 flex-shrink-0" />
+                    <p className="text-xs text-amber-800">
+                      <span className="font-semibold">Finalizing Replacement Return Invoice:</span>{' '}
+                      Enter the accepted return rate for each item below. On finalize, the accepted total is settled
+                      {replSettlementType === 'credit' ? ' by reducing the customer ledger' : ` via ${replSettlementType.toUpperCase()}`}.
+                    </p>
                   </div>
 
                   {/* Invoice Items with editable Accepted Rate */}
                   <div className="border border-gray-200 rounded-lg overflow-hidden bg-white">
-                    <div className="bg-gray-50 px-4 py-2.5 border-b border-gray-200 flex items-center justify-between">
+                    <div className="bg-gray-50 px-3.5 py-2 border-b border-gray-200 flex items-center justify-between">
                       <span className="text-sm font-semibold text-gray-800">
                         Replacement Items ({replItems.length})
                       </span>
                       <span className="text-xs text-gray-500">Enter accepted rate per unit (≤ sold rate)</span>
                     </div>
-                    <div className="divide-y divide-gray-200 max-h-[460px] overflow-y-auto">
+                    <div className="divide-y divide-gray-200 max-h-[calc(90vh-205px)] overflow-y-auto">
                       {replItems.map((it: any) => {
                         const qty = parseFloat(String(it.quantity ?? '1')) || 0;
                         const origCost = parseFloat(String(it.purchase_price ?? it.product_purchase_price ?? '0')) || 0;
@@ -4370,48 +4373,44 @@ export default function InvoiceDetail() {
                               : 'bg-emerald-50 border-emerald-200 text-emerald-700';
 
                         return (
-                          <div key={it.id} className="p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white">
-                            <div className="min-w-0 flex-1 space-y-1.5">
+                          <div key={it.id} className="px-3.5 py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 bg-white hover:bg-gray-50/60 transition-colors">
+                            <div className="min-w-0 flex-1 space-y-1">
                               <div className="text-sm font-bold text-red-900 leading-snug">
                                 {it.product_name || 'Item'}
                               </div>
-                              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                                 {barcodeLabel && (
-                                  <span className="font-mono font-semibold bg-gray-100 border border-gray-200 text-gray-800 px-2 py-0.5 rounded">
+                                  <span className="font-mono font-semibold bg-gray-100 border border-gray-200 text-gray-800 px-1.5 py-0.5 rounded">
                                     {barcodeLabel}
                                   </span>
                                 )}
                                 {it.original_invoice_number && (
-                                  <span className="font-mono bg-white border border-gray-200 text-gray-700 px-2 py-0.5 rounded">
+                                  <span className="font-mono bg-white border border-gray-200 text-gray-700 px-1.5 py-0.5 rounded">
                                     {it.original_invoice_number}
                                   </span>
                                 )}
                                 {qty > 1 && (
-                                  <span className="bg-gray-100 text-gray-700 px-2 py-0.5 rounded font-medium">
+                                  <span className="bg-gray-100 text-gray-700 px-1.5 py-0.5 rounded font-medium">
                                     Qty {qty}
                                   </span>
                                 )}
-                              </div>
-                              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                                 {purchasedStr && (
-                                  <span className="bg-sky-50 border border-sky-200 text-sky-900 px-2 py-0.5 rounded">
+                                  <span className="bg-sky-50 border border-sky-200 text-sky-900 px-1.5 py-0.5 rounded">
                                     Purchased <strong>{purchasedStr}</strong>
                                   </span>
                                 )}
                                 {soldStr && (
-                                  <span className="bg-sky-50 border border-sky-200 text-sky-900 px-2 py-0.5 rounded">
+                                  <span className="bg-sky-50 border border-sky-200 text-sky-900 px-1.5 py-0.5 rounded">
                                     Sold <strong>{soldStr}</strong>
                                   </span>
                                 )}
-                              </div>
-                              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                                 {it.original_customer_name && (
-                                  <span className="bg-indigo-50 border border-indigo-200 text-indigo-800 px-2 py-0.5 rounded">
+                                  <span className="bg-indigo-50 border border-indigo-200 text-indigo-800 px-1.5 py-0.5 rounded">
                                     Buyer <strong>{it.original_customer_name}</strong>
                                   </span>
                                 )}
                                 {it.original_store_name && (
-                                  <span className="bg-slate-100 border border-slate-200 text-slate-700 px-2 py-0.5 rounded">
+                                  <span className="bg-slate-100 border border-slate-200 text-slate-700 px-1.5 py-0.5 rounded">
                                     Store <strong>{it.original_store_name}</strong>
                                   </span>
                                 )}
@@ -4489,7 +4488,7 @@ export default function InvoiceDetail() {
                 </div>
 
                 {/* Right Column: Settlement Type, Replacement Date, Order Summary & Actions (POS layout) */}
-                <div className="lg:col-span-1 space-y-4 lg:sticky lg:top-0">
+                <div className="space-y-3 lg:sticky lg:top-0">
                   {/* Settlement type & Replacement Date */}
                   <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 space-y-3">
                     <div>
@@ -4507,7 +4506,7 @@ export default function InvoiceDetail() {
                         Settlement Type
                       </label>
                       <Select
-                        value={replSettlementType}
+                        value={hideCheckoutPaymentOptions ? 'credit' : replSettlementType}
                         onChange={(e) => {
                           setReplSettlementType(e.target.value as 'cash' | 'upi' | 'mixed' | 'credit');
                           setReplCashAmount('');
@@ -4516,20 +4515,24 @@ export default function InvoiceDetail() {
                         className="w-full font-semibold border-2 border-blue-300 hover:border-blue-400 bg-white"
                       >
                         <option value="credit">CREDIT — Reduce from customer ledger</option>
-                        <option value="cash">CASH — Refund in cash</option>
-                        <option value="upi">UPI — Refund via UPI</option>
-                        <option value="mixed">CASH + UPI — Split payment</option>
+                        {!hideCheckoutPaymentOptions && (
+                          <>
+                            <option value="cash">CASH — Refund in cash</option>
+                            <option value="upi">UPI — Refund via UPI</option>
+                            <option value="mixed">CASH + UPI — Split payment</option>
+                          </>
+                        )}
                       </Select>
                       <p className="text-xs text-blue-700 font-medium mt-2">
-                        {replSettlementType === 'credit' && '✓ Accepted total will be credited/reduced in customer ledger.'}
-                        {replSettlementType === 'cash' && '✓ Replacement credit settled in cash.'}
-                        {replSettlementType === 'upi' && '✓ Replacement credit settled via UPI.'}
-                        {replSettlementType === 'mixed' && '✓ Split payment. Enter amounts below.'}
+                        {(hideCheckoutPaymentOptions ? 'credit' : replSettlementType) === 'credit' && '✓ Accepted total will be credited/reduced in customer ledger.'}
+                        {!hideCheckoutPaymentOptions && replSettlementType === 'cash' && '✓ Replacement credit settled in cash.'}
+                        {!hideCheckoutPaymentOptions && replSettlementType === 'upi' && '✓ Replacement credit settled via UPI.'}
+                        {!hideCheckoutPaymentOptions && replSettlementType === 'mixed' && '✓ Split payment. Enter amounts below.'}
                       </p>
                     </div>
 
                     {/* Split payment inputs */}
-                    {replSettlementType === 'mixed' && (
+                    {!hideCheckoutPaymentOptions && replSettlementType === 'mixed' && (
                       <div className="mt-2 space-y-2">
                         <div className="grid grid-cols-2 gap-2">
                           <div>
@@ -4634,7 +4637,8 @@ export default function InvoiceDetail() {
                             alert('Accepted rate cannot exceed the sold rate for any item.');
                             return;
                           }
-                          if (replSettlementType === 'mixed') {
+                          const effectiveSettlementType = hideCheckoutPaymentOptions ? 'credit' : replSettlementType;
+                          if (effectiveSettlementType === 'mixed') {
                             const cash = parseFloat(replCashAmount) || 0;
                             const upi = parseFloat(replUpiAmount) || 0;
                             if (cash <= 0 && upi <= 0) {
@@ -4647,9 +4651,9 @@ export default function InvoiceDetail() {
                           }
                           finalizeReplacementMutation.mutate({
                             replacement_date: replReplacementDate,
-                            settlement_invoice_type: replSettlementType,
-                            cash_amount: replSettlementType === 'mixed' ? replCashAmount || null : null,
-                            upi_amount: replSettlementType === 'mixed' ? replUpiAmount || null : null,
+                            settlement_invoice_type: effectiveSettlementType,
+                            cash_amount: effectiveSettlementType === 'mixed' ? replCashAmount || null : null,
+                            upi_amount: effectiveSettlementType === 'mixed' ? replUpiAmount || null : null,
                             lines: replItems.map((it: any) => ({
                               invoice_item_id: Number(it.id),
                               accepted_return_price: String(parseFloat(replLinePrices[it.id] ?? '0') || 0),
@@ -4673,7 +4677,7 @@ export default function InvoiceDetail() {
                         variant="outline"
                         onClick={() => {
                           setShowCheckoutModal(false);
-                          setReplSettlementType(inv?.customer ? 'credit' : 'cash');
+                          setReplSettlementType(hideCheckoutPaymentOptions || inv?.customer ? 'credit' : 'cash');
                           setReplCashAmount('');
                           setReplUpiAmount('');
                           setReplReplacementDate(new Date().toISOString().slice(0, 10));

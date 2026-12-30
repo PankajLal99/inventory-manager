@@ -4038,15 +4038,6 @@ def cart_checkout(request, pk):
                 transaction.set_rollback(True)
                 msg = str(e)
                 return Response({'error': msg, 'message': msg}, status=status.HTTP_400_BAD_REQUEST)
-            if trade_credit > gross_total:
-                transaction.set_rollback(True)
-                return Response(
-                    {
-                        'error': 'Trade-in credit cannot exceed this sale total',
-                        'message': f'Sale total is {gross_total}, trade-in credit is {trade_credit}',
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
 
         invoice.trade_in_credit = trade_credit
         invoice.pos_trade_ins = trade_details if trade_details else None
@@ -4088,15 +4079,17 @@ def cart_checkout(request, pk):
             from backend.parties.models import LedgerEntry
             # Calculate total quantity for ledger
             total_qty = invoice.items.aggregate(total=Sum('quantity'))['total'] or Decimal('0.000')
+            ledger_entry_type = 'credit' if invoice.total < 0 else 'debit'
+            ledger_amount = abs(invoice.total)
             entry = LedgerEntry.objects.create(
-                customer=invoice.customer, invoice=invoice, entry_type='debit',
-                amount=invoice.total, quantity=total_qty,
+                customer=invoice.customer, invoice=invoice, entry_type=ledger_entry_type,
+                amount=ledger_amount, quantity=total_qty,
                 description=f'Invoice {invoice.invoice_number} ({invoice_type.upper()})',
                 created_by=request.user,
                 created_at=timezone.now()
             )
             create_internal_ledger_entry_if_mtshop(
-                invoice.customer, 'debit', invoice.total,
+                invoice.customer, ledger_entry_type, ledger_amount,
                 f'Invoice {invoice.invoice_number} ({invoice_type.upper()})',
                 request.user, timezone.now(),
                 source_ledger_entry_id=entry.id,
