@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from decimal import Decimal
 from django.db import close_old_connections, transaction
 from django.db.models.signals import post_save, pre_save
@@ -170,6 +171,7 @@ def dispatch_waba_ledger_on_entry_save(sender, instance: CreditLedgerEntry, crea
     customer_id = getattr(instance, 'customer_id', None)
     if not customer_id:
         return
+    source_pos_invoice_id = getattr(instance, 'source_pos_invoice_id', None)
 
     def _send_ledger():
         try:
@@ -177,6 +179,23 @@ def dispatch_waba_ledger_on_entry_save(sender, instance: CreditLedgerEntry, crea
             rules = cfg.rules or {}
             if not cfg.is_enabled or not bool(rules.get('auto_send_ledger_on_entry', True)):
                 return
+            if source_pos_invoice_id:
+                from .models import WABADispatchLog
+
+                deadline = time.monotonic() + 15.0
+                while time.monotonic() < deadline:
+                    inv_dispatched = (
+                        WABADispatchLog.objects.filter(
+                            event_type=WABADispatchLog.EVENT_POS_INVOICE,
+                            dedupe_key__startswith=f'posinv:{source_pos_invoice_id}:',
+                        )
+                        .exclude(status='pending')
+                        .exists()
+                    )
+                    if inv_dispatched:
+                        time.sleep(1.0)
+                        break
+                    time.sleep(0.5)
             credit_customer = CreditCustomer.objects.filter(pk=customer_id).first()
             if not credit_customer:
                 return
