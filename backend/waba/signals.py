@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import logging
+import threading
 from decimal import Decimal
-from django.db import transaction
+from django.db import close_old_connections, transaction
 from django.db.models.signals import post_save, pre_save
 from django.dispatch import receiver
 from django.utils import timezone
 
+from backend.credit.models import CreditCustomer, CreditLedgerEntry
 from backend.parties.models import Customer, CustomerGroup
 from backend.salary_book.models import Attendance, Employee
+from .models import WABAConfig
 from .services import normalize_indian_phone, normalize_person_name, notify_attendance_event
 
 logger = logging.getLogger('backend.waba.signals')
@@ -154,3 +157,48 @@ def dispatch_waba_on_attendance_save(sender, instance: Attendance, created: bool
             logger.exception('WABA attendance dispatch failed for attendance_id=%s', att_pk)
 
     transaction.on_commit(_fire)
+
+
+@receiver(post_save, sender=CreditLedgerEntry)
+def dispatch_waba_ledger_on_entry_save(sender, instance: CreditLedgerEntry, created: bool, **kwargs):
+    """Auto-send customer's Credit Ledger PNG via WABA whenever a ledger entry is added or its amount changes."""
+    if getattr(instance, '_skip_waba_ledger_notify', False):
+        return
+    update_fields = kwargs.get('update_fields')
+    if not created and not (update_fields and 'amount' in update_fields):
+        return
+    customer_id = getattr(instance, 'customer_id', None)
+    if not customer_id:
+        return
+
+    def _send_ledger():
+        try:
+            cfg = WABAConfig.get_manish_traders_config()
+            rules = cfg.rules or {}
+            if not cfg.is_enabled or not bool(rules.get('auto_send_ledger_on_entry', True)):
+                return
+            credit_customer = CreditCustomer.objects.filter(pk=customer_id).first()
+            if not credit_customer:
+                return
+            from .renderer import render_credit_ledger_pngs
+            from .services import dispatch_credit_ledger_images
+
+            pages = render_credit_ledger_pngs(credit_customer, only_last_page=True)
+            if pages:
+                dispatch_credit_ledger_images(
+                    credit_customer,
+                    pages=pages,
+                    custom_caption=None,
+                    dry_run=False,
+                    force=True,
+                )
+        except Exception:
+            logger.exception('WABA auto-ledger dispatch failed for credit_customer_id=%s', customer_id)
+        finally:
+            close_old_connections()
+
+    def _on_commit():
+        t = threading.Thread(target=_send_ledger, daemon=True)
+        t.start()
+
+    transaction.on_commit(_on_commit)

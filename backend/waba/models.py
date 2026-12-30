@@ -239,7 +239,8 @@ DEFAULT_MANISH_TRADERS_RULES = {
     'payment_ledger_caption': True,
     'nightly_job_time': '23:45',
     'nightly_auto_pending': True,
-    'nightly_auto_ledger': True,
+    'nightly_auto_ledger': False,
+    'auto_send_ledger_on_entry': True,
     'attendance_master_group_name': 'MT ATTENDANCE',
     'attendance_salary_tag': 'salary',
     'custom_rules': [
