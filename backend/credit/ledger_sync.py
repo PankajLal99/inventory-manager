@@ -258,13 +258,25 @@ WHOLESALE_CREDIT_LEDGER_SYNC_USERNAMES = frozenset({
     'counter2',
     'manishtraders',
     'sunny',
+    'anshul',
+    'replacement',
+    'pankajlal',
+    'account',
+    'account1',
+    'account3',
 })
 WHOLESALE_CREDIT_LEDGER_SYNC_START_DATE = date(2026, 12, 23)
 DEFAULT_CREDIT_LEDGER_SYNC_USER_START_DATES = {
     'counter1': date(2026, 12, 24),
     'counter2': date(2026, 12, 24),
     'manishtraders': date(2026, 12, 24),
-    'sunny': date(2026, 12, 30),
+    'sunny': date(2026, 12, 25),
+    'anshul': date(2026, 12, 30),
+    'replacement': date(2026, 12, 30),
+    'pankajlal': date(2026, 12, 30),
+    'account': date(2026, 12, 30),
+    'account1': date(2026, 12, 30),
+    'account3': date(2026, 12, 30),
 }
 
 
