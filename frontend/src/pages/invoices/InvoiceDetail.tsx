@@ -374,6 +374,7 @@ export default function InvoiceDetail() {
   const [replReplacementDate, setReplReplacementDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
   const [replLinePrices, setReplLinePrices] = useState<Record<number, string>>({});
   const [replActualSoldPrices, setReplActualSoldPrices] = useState<Record<number, string>>({});
+  const replDraftHydratedForIdRef = useRef<number | null>(null);
 
   // Debounce customer search input
   useEffect(() => {
@@ -418,13 +419,83 @@ export default function InvoiceDetail() {
         const actNum = parseFloat(String(actRaw));
         initialActual[it.id] = Number.isFinite(actNum) && actNum > 0 ? String(actNum) : '';
       }
+      let nextSettlement: 'cash' | 'upi' | 'mixed' | 'credit' = inv?.customer ? 'credit' : 'cash';
+      let nextCash = '';
+      let nextUpi = '';
+      let nextDate = (typeof inv?.replacement_date === 'string' && inv.replacement_date) ? inv.replacement_date : '';
+
+      try {
+        const rawDraft = localStorage.getItem(`repl_checkout_draft_${inv.id}`);
+        if (rawDraft) {
+          const draft = JSON.parse(rawDraft);
+          if (draft && typeof draft === 'object') {
+            if (draft.replLinePrices && typeof draft.replLinePrices === 'object') {
+              for (const it of inv.items) {
+                const v = draft.replLinePrices[it.id];
+                if (v !== undefined && v !== null) initialPrices[it.id] = String(v);
+              }
+            }
+            if (draft.replActualSoldPrices && typeof draft.replActualSoldPrices === 'object') {
+              for (const it of inv.items) {
+                const v = draft.replActualSoldPrices[it.id];
+                if (v !== undefined && v !== null) initialActual[it.id] = String(v);
+              }
+            }
+            if (typeof draft.replReplacementDate === 'string' && draft.replReplacementDate) {
+              nextDate = draft.replReplacementDate;
+            }
+            if (draft.replSettlementType && ['cash', 'upi', 'mixed', 'credit'].includes(draft.replSettlementType)) {
+              nextSettlement = draft.replSettlementType;
+            }
+            if (typeof draft.replCashAmount === 'string') nextCash = draft.replCashAmount;
+            if (typeof draft.replUpiAmount === 'string') nextUpi = draft.replUpiAmount;
+          }
+        }
+      } catch {
+        // Ignore malformed draft in localStorage
+      }
+
       setReplLinePrices(initialPrices);
       setReplActualSoldPrices(initialActual);
-      if (inv?.customer) {
-        setReplSettlementType('credit');
-      }
+      setReplSettlementType(nextSettlement);
+      setReplCashAmount(nextCash);
+      setReplUpiAmount(nextUpi);
+      if (nextDate) setReplReplacementDate(nextDate);
+      replDraftHydratedForIdRef.current = inv.id;
     }
   }, [inv?.id, inv?.is_replacement_return, inv?.replacement_date, inv?.replacement_mode, inv?.customer, inv?.items]);
+
+  // Auto-save replacement return checkout inputs to localStorage so user doesn't lose progress if they navigate away
+  useEffect(() => {
+    if (!inv?.id || !inv?.is_replacement_return || inv?.replacement_mode !== 'pending') return;
+    if (replDraftHydratedForIdRef.current !== inv.id) return;
+    try {
+      localStorage.setItem(
+        `repl_checkout_draft_${inv.id}`,
+        JSON.stringify({
+          replLinePrices,
+          replActualSoldPrices,
+          replReplacementDate,
+          replSettlementType,
+          replCashAmount,
+          replUpiAmount,
+          updatedAt: Date.now(),
+        })
+      );
+    } catch {
+      // Ignore storage quota/privacy errors
+    }
+  }, [
+    inv?.id,
+    inv?.is_replacement_return,
+    inv?.replacement_mode,
+    replLinePrices,
+    replActualSoldPrices,
+    replReplacementDate,
+    replSettlementType,
+    replCashAmount,
+    replUpiAmount,
+  ]);
 
   const visibleInvoiceItems = useMemo(
     () => (Array.isArray(inv?.items) ? inv.items : []),
@@ -842,6 +913,12 @@ export default function InvoiceDetail() {
       } catch {
         // Do not treat post-success refetch/cache issues as finalize failure.
       }
+      try {
+        localStorage.removeItem(`repl_checkout_draft_${invoiceId}`);
+      } catch {
+        // Ignore storage errors
+      }
+      replDraftHydratedForIdRef.current = null;
       setShowCheckoutModal(false);
       setReplSettlementType(hideCheckoutPaymentOptions || inv?.customer ? 'credit' : 'cash');
       setReplCashAmount('');
@@ -4341,11 +4418,16 @@ export default function InvoiceDetail() {
 
                   {/* Invoice Items with editable Accepted Rate */}
                   <div className="border border-gray-200 rounded-lg overflow-hidden bg-white">
-                    <div className="bg-gray-50 px-3.5 py-2 border-b border-gray-200 flex items-center justify-between">
+                    <div className="bg-gray-50 px-3.5 py-2 border-b border-gray-200 flex items-center justify-between gap-2">
                       <span className="text-sm font-semibold text-gray-800">
                         Replacement Items ({replItems.length})
                       </span>
-                      <span className="text-xs text-gray-500">Enter accepted rate per unit (≤ sold rate)</span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full font-medium">
+                          Auto-saved
+                        </span>
+                        <span className="text-xs text-gray-500">Enter accepted rate per unit (≤ sold rate)</span>
+                      </div>
                     </div>
                     <div className="divide-y divide-gray-200 max-h-[calc(90vh-205px)] overflow-y-auto">
                       {replItems.map((it: any) => {
@@ -4686,10 +4768,6 @@ export default function InvoiceDetail() {
                         variant="outline"
                         onClick={() => {
                           setShowCheckoutModal(false);
-                          setReplSettlementType(hideCheckoutPaymentOptions || inv?.customer ? 'credit' : 'cash');
-                          setReplCashAmount('');
-                          setReplUpiAmount('');
-                          setReplReplacementDate(new Date().toISOString().slice(0, 10));
                         }}
                         disabled={finalizeReplacementMutation.isPending}
                         className="w-full"
