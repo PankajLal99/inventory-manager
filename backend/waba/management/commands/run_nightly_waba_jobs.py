@@ -7,14 +7,14 @@
 
 from __future__ import annotations
 
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from decimal import Decimal
 
 from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.utils import timezone
 
-from backend.credit.models import CreditCustomer, CreditInvoice
+from backend.credit.models import CreditCustomer, CreditInvoice, CreditPayment
 from backend.pos.models import Cart, Invoice, InvoiceItem
 from backend.waba.models import WABAConfig, WABADispatchLog
 from backend.waba.renderer import render_credit_ledger_pngs, render_pos_invoice_pngs
@@ -195,21 +195,46 @@ class Command(BaseCommand):
                 if cinv.customer_id:
                     credit_customers[cinv.customer_id] = cinv.customer
 
+            for cpay in CreditPayment.objects.filter(created_at__range=(start_dt, end_dt)).select_related('customer'):
+                if cpay.customer_id:
+                    credit_customers[cpay.customer_id] = cpay.customer
+
+            nightly_cutoff = end_dt - timedelta(hours=1)
             for cc in credit_customers.values():
+                already_sent_nightly = WABADispatchLog.objects.filter(
+                    event_type=WABADispatchLog.EVENT_CREDIT_LEDGER,
+                    dedupe_key__startswith=f'credledger:{cc.id}:{date_str}:',
+                    created_at__gte=nightly_cutoff,
+                    status__in=['sent', 'simulated', 'queued', 'queued_intraflow'],
+                ).exists()
+                if already_sent_nightly:
+                    continue
                 pages = render_credit_ledger_pngs(cc, only_last_page=True)
                 logs = dispatch_credit_ledger_images(
                     cc,
                     pages=pages,
                     dry_run=dry_run,
-                    force=False,
+                    force=True,
                     bypass_rate_cap=True,
                 )
                 if logs:
                     ledger_sent += 1
 
+        synced = {}
+        if not dry_run and (pending_sent > 0 or ledger_sent > 0):
+            import time
+            from backend.waba.services import sync_intraflow_delivery_statuses
+
+            time.sleep(5)
+            try:
+                synced = sync_intraflow_delivery_statuses(max_age_seconds=0)
+            except Exception:
+                synced = {}
+
         self.stdout.write(
             self.style.SUCCESS(
                 f'Nightly WABA jobs ({date_str}, dry_run={dry_run}): '
-                f'converted_carts={converted}, pending_sent={pending_sent}, ledgers_sent={ledger_sent}'
+                f'converted_carts={converted}, pending_sent={pending_sent}, ledgers_sent={ledger_sent}, '
+                f'synced={synced}'
             )
         )
