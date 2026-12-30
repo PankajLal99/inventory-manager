@@ -386,11 +386,34 @@ class InvoiceItemSerializer(serializers.ModelSerializer):
         return None
 
     def get_product_selling_price(self, obj):
-        """Get selling price from barcode if available.
+        """Get selling price from barcode if available, else untracked product barcode or latest purchase item.
         Returns None if selling_price is 0 or null, indicating fallback to purchase price."""
         if obj.barcode:
             selling_price = obj.barcode.get_selling_price()
             return float(selling_price) if selling_price else None
+
+        if obj.product and not (obj.product.name and obj.product.name.startswith('Other -')):
+            from backend.catalog.barcode_resolution import single_barcode_for_untracked_product
+
+            product_barcode = single_barcode_for_untracked_product(obj.product)
+            if product_barcode:
+                selling_price = product_barcode.get_selling_price()
+                if selling_price:
+                    return float(selling_price)
+
+            from backend.purchasing.models import PurchaseItem
+
+            pi_qs = PurchaseItem.objects.filter(
+                product=obj.product,
+                selling_price__isnull=False,
+                selling_price__gt=0,
+            )
+            if obj.variant_id:
+                pi_qs = pi_qs.filter(variant_id=obj.variant_id)
+            pi = pi_qs.order_by('-purchase__purchase_date', '-id').first()
+            if pi:
+                return float(pi.selling_price)
+
         return None
 
     original_purchase_date = serializers.DateTimeField(

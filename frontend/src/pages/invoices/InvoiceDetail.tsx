@@ -5292,16 +5292,29 @@ export default function InvoiceDetail() {
                                         <div className="text-xs text-gray-600 font-mono">{barcodeItem.barcode}</div>
                                       </td>
                                       <td className="px-4 py-3 text-right">
-                                        <span className="text-xs text-gray-600">
-                                          {(() => {
-                                            const rawSelling = item.product_selling_price != null ? parseFloat(String(item.product_selling_price)) : NaN;
-                                            const rawPurchase = item.product_purchase_price != null ? parseFloat(String(item.product_purchase_price)) : item.purchase_price != null ? parseFloat(String(item.purchase_price)) : NaN;
-                                            const hasValidSellingPrice = !Number.isNaN(rawSelling) && rawSelling > 0;
-                                            const displayVal = hasValidSellingPrice ? rawSelling : rawPurchase;
-                                            if (!Number.isNaN(displayVal) && !showPurchasePrice) return '•••';
-                                            return Number.isNaN(displayVal) ? '—' : `₹${formatNumber(displayVal)}`;
-                                          })()}
-                                        </span>
+                                        {(() => {
+                                          const rawSelling = item.product_selling_price != null ? parseFloat(String(item.product_selling_price)) : NaN;
+                                          const rawPurchase = item.product_purchase_price != null ? parseFloat(String(item.product_purchase_price)) : item.purchase_price != null ? parseFloat(String(item.purchase_price)) : NaN;
+                                          const hasValidSellingPrice = !Number.isNaN(rawSelling) && rawSelling > 0;
+                                          const hasValidPurchasePrice = !Number.isNaN(rawPurchase) && rawPurchase > 0;
+                                          const hasAnyRef = hasValidSellingPrice || hasValidPurchasePrice;
+                                          if (hasAnyRef && !showPurchasePrice) {
+                                            return <span className="text-xs text-gray-400">•••</span>;
+                                          }
+                                          if (!hasAnyRef) {
+                                            return <span className="text-xs text-gray-500">—</span>;
+                                          }
+                                          return (
+                                            <div className="flex flex-col gap-0.5 items-end">
+                                              {hasValidSellingPrice && (
+                                                <span className="text-xs font-medium text-blue-700">Sell: ₹{formatNumber(rawSelling)}</span>
+                                              )}
+                                              {hasValidPurchasePrice && (
+                                                <span className="text-xs text-blue-600">Cost: ₹{formatNumber(rawPurchase)}</span>
+                                              )}
+                                            </div>
+                                          );
+                                        })()}
                                       </td>
                                       <td className="px-4 py-3">
                                         <div className="text-center text-xs text-gray-600 font-semibold">{itemQty}</div>
@@ -5754,7 +5767,29 @@ export default function InvoiceDetail() {
                                       <div key={`${groupKey}_barcode_${barcodeIndex} `} className="bg-white rounded-md p-3 border border-gray-200">
                                         <div className="flex items-center justify-between mb-2">
                                           <div className="text-xs font-mono text-gray-600">{barcodeItem.barcode}</div>
-                                          <div className="text-xs text-gray-500">Qty: {itemQty}</div>
+                                          <div className="flex items-center gap-2">
+                                            {(() => {
+                                              const rawSelling = item.product_selling_price != null ? parseFloat(String(item.product_selling_price)) : NaN;
+                                              const rawPurchase = item.product_purchase_price != null ? parseFloat(String(item.product_purchase_price)) : item.purchase_price != null ? parseFloat(String(item.purchase_price)) : NaN;
+                                              const hasValidSellingPrice = !Number.isNaN(rawSelling) && rawSelling > 0;
+                                              const hasValidPurchasePrice = !Number.isNaN(rawPurchase) && rawPurchase > 0;
+                                              if (!hasValidSellingPrice && !hasValidPurchasePrice) return null;
+                                              if (!showPurchasePrice) {
+                                                return <span className="text-[11px] text-gray-400">•••</span>;
+                                              }
+                                              return (
+                                                <div className="flex items-center gap-2 text-[11px]">
+                                                  {hasValidSellingPrice && (
+                                                    <span className="font-medium text-blue-700">Sell: ₹{formatNumber(rawSelling)}</span>
+                                                  )}
+                                                  {hasValidPurchasePrice && (
+                                                    <span className="font-medium text-blue-600">Cost: ₹{formatNumber(rawPurchase)}</span>
+                                                  )}
+                                                </div>
+                                              );
+                                            })()}
+                                            <div className="text-xs text-gray-500">Qty: {itemQty}</div>
+                                          </div>
                                         </div>
                                         <div className="flex items-center gap-2">
                                           <label className="text-xs font-medium text-gray-700">Price:</label>
