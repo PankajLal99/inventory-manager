@@ -203,14 +203,37 @@ def dispatch_waba_ledger_on_entry_save(sender, instance: CreditLedgerEntry, crea
             from .services import dispatch_credit_ledger_images
 
             pages = render_credit_ledger_pngs(credit_customer, only_last_page=True)
-            if pages:
-                dispatch_credit_ledger_images(
-                    credit_customer,
-                    pages=pages,
-                    custom_caption=None,
-                    dry_run=False,
-                    force=True,
-                )
+            if not pages:
+                return
+            retry_delays = (5.0, 15.0)
+            for attempt in range(len(retry_delays) + 1):
+                try:
+                    logs = dispatch_credit_ledger_images(
+                        credit_customer,
+                        pages=pages,
+                        custom_caption=None,
+                        dry_run=False,
+                        force=True,
+                    )
+                    if not logs or not any(
+                        getattr(lg, 'status', '') in {'failed', 'logged_offline', 'pending'}
+                        for lg in logs
+                    ):
+                        return
+                    logger.warning(
+                        'WABA auto-ledger dispatch attempt %s had retryable status for credit_customer_id=%s: %s',
+                        attempt + 1,
+                        customer_id,
+                        [getattr(lg, 'status', '') for lg in logs],
+                    )
+                except Exception:
+                    logger.exception(
+                        'WABA auto-ledger dispatch attempt %s raised error for credit_customer_id=%s',
+                        attempt + 1,
+                        customer_id,
+                    )
+                if attempt < len(retry_delays):
+                    time.sleep(retry_delays[attempt])
         except Exception:
             logger.exception('WABA auto-ledger dispatch failed for credit_customer_id=%s', customer_id)
         finally:
