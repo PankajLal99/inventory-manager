@@ -650,88 +650,11 @@ def _select_latest_ledger_rows(rows: list[dict], last_chunk: list[dict], last_se
     return rows[start_idx:]
 
 
-def render_internal_ledger_pngs(party_customer, *, only_last_page: bool = False) -> list[bytes]:
-    """Render a Shop Boy (MTSHOP) customer's InternalLedgerEntry statement."""
-    from backend.parties.models import InternalLedgerEntry
-
-    entries = list(
-        InternalLedgerEntry.objects.filter(customer=party_customer)
-        .exclude(description__iregex=r'\((cash|upi|mix|mixed)\)')
-        .select_related('customer', 'created_by')
-        .order_by('created_at', 'id')
-    )
-
-    running = Decimal('0.00')
-    total_debit_all = Decimal('0.00')
-    total_credit_all = Decimal('0.00')
-    rows: list[dict] = []
-    for e in entries:
-        prev_running = running
-        amt = Decimal(str(e.amount or 0))
-        is_debit = e.entry_type == 'debit'
-        if is_debit:
-            running += amt
-            total_debit_all += amt
-        else:
-            running -= amt
-            total_credit_all += amt
-        dt = e.created_at
-        if dt and timezone.is_aware(dt):
-            dt = timezone.localtime(dt)
-        particulars = (e.description or '').strip() or e.entry_type.title()
-        rows.append(
-            {
-                'idx': len(rows) + 1,
-                'date': dt.strftime('%d/%m/%Y %-I:%M %p') if dt else '',
-                'short_date': dt.strftime('%d/%m/%Y') if dt else '',
-                'desc': particulars,
-                'debit': _fmt_indian_num(amt) if is_debit else '',
-                'credit': _fmt_indian_num(amt) if not is_debit else '',
-                'balance': _fmt_dr_cr(running),
-                'bal_positive': running >= 0,
-                'prev_balance': prev_running,
-                'is_opening': False,
-                'created_at': e.created_at,
-                'event_dt': dt,
-            }
-        )
-
-    last_sent_at = None
-    if only_last_page and rows:
-        from .models import WABADispatchLog
-
-        last_sent_at = (
-            WABADispatchLog.objects.filter(
-                event_type=WABADispatchLog.EVENT_LEDGER,
-                customer_id=party_customer.id,
-            )
-            .exclude(status__in=('failed', 'skipped', 'dry_run', 'pending'))
-            .order_by('-created_at')
-            .values_list('created_at', flat=True)
-            .first()
-        )
-    return _render_ledger_statement_pngs(
-        party_customer.name,
-        rows,
-        total_debit_all,
-        total_credit_all,
-        running,
-        only_last_page=only_last_page,
-        last_sent_at=last_sent_at,
-        header_label='Shop Boys Ledger',
-    )
-
-
 def render_credit_ledger_pngs(credit_customer, *, only_last_page: bool = False) -> list[bytes]:
-    """Render a CreditCustomer's ledger statement (or Shop Boys Ledger if MTSHOP)."""
+    """Render a CreditCustomer's ledger statement matching the teal Credit Ledger Statement layout."""
     from django.db.models import Q
     from backend.credit.models import CreditLedgerEntry
     from backend.credit.serializers import CreditLedgerEntrySerializer
-    from backend.parties.internal_ledger_utils import _customer_is_mtshop
-
-    party_customer = getattr(credit_customer, 'linked_customer', None)
-    if party_customer and _customer_is_mtshop(party_customer):
-        return render_internal_ledger_pngs(party_customer, only_last_page=only_last_page)
 
     entries = list(
         CreditLedgerEntry.objects.filter(customer=credit_customer)
@@ -789,7 +712,9 @@ def render_credit_ledger_pngs(credit_customer, *, only_last_page: bool = False) 
             }
         )
 
-    last_sent_at = None
+    chunks = _chunk(rows, 15)
+    part_count = len(chunks)
+
     if only_last_page and rows:
         from .models import WABADispatchLog
 
@@ -803,33 +728,6 @@ def render_credit_ledger_pngs(credit_customer, *, only_last_page: bool = False) 
             .values_list('created_at', flat=True)
             .first()
         )
-    return _render_ledger_statement_pngs(
-        credit_customer.name,
-        rows,
-        total_debit_all,
-        total_credit_all,
-        running,
-        only_last_page=only_last_page,
-        last_sent_at=last_sent_at,
-        header_label='Credit Ledger',
-    )
-
-
-def _render_ledger_statement_pngs(
-    customer_name: str,
-    rows: list[dict],
-    total_debit_all: Decimal,
-    total_credit_all: Decimal,
-    running: Decimal,
-    *,
-    only_last_page: bool = False,
-    last_sent_at=None,
-    header_label: str = 'Credit Ledger',
-) -> list[bytes]:
-    chunks = _chunk(rows, 15)
-    part_count = len(chunks)
-
-    if only_last_page and rows:
         last_chunk = _select_latest_ledger_rows(rows, chunks[-1], last_sent_at=last_sent_at)
         pages_to_render = [(part_count, last_chunk, len(rows) > len(last_chunk))]
     else:
@@ -919,10 +817,10 @@ def _render_ledger_statement_pngs(
   <div id="ledger-print-root" style="width:794px;min-height:1123px;margin:0 auto;background:#fff;color:#0f172a;font-size:12px;line-height:1.4;box-sizing:border-box;display:flex;flex-direction:column;border:3px solid {teal};">
     <div style="background:{teal};padding:12px 20px;color:#fff;display:flex;justify-content:space-between;align-items:center;">
       <div style="font-size:18px;font-weight:800;">{_esc(SHOP_NAME)}</div>
-      <div style="font-size:12px;font-weight:700;">{_esc(header_label)}</div>
+      <div style="font-size:12px;font-weight:700;">Credit Ledger</div>
     </div>
     <div style="padding:14px 20px 8px;text-align:center;">
-      <div style="font-size:17px;font-weight:800;color:#0f172a;">{_esc_name(customer_name)} Statement</div>
+      <div style="font-size:17px;font-weight:800;color:#0f172a;">{_esc_name(credit_customer.name)} Statement</div>
       {f'<div style="font-size:11px;color:#475569;margin-top:2px;">{_esc(date_range_str)}</div>' if date_range_str else ''}
       {f'<div style="font-size:11px;font-weight:700;color:#334155;margin-top:3px;">{_esc(part_line)}</div>' if part_line else ''}
     </div>
@@ -947,7 +845,7 @@ def _render_ledger_statement_pngs(
     </div>
     <div style="margin-top:auto;background:{teal};padding:8px 20px;color:#fff;display:flex;justify-content:space-between;align-items:center;font-size:11px;font-weight:700;">
       <div>{_esc(SHOP_NAME)}</div>
-      <div>{_esc(header_label)}</div>
+      <div>Credit Ledger</div>
     </div>
   </div>
 </body></html>"""
