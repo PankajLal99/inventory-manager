@@ -6,6 +6,7 @@ import logging
 import threading
 import time
 from decimal import Decimal
+from django.core.cache import cache
 from django.db import close_old_connections, transaction
 from django.db.models.signals import post_save, pre_save
 from django.dispatch import receiver
@@ -198,6 +199,16 @@ def dispatch_waba_ledger_on_entry_save(sender, instance: CreditLedgerEntry, crea
                     time.sleep(0.5)
             credit_customer = CreditCustomer.objects.filter(pk=customer_id).first()
             if not credit_customer:
+                return
+            latest_entry_id = (
+                CreditLedgerEntry.objects.filter(customer_id=customer_id)
+                .order_by('-id')
+                .values_list('id', flat=True)
+                .first()
+                or 0
+            )
+            dedupe_cache_key = f'waba:ledger_recent:{credit_customer.id}:{credit_customer.balance}:{latest_entry_id}'
+            if not cache.add(dedupe_cache_key, 1, timeout=60):
                 return
             from .renderer import render_credit_ledger_pngs
             from .services import dispatch_credit_ledger_images

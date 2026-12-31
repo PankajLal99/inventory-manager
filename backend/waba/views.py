@@ -895,12 +895,36 @@ def payment_send_ledger_to_bills_group_view(request):
     else:
         return Response({'detail': 'customer_id is required.'}, status=status.HTTP_400_BAD_REQUEST)
 
+    from backend.credit.models import CreditLedgerEntry
+    latest_entry_id = (
+        CreditLedgerEntry.objects.filter(customer_id=credit_customer.id)
+        .order_by('-id')
+        .values_list('id', flat=True)
+        .first()
+        or 0
+    )
+    is_dry_run = bool(data.get('dry_run', False))
+    if not is_dry_run:
+        dedupe_cache_key = f'waba:ledger_recent:{credit_customer.id}:{credit_customer.balance}:{latest_entry_id}'
+        if not cache.add(dedupe_cache_key, 1, timeout=60):
+            return Response(
+                {
+                    'credit_customer_id': credit_customer.id,
+                    'customer_name': credit_customer.name,
+                    'pages': 0,
+                    'dispatched_count': 0,
+                    'deduplicated': True,
+                    'logs': [],
+                },
+                status=status.HTTP_200_OK,
+            )
+
     pages = render_credit_ledger_pngs(credit_customer, only_last_page=True)
     logs = dispatch_credit_ledger_images(
         credit_customer,
         pages=pages,
         custom_caption=None,
-        dry_run=bool(data.get('dry_run', False)),
+        dry_run=is_dry_run,
         force=True,
     )
     return Response(
