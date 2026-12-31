@@ -453,16 +453,16 @@ class WabaAndMcpIntegrationTests(TestCase):
         ]
         chunks = _chunk(rows, 15)
         picked = _select_latest_ledger_rows(rows, chunks[-1])
-        self.assertEqual([r["idx"] for r in picked], [13, 14, 15, 16])
+        self.assertEqual([r["idx"] for r in picked], list(range(2, 17)))
 
         # 2) Busy single day with 8 entries split across page break (6 on prev, 2 on new):
-        #    all 8 are included dynamically (old static 3-row rule would drop 5 entries).
+        #    all 8 are included dynamically within the 15-row minimum window.
         busy_rows = [mk_row(i, "24/12/2026", 9, i) for i in range(1, 10)]
         busy_rows += [mk_row(i, "25/12/2026", 10, i) for i in range(10, 18)]
         busy_chunks = _chunk(busy_rows, 15)
         self.assertEqual(len(busy_chunks[-1]), 2)
         busy_picked = _select_latest_ledger_rows(busy_rows, busy_chunks[-1])
-        self.assertEqual([r["idx"] for r in busy_picked], list(range(10, 18)))
+        self.assertEqual([r["idx"] for r in busy_picked], list(range(3, 18)))
 
         # 3) Multi-day gap since last dispatched snapshot: unsent entry from 24/12 is kept too.
         gap_rows = [mk_row(i, "23/12/2026", 9, i) for i in range(1, 15)]
@@ -471,14 +471,14 @@ class WabaAndMcpIntegrationTests(TestCase):
         last_sent = datetime(2026, 12, 23, 18, 0, tzinfo=dt_tz.utc)
         gap_chunks = _chunk(gap_rows, 15)
         gap_picked = _select_latest_ledger_rows(gap_rows, gap_chunks[-1], last_sent_at=last_sent)
-        self.assertEqual([r["idx"] for r in gap_picked], [15, 16])
+        self.assertEqual([r["idx"] for r in gap_picked], list(range(2, 17)))
 
-        # 4) Small day on a mostly full last page does not shrink below the current last chunk.
+        # 4) Always includes at least the last 15 rows even when a new page just started.
         full_rows = [mk_row(i, "24/12/2026", 9, i) for i in range(1, 20)]
         full_rows.append(mk_row(20, "25/12/2026", 12, 0))
         full_chunks = _chunk(full_rows, 15)
         full_picked = _select_latest_ledger_rows(full_rows, full_chunks[-1])
-        self.assertEqual([r["idx"] for r in full_picked], [16, 17, 18, 19, 20])
+        self.assertEqual([r["idx"] for r in full_picked], list(range(6, 21)))
 
     def test_credit_ledger_caption_uses_advance_when_negative(self):
         from backend.waba.services import dispatch_credit_ledger_images

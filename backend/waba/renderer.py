@@ -610,21 +610,21 @@ def _fmt_dr_cr(val: Decimal) -> str:
     return f'{_fmt_indian_num(abs(val))} {side}'
 
 
+MIN_LATEST_SNAPSHOT_ROWS = 15
 MAX_LATEST_SNAPSHOT_ROWS = 40
 
 
 def _select_latest_ledger_rows(rows: list[dict], last_chunk: list[dict], last_sent_at=None) -> list[dict]:
     """Dynamically select rows for the latest ledger snapshot page so no entries are missed across page breaks.
 
-    Includes the union of:
-    - the current paginated last chunk
-    - all entries from the same local day as the latest entry (no static 3-row cap)
+    Includes at least the last MIN_LATEST_SNAPSHOT_ROWS (15) rows, and expands to include:
+    - all entries from the same local day as the latest entry
     - any entries created/dated at or after the previous dispatched ledger snapshot (if known)
     Capped at MAX_LATEST_SNAPSHOT_ROWS so a huge multi-month gap never produces an unreadable/oversized PNG.
     """
     if not rows:
         return []
-    start_idx = max(0, len(rows) - len(last_chunk))
+    start_idx = max(0, len(rows) - max(len(last_chunk), MIN_LATEST_SNAPSHOT_ROWS))
 
     latest_date = rows[-1]['short_date']
     if latest_date:
