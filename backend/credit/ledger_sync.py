@@ -3,6 +3,7 @@ Mirror main-app manual payment ledger entries (Payments page, is_sent) into cred
 """
 from datetime import date
 from decimal import Decimal
+import re
 
 from django.db import transaction
 from django.db.models import F
@@ -471,5 +472,155 @@ def sync_wholesale_pos_credit_invoice(invoice, user=None) -> None:
             created_at=event_at,
         )
         balance_delta = -amount if target_entry_type == 'credit' else amount
+        credit_customer.balance = F('balance') + balance_delta
+        credit_customer.save(update_fields=['balance', 'updated_at'])
+
+        # Remove any Shop Boys (InternalLedgerEntry) mirror for this same invoice number to prevent double-counting.
+        if invoice.invoice_number:
+            dup_entries = list(
+                CreditLedgerEntry.objects.filter(
+                    customer=credit_customer,
+                    source_internal_ledger_entry__isnull=False,
+                    description__icontains=invoice.invoice_number,
+                )
+            )
+            for dup in dup_entries:
+                unsync_internal_ledger_entry_from_credit(dup.source_internal_ledger_entry_id)
+
+
+_CASH_UPI_INTERNAL_RE = re.compile(r'\((cash|upi|mix|mixed)\)', re.IGNORECASE)
+_INV_NUM_INTERNAL_RE = re.compile(r'\bINV-\d{8}-[A-Z0-9]+\b', re.IGNORECASE)
+
+
+def unsync_internal_ledger_entry_from_credit(internal_entry_or_id) -> None:
+    """Remove mirrored CreditLedgerEntry row(s) for an InternalLedgerEntry and restore balance."""
+    internal_id = getattr(internal_entry_or_id, 'pk', internal_entry_or_id)
+    if not internal_id:
+        return
+    entries = list(
+        CreditLedgerEntry.objects.filter(source_internal_ledger_entry_id=internal_id).order_by('id')
+    )
+    if not entries:
+        return
+
+    with transaction.atomic():
+        entries = list(
+            CreditLedgerEntry.objects.filter(source_internal_ledger_entry_id=internal_id).order_by('id')
+        )
+        if not entries:
+            return
+        deltas_by_customer = {}
+        for entry in entries:
+            delta = -entry.amount if entry.entry_type == 'debit' else entry.amount
+            deltas_by_customer[entry.customer_id] = (
+                deltas_by_customer.get(entry.customer_id, Decimal('0.00')) + delta
+            )
+        CreditLedgerEntry.objects.filter(pk__in=[e.pk for e in entries]).delete()
+        for customer_id, delta in deltas_by_customer.items():
+            if delta == Decimal('0.00'):
+                continue
+            credit_customer = CreditCustomer.objects.select_for_update().get(pk=customer_id)
+            credit_customer.balance = F('balance') + delta
+            credit_customer.save(update_fields=['balance', 'updated_at'])
+
+
+def sync_internal_ledger_entry_to_credit(internal_entry, user=None, *, skip_waba_notify: bool = False) -> None:
+    """Mirror a Shop Boys (InternalLedgerEntry) row into CreditLedgerEntry without double-counting."""
+    if not internal_entry or not getattr(internal_entry, 'pk', None):
+        return
+    if not getattr(internal_entry, 'customer_id', None):
+        unsync_internal_ledger_entry_from_credit(internal_entry.pk)
+        return
+
+    from backend.parties.internal_ledger_utils import _customer_is_mtshop
+
+    customer = getattr(internal_entry, 'customer', None)
+    if customer is None:
+        customer = Customer.objects.select_related('customer_group').filter(pk=internal_entry.customer_id).first()
+    if not customer or not _customer_is_mtshop(customer):
+        unsync_internal_ledger_entry_from_credit(internal_entry.pk)
+        return
+
+    desc = str(getattr(internal_entry, 'description', '') or '').strip()
+    if _CASH_UPI_INTERNAL_RE.search(desc):
+        unsync_internal_ledger_entry_from_credit(internal_entry.pk)
+        return
+
+    entry_type = getattr(internal_entry, 'entry_type', None)
+    if entry_type not in ('debit', 'credit'):
+        unsync_internal_ledger_entry_from_credit(internal_entry.pk)
+        return
+
+    amount = Decimal(str(getattr(internal_entry, 'amount', None) or 0)).quantize(Decimal('0.01'))
+    if amount <= Decimal('0.00'):
+        unsync_internal_ledger_entry_from_credit(internal_entry.pk)
+        return
+
+    # Skip if already mirrored via main-ledger payment or POS credit invoice.
+    src_le_id = getattr(internal_entry, 'source_ledger_entry_id', None)
+    if src_le_id and CreditPayment.objects.filter(source_ledger_entry_id=src_le_id).exists():
+        unsync_internal_ledger_entry_from_credit(internal_entry.pk)
+        return
+
+    inv_match = _INV_NUM_INTERNAL_RE.search(desc)
+    if inv_match:
+        inv_num = inv_match.group(0).upper()
+        if CreditLedgerEntry.objects.filter(source_pos_invoice__invoice_number=inv_num).exists():
+            unsync_internal_ledger_entry_from_credit(internal_entry.pk)
+            return
+
+    event_at = internal_entry.created_at or timezone.now()
+    description = desc or f'Shop Boy {entry_type.title()}'
+    actor = user or getattr(internal_entry, 'created_by', None)
+
+    with transaction.atomic():
+        credit_customer = ensure_credit_customer(parties_customer_id=customer.id)
+        credit_customer = CreditCustomer.objects.select_for_update().get(pk=credit_customer.pk)
+
+        existing = list(
+            CreditLedgerEntry.objects.filter(source_internal_ledger_entry_id=internal_entry.pk).order_by('id')
+        )
+        if (
+            len(existing) == 1
+            and existing[0].customer_id == credit_customer.pk
+            and existing[0].entry_type == entry_type
+        ):
+            entry = existing[0]
+            delta = (entry.amount - amount) if entry_type == 'credit' else (amount - entry.amount)
+            changed_fields = []
+            if entry.amount != amount:
+                entry.amount = amount
+                changed_fields.append('amount')
+            if entry.created_at != event_at:
+                entry.created_at = event_at
+                changed_fields.append('created_at')
+            if entry.description != description:
+                entry.description = description
+                changed_fields.append('description')
+            if changed_fields:
+                if skip_waba_notify:
+                    entry._skip_waba_ledger_notify = True
+                entry.save(update_fields=changed_fields)
+            if delta != Decimal('0.00'):
+                credit_customer.balance = F('balance') + delta
+                credit_customer.save(update_fields=['balance', 'updated_at'])
+            return
+
+        if existing:
+            unsync_internal_ledger_entry_from_credit(internal_entry.pk)
+
+        new_entry = CreditLedgerEntry(
+            customer=credit_customer,
+            source_internal_ledger_entry_id=internal_entry.pk,
+            entry_type=entry_type,
+            amount=amount,
+            description=description,
+            created_by=actor,
+            created_at=event_at,
+        )
+        if skip_waba_notify:
+            new_entry._skip_waba_ledger_notify = True
+        new_entry.save()
+        balance_delta = -amount if entry_type == 'credit' else amount
         credit_customer.balance = F('balance') + balance_delta
         credit_customer.save(update_fields=['balance', 'updated_at'])
