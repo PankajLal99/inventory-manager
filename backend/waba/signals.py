@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 from decimal import Decimal
@@ -13,7 +14,8 @@ from django.dispatch import receiver
 from django.utils import timezone
 
 from backend.credit.models import CreditCustomer, CreditLedgerEntry
-from backend.parties.models import Customer, CustomerGroup
+from backend.parties.internal_ledger_utils import _customer_is_mtshop
+from backend.parties.models import Customer, CustomerGroup, InternalLedgerEntry
 from backend.salary_book.models import Attendance, Employee
 from .models import WABAConfig
 from .services import normalize_indian_phone, normalize_person_name, notify_attendance_event
@@ -197,8 +199,11 @@ def dispatch_waba_ledger_on_entry_save(sender, instance: CreditLedgerEntry, crea
                         time.sleep(1.0)
                         break
                     time.sleep(0.5)
-            credit_customer = CreditCustomer.objects.filter(pk=customer_id).first()
+            credit_customer = CreditCustomer.objects.select_related('linked_customer').filter(pk=customer_id).first()
             if not credit_customer:
+                return
+            if credit_customer.linked_customer and _customer_is_mtshop(credit_customer.linked_customer):
+                # Shop Boys (MTSHOP) use InternalLedgerEntry via dispatch_waba_internal_ledger_on_entry_save.
                 return
             latest_entry_id = (
                 CreditLedgerEntry.objects.filter(customer_id=customer_id)
@@ -252,6 +257,118 @@ def dispatch_waba_ledger_on_entry_save(sender, instance: CreditLedgerEntry, crea
 
     def _on_commit():
         t = threading.Thread(target=_send_ledger, daemon=True)
+        t.start()
+
+    transaction.on_commit(_on_commit)
+
+
+_CASH_UPI_DESC_RE = re.compile(r'\((cash|upi|mix|mixed)\)', re.IGNORECASE)
+_INV_NUM_RE = re.compile(r'\bINV-\d{8}-[A-Z0-9]+\b', re.IGNORECASE)
+
+
+@receiver(post_save, sender=InternalLedgerEntry)
+def dispatch_waba_internal_ledger_on_entry_save(sender, instance: InternalLedgerEntry, created: bool, **kwargs):
+    """Auto-send Shop Boys Ledger (InternalLedgerEntry) PNG via WABA for MTSHOP customers."""
+    if getattr(instance, '_skip_waba_ledger_notify', False):
+        return
+    update_fields = kwargs.get('update_fields')
+    if not created and not (update_fields and 'amount' in update_fields):
+        return
+    desc = str(getattr(instance, 'description', '') or '')
+    if _CASH_UPI_DESC_RE.search(desc):
+        return
+    customer_id = getattr(instance, 'customer_id', None)
+    if not customer_id:
+        return
+
+    inv_match = _INV_NUM_RE.search(desc)
+    inv_num = inv_match.group(0).upper() if inv_match else None
+
+    def _send_internal_ledger():
+        try:
+            cfg = WABAConfig.get_manish_traders_config()
+            rules = cfg.rules or {}
+            if not cfg.is_enabled or not bool(rules.get('auto_send_ledger_on_entry', True)):
+                return
+            party_customer = Customer.objects.select_related('customer_group').filter(pk=customer_id).first()
+            if not party_customer or not _customer_is_mtshop(party_customer):
+                return
+
+            if inv_num:
+                from backend.pos.models import Invoice
+                from .models import WABADispatchLog
+
+                pos_inv_id = Invoice.objects.filter(invoice_number=inv_num).values_list('id', flat=True).first()
+                if pos_inv_id:
+                    deadline = time.monotonic() + 15.0
+                    while time.monotonic() < deadline:
+                        inv_dispatched = (
+                            WABADispatchLog.objects.filter(
+                                event_type=WABADispatchLog.EVENT_POS_INVOICE,
+                                dedupe_key__startswith=f'posinv:{pos_inv_id}:',
+                            )
+                            .exclude(status='pending')
+                            .exists()
+                        )
+                        if inv_dispatched:
+                            time.sleep(1.0)
+                            break
+                        time.sleep(0.5)
+
+            from .renderer import render_internal_ledger_pngs
+            from .services import dispatch_internal_ledger_images, get_internal_ledger_dr_balance
+
+            bal = get_internal_ledger_dr_balance(party_customer)
+            latest_entry_id = (
+                InternalLedgerEntry.objects.filter(customer_id=customer_id)
+                .exclude(description__iregex=r'\((cash|upi|mix|mixed)\)')
+                .order_by('-id')
+                .values_list('id', flat=True)
+                .first()
+                or 0
+            )
+            dedupe_cache_key = f'waba:mtledger_recent:{customer_id}:{bal}:{latest_entry_id}'
+            if not cache.add(dedupe_cache_key, 1, timeout=60):
+                return
+
+            pages = render_internal_ledger_pngs(party_customer, only_last_page=True)
+            if not pages:
+                return
+            retry_delays = (5.0, 15.0)
+            for attempt in range(len(retry_delays) + 1):
+                try:
+                    logs = dispatch_internal_ledger_images(
+                        party_customer,
+                        pages=pages,
+                        dry_run=False,
+                        force=True,
+                    )
+                    if not logs or not any(
+                        getattr(lg, 'status', '') in {'failed', 'logged_offline', 'pending'}
+                        for lg in logs
+                    ):
+                        return
+                    logger.warning(
+                        'WABA auto-internal-ledger attempt %s had retryable status for customer_id=%s: %s',
+                        attempt + 1,
+                        customer_id,
+                        [getattr(lg, 'status', '') for lg in logs],
+                    )
+                except Exception:
+                    logger.exception(
+                        'WABA auto-internal-ledger attempt %s raised error for customer_id=%s',
+                        attempt + 1,
+                        customer_id,
+                    )
+                if attempt < len(retry_delays):
+                    time.sleep(retry_delays[attempt])
+        except Exception:
+            logger.exception('WABA auto-internal-ledger dispatch failed for customer_id=%s', customer_id)
+        finally:
+            close_old_connections()
+
+    def _on_commit():
+        t = threading.Thread(target=_send_internal_ledger, daemon=True)
         t.start()
 
     transaction.on_commit(_on_commit)

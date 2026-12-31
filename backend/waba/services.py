@@ -880,7 +880,11 @@ def dispatch_credit_ledger_images(
         return []
 
     total = len(pages)
-    bal = Decimal(str(getattr(credit_customer, 'balance', 0) or 0)).quantize(Decimal('0.01'))
+    from backend.parties.internal_ledger_utils import _customer_is_mtshop
+    if party_customer and _customer_is_mtshop(party_customer):
+        bal = get_internal_ledger_dr_balance(party_customer)
+    else:
+        bal = Decimal(str(getattr(credit_customer, 'balance', 0) or 0)).quantize(Decimal('0.01'))
     abs_bal = abs(bal)
     abs_bal_str = str(int(abs_bal)) if abs_bal == abs_bal.to_integral_value() else f'{abs_bal:.2f}'
     if custom_caption is not None:
@@ -912,6 +916,81 @@ def dispatch_credit_ledger_images(
                     fallback_phone=getattr(credit_customer, 'phone', '') or (party_customer.phone if party_customer else '') or '',
                     image_png_bytes=png_bytes,
                     image_filename=f'credit-ledger-{credit_customer.id}-{stamp}-{uid}-p{idx}.png',
+                    dry_run=dry_run,
+                    force=force,
+                    bypass_rate_cap=bypass_rate_cap,
+                )
+            )
+    return logs
+
+
+def get_internal_ledger_dr_balance(party_customer) -> Decimal:
+    """Return Shop Boys Ledger (InternalLedgerEntry) Dr balance (positive = customer owes)."""
+    from backend.parties.models import InternalLedgerEntry
+
+    entries = (
+        InternalLedgerEntry.objects.filter(customer=party_customer)
+        .exclude(description__iregex=r'\((cash|upi|mix|mixed)\)')
+        .values_list('entry_type', 'amount')
+    )
+    bal = Decimal('0.00')
+    for etype, amt in entries:
+        val = Decimal(str(amt or 0))
+        bal += val if etype == 'debit' else -val
+    return bal.quantize(Decimal('0.01'))
+
+
+def dispatch_internal_ledger_images(
+    party_customer,
+    *,
+    pages: list[bytes],
+    dry_run: bool = False,
+    force: bool = True,
+    bypass_rate_cap: bool = False,
+) -> list[WABADispatchLog]:
+    """Send Shop Boys Ledger (InternalLedgerEntry) PNG snapshots to the customer's linked WABAGroup(s)."""
+    if not pages or not party_customer:
+        return []
+    groups = resolve_customer_groups_for_tag(party_customer, get_routing_tags('ledger'))
+    if not groups:
+        fallback_tags = get_routing_tags('invoice') | get_routing_tags('reminder')
+        groups = resolve_customer_groups_for_tag(
+            party_customer, fallback_tags, flag_field='notify_on_invoice'
+        )
+    if not groups:
+        fallback_tags = get_routing_tags('invoice') | get_routing_tags('reminder')
+        groups = resolve_customer_groups_for_tag(
+            party_customer, fallback_tags, flag_field='notify_on_reminder'
+        )
+    if not groups:
+        return []
+
+    total = len(pages)
+    bal = get_internal_ledger_dr_balance(party_customer)
+    abs_bal = abs(bal)
+    abs_bal_str = str(int(abs_bal)) if abs_bal == abs_bal.to_integral_value() else f'{abs_bal:.2f}'
+    base_caption = f'*ADVANCE-{abs_bal_str}*' if bal < 0 else f'*BAL-{abs_bal_str}*'
+
+    now_local = timezone.localtime()
+    today_str = now_local.date().isoformat()
+    stamp = now_local.strftime('%y%m%d%H%M%S')
+    uid = uuid.uuid4().hex[:6]
+    logs: list[WABADispatchLog] = []
+    for grp in groups:
+        for idx, png_bytes in enumerate(pages, start=1):
+            caption = base_caption if idx == 1 else f'📒 Shop Boys Ledger ({party_customer.name}) — page {idx} of {total}'
+            if idx == 1 and total > 1:
+                caption += f'\n📄 Page 1 of {total}'
+            logs.append(
+                dispatch_to_intraflow(
+                    event_type=WABADispatchLog.EVENT_LEDGER,
+                    waba_group=grp,
+                    message_text=caption,
+                    dedupe_key=f'mtledger:{party_customer.id}:{today_str}:grp:{grp.id}:p{idx}',
+                    customer=party_customer,
+                    fallback_phone=getattr(party_customer, 'phone', '') or '',
+                    image_png_bytes=png_bytes,
+                    image_filename=f'shop-boy-ledger-{party_customer.id}-{stamp}-{uid}-p{idx}.png',
                     dry_run=dry_run,
                     force=force,
                     bypass_rate_cap=bypass_rate_cap,
@@ -1033,6 +1112,81 @@ def dispatch_pos_pending_images(
                     fallback_phone=(party_customer.phone if party_customer else '') or '',
                     image_png_bytes=png_bytes,
                     image_filename=f'pending-{invoice.invoice_number}-p{idx}.png',
+                    dry_run=dry_run,
+                    force=force,
+                    bypass_rate_cap=bypass_rate_cap,
+                )
+            )
+    return logs
+
+
+def get_internal_ledger_dr_balance(party_customer) -> Decimal:
+    """Return Shop Boys Ledger (InternalLedgerEntry) Dr balance (positive = customer owes)."""
+    from backend.parties.models import InternalLedgerEntry
+
+    entries = (
+        InternalLedgerEntry.objects.filter(customer=party_customer)
+        .exclude(description__iregex=r'\((cash|upi|mix|mixed)\)')
+        .values_list('entry_type', 'amount')
+    )
+    bal = Decimal('0.00')
+    for etype, amt in entries:
+        val = Decimal(str(amt or 0))
+        bal += val if etype == 'debit' else -val
+    return bal.quantize(Decimal('0.01'))
+
+
+def dispatch_internal_ledger_images(
+    party_customer,
+    *,
+    pages: list[bytes],
+    dry_run: bool = False,
+    force: bool = True,
+    bypass_rate_cap: bool = False,
+) -> list[WABADispatchLog]:
+    """Send Shop Boys Ledger (InternalLedgerEntry) PNG snapshots to the customer's linked WABAGroup(s)."""
+    if not pages or not party_customer:
+        return []
+    groups = resolve_customer_groups_for_tag(party_customer, get_routing_tags('ledger'))
+    if not groups:
+        fallback_tags = get_routing_tags('invoice') | get_routing_tags('reminder')
+        groups = resolve_customer_groups_for_tag(
+            party_customer, fallback_tags, flag_field='notify_on_invoice'
+        )
+    if not groups:
+        fallback_tags = get_routing_tags('invoice') | get_routing_tags('reminder')
+        groups = resolve_customer_groups_for_tag(
+            party_customer, fallback_tags, flag_field='notify_on_reminder'
+        )
+    if not groups:
+        return []
+
+    total = len(pages)
+    bal = get_internal_ledger_dr_balance(party_customer)
+    abs_bal = abs(bal)
+    abs_bal_str = str(int(abs_bal)) if abs_bal == abs_bal.to_integral_value() else f'{abs_bal:.2f}'
+    base_caption = f'*ADVANCE-{abs_bal_str}*' if bal < 0 else f'*BAL-{abs_bal_str}*'
+
+    now_local = timezone.localtime()
+    today_str = now_local.date().isoformat()
+    stamp = now_local.strftime('%y%m%d%H%M%S')
+    uid = uuid.uuid4().hex[:6]
+    logs: list[WABADispatchLog] = []
+    for grp in groups:
+        for idx, png_bytes in enumerate(pages, start=1):
+            caption = base_caption if idx == 1 else f'📒 Shop Boys Ledger ({party_customer.name}) — page {idx} of {total}'
+            if idx == 1 and total > 1:
+                caption += f'\n📄 Page 1 of {total}'
+            logs.append(
+                dispatch_to_intraflow(
+                    event_type=WABADispatchLog.EVENT_LEDGER,
+                    waba_group=grp,
+                    message_text=caption,
+                    dedupe_key=f'mtledger:{party_customer.id}:{today_str}:grp:{grp.id}:p{idx}',
+                    customer=party_customer,
+                    fallback_phone=getattr(party_customer, 'phone', '') or '',
+                    image_png_bytes=png_bytes,
+                    image_filename=f'shop-boy-ledger-{party_customer.id}-{stamp}-{uid}-p{idx}.png',
                     dry_run=dry_run,
                     force=force,
                     bypass_rate_cap=bypass_rate_cap,
