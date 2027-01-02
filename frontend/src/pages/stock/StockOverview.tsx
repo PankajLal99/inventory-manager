@@ -460,15 +460,6 @@ export default function StockOverview() {
             </table>
           </div>
 
-          {/* Top pagination (so it's visible without scrolling) */}
-          <Pagination
-            currentPage={currentPage}
-            totalPages={totalPages}
-            onPageChange={(p) => setCurrentPage(Math.max(1, p))}
-            totalItems={totalItems}
-            pageSize={50}
-          />
-
           <Pagination
             currentPage={currentPage}
             totalPages={totalPages}
