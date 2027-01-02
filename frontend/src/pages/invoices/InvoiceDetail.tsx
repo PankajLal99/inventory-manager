@@ -823,7 +823,8 @@ export default function InvoiceDetail() {
         const updType = String(updatedInvoice.invoice_type || '').toLowerCase();
         const updStatus = String(updatedInvoice.status || '').toLowerCase();
         const isRepairInv = Boolean(updatedInvoice.repair);
-        if (updatedInvoice.id && !isRepairInv && updType !== 'defective' && updStatus !== 'void') {
+        const isCreditInv = updType === 'credit' || updStatus === 'credit';
+        if (updatedInvoice.id && (!isRepairInv || isCreditInv) && updType !== 'defective' && updStatus !== 'void') {
           wabaApi.autoDispatchPosInvoice(Number(updatedInvoice.id)).catch(() => {});
         }
       }
@@ -856,9 +857,7 @@ export default function InvoiceDetail() {
         ...(payload.repair_status ? { repair_status: payload.repair_status } : {}),
       }),
     onSuccess: async () => {
-      if (!invoice?.data?.repair) {
-        wabaApi.autoDispatchPosInvoice(Number(invoiceId)).catch(() => {});
-      }
+      wabaApi.autoDispatchPosInvoice(Number(invoiceId)).catch(() => {});
       await queryClient.invalidateQueries({ queryKey: ['invoice', invoiceId] });
       await queryClient.refetchQueries({ queryKey: ['invoice', invoiceId] });
       queryClient.invalidateQueries({ queryKey: ['invoices'] });
@@ -1087,7 +1086,9 @@ export default function InvoiceDetail() {
       });
     },
     onSuccess: async () => {
-      if (!invoice?.data?.repair) {
+      const invType = String(invoice?.data?.invoice_type || '').toLowerCase();
+      const invStatus = String(invoice?.data?.status || '').toLowerCase();
+      if (!invoice?.data?.repair || invType === 'credit' || invStatus === 'credit') {
         wabaApi.autoDispatchPosInvoice(Number(invoiceId)).catch(() => {});
       }
       await queryClient.invalidateQueries({ queryKey: ['invoice', invoiceId] });
