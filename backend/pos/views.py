@@ -6116,6 +6116,7 @@ def invoice_update(request, pk):
             status=status.HTTP_400_BAD_REQUEST
         )
     old_status = invoice.status
+    old_total = invoice.total or Decimal('0.00')
     # Capture old line items for audit log (before we delete them)
     old_items_for_audit = []
     for inv_item in invoice.items.select_related('product').all():
@@ -6286,7 +6287,14 @@ def invoice_update(request, pk):
             invoice.invoice_type == 'credit'
             and (old_status == 'credit' or LedgerEntry.objects.filter(invoice=invoice).exists())
         )
-        if invoice.invoice_type == 'pending' and old_status == 'draft':
+        if (
+            invoice.invoice_type == 'pending'
+            and old_status == 'draft'
+            and old_total <= Decimal('0.00')
+            and invoice.total > Decimal('0.00')
+        ):
+            invoice.status = 'paid' if invoice.due_amount <= Decimal('0.00') else 'partial'
+        elif invoice.invoice_type == 'pending' and old_status == 'draft':
             invoice.status = 'draft'
         elif invoice.invoice_type == 'credit' and old_status == 'draft' and not has_credit_ledger:
             invoice.status = 'draft'

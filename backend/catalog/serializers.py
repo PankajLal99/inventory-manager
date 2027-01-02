@@ -3,12 +3,13 @@ from django.db.models import Sum
 from rest_framework import serializers
 from backend.waba.models import WABAGroup
 from .models import Category, Brand, TaxRate, Product, ProductVariant, Barcode, ProductComponent, DefectiveProductMoveOut, DefectiveProductItem
+from backend.platform_admin.serializer_fields import TenantPrimaryKeyRelatedField
 
 
 class CategorySerializer(serializers.ModelSerializer):
-    waba_group_ids = serializers.PrimaryKeyRelatedField(
+    waba_group_ids = TenantPrimaryKeyRelatedField(
         source='waba_groups',
-        queryset=WABAGroup.objects.all(),
+        queryset=WABAGroup.all_tenants.all(),
         many=True,
         required=False,
     )
@@ -29,9 +30,9 @@ class CategorySerializer(serializers.ModelSerializer):
 
 
 class BrandSerializer(serializers.ModelSerializer):
-    waba_group_ids = serializers.PrimaryKeyRelatedField(
+    waba_group_ids = TenantPrimaryKeyRelatedField(
         source='waba_groups',
-        queryset=WABAGroup.objects.all(),
+        queryset=WABAGroup.all_tenants.all(),
         many=True,
         required=False,
     )
@@ -241,15 +242,15 @@ class ProductSerializer(serializers.ModelSerializer):
     brand = BrandSerializer(read_only=True)
     
     # For writing: accept integer IDs
-    category_id = serializers.PrimaryKeyRelatedField(
-        queryset=Category.objects.all(),
+    category_id = TenantPrimaryKeyRelatedField(
+        queryset=Category.all_tenants.all(),
         source='category',
         write_only=True,
         required=False,
         allow_null=True
     )
-    brand_id = serializers.PrimaryKeyRelatedField(
-        queryset=Brand.objects.all(),
+    brand_id = TenantPrimaryKeyRelatedField(
+        queryset=Brand.all_tenants.all(),
         source='brand',
         write_only=True,
         required=False,
@@ -896,11 +897,12 @@ class ProductListSerializer(serializers.ModelSerializer):
         return float(max(0, nr - wh))
 
     def get_shop_stock(self, obj):
-        """Shop available = sum of shop_barcode_count from supplier breakdown (accounts for sales)."""
+        """Shop stock allocation from finalized purchase items."""
         if self._is_lite() and not self._include_prices():
             return 0.0
-        breakdown = self._get_supplier_breakdown_cached(obj, exclude_fully_zero_rows=False)
-        return float(sum(b['shop_barcode_count'] for b in breakdown))
+        if obj.track_inventory and self._get_new_returned_count(obj) == 0:
+            return 0.0
+        return self._get_shop_from_purchase(obj)
 
     def get_warehouse_stock(self, obj):
         """Warehouse available = sum of warehouse_available from supplier breakdown (accounts for sales)."""

@@ -49,6 +49,7 @@ import {
   Wallet,
   Link2,
   AlertTriangle,
+  Building2,
 } from 'lucide-react';
 
 export default function Layout() {
@@ -83,9 +84,11 @@ export default function Layout() {
   }, [location.pathname]);
 
   useEffect(() => {
-    void hydrateInvoiceExportSplitFromServer();
-    void hydrateProductNameColorRulesFromServer();
-  }, []);
+    if (user?.workspace) {
+      void hydrateInvoiceExportSplitFromServer();
+      void hydrateProductNameColorRulesFromServer();
+    }
+  }, [user?.workspace?.id]);
 
   const { data: stockAlertsData } = useQuery({
     queryKey: ['stock-alerts', 'counts'],
@@ -94,6 +97,7 @@ export default function Layout() {
       return response.data;
     },
     staleTime: 60_000,
+    enabled: Boolean(user?.workspace),
     refetchOnWindowFocus: true,
   });
 
@@ -103,7 +107,7 @@ export default function Layout() {
       const response = await customNavLinksApi.mine();
       return response.data || response;
     },
-    enabled: Boolean(user),
+    enabled: Boolean(user?.workspace),
     staleTime: 60_000,
     refetchOnWindowFocus: true,
   });
@@ -377,6 +381,12 @@ export default function Layout() {
         { path: '/credit-invoices', icon: FileText, label: 'Credit Invoices', showFor: ['Admin'] },
         { path: '/categories-brands', icon: Tags, label: 'Categories, Brands & Groups', showFor: ['Admin', 'RetailAdmin', 'WholesaleAdmin'] },
         { path: '/custom-nav-links', icon: Link2, label: 'Manage Custom Links', showFor: ['Admin'] },
+        {
+          path: '/platform/tenants',
+          icon: Building2,
+          label: 'Platform tenants',
+          showFor: (currentUser: any) => Boolean(currentUser?.is_superuser),
+        },
       ],
     },
   ];
@@ -388,6 +398,9 @@ export default function Layout() {
   const filteredMenuGroups = menuGroups.map(group => ({
     ...group,
     items: group.items.filter(item => {
+      if (user?.is_superuser && !user.workspace && item.path !== '/platform/tenants') {
+        return false;
+      }
       if (maskActive && maskHiddenPaths.has(item.path)) return false;
       return hasAccess(item.showFor);
     }),
@@ -691,6 +704,27 @@ export default function Layout() {
                       <p className="text-xs text-gray-500 mt-0.5">
                         {auth.getUser()?.email || 'user@example.com'}
                       </p>
+                      {user?.workspaces && user.workspaces.length > 0 && (
+                        <label className="mt-3 block text-xs font-medium text-gray-500">
+                          Workspace
+                          <select
+                            className="mt-1 w-full rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-800"
+                            value={user.workspace?.id || ''}
+                            onChange={async (event) => {
+                              const tenantId = event.target.value;
+                              if (!tenantId || tenantId === user.workspace?.id) return;
+                              await auth.switchWorkspace(tenantId);
+                              window.location.reload();
+                            }}
+                          >
+                            {user.workspaces.map((workspace) => (
+                              <option key={workspace.id} value={workspace.id}>
+                                {workspace.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
                     </div>
                     <button
                       onClick={() => {

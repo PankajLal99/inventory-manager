@@ -7,6 +7,7 @@ from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, TokenRefreshSerializer
 from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 from django.contrib.auth import get_user_model
+from django.conf import settings
 from django.contrib.auth.models import Group
 from django.core.exceptions import ObjectDoesNotExist
 from django.shortcuts import get_object_or_404
@@ -26,6 +27,12 @@ from .emergency_mask import (
     activate_emergency_mask,
     get_emergency_mask_config,
 )
+from backend.platform_admin.tokens import (
+    active_memberships,
+    issue_tenant_tokens,
+    password_fingerprint,
+    workspace_payload,
+)
 
 User = get_user_model()
 
@@ -37,12 +44,48 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
         if not self.user.is_active:
             from rest_framework_simplejwt.exceptions import AuthenticationFailed
             raise AuthenticationFailed('User account is disabled.')
+        memberships = list(active_memberships(self.user).order_by("-is_default", "tenant__name"))
+        self.membership = None
+        if (
+            not memberships
+            and not self.user.is_superuser
+            and not getattr(settings, 'TENANT_BIND_LEGACY_SINGLE', False)
+        ):
+            from rest_framework_simplejwt.exceptions import AuthenticationFailed
+            raise AuthenticationFailed('No active workspace is available for this user.')
+        if memberships:
+            requested_id = self.initial_data.get("tenant_id")
+            requested_slug = self.initial_data.get("workspace")
+            if requested_id:
+                self.membership = next(
+                    (item for item in memberships if str(item.tenant_id) == str(requested_id)),
+                    None,
+                )
+            elif requested_slug:
+                self.membership = next(
+                    (item for item in memberships if item.tenant.slug == requested_slug),
+                    None,
+                )
+            else:
+                self.membership = next(
+                    (item for item in memberships if item.is_default),
+                    memberships[0],
+                )
+            if self.membership is None:
+                from rest_framework_simplejwt.exceptions import AuthenticationFailed
+                raise AuthenticationFailed("Workspace is not available for this user.")
+            data.update(issue_tenant_tokens(self.user, self.membership))
+            data["workspace"] = workspace_payload(self.membership)
+            data["workspaces"] = [workspace_payload(item) for item in memberships]
         return data
     
     @classmethod
     def get_token(cls, user):
         token = super().get_token(user)
         token['username'] = user.username
+        token['pwd'] = password_fingerprint(user)
+        if user.is_superuser:
+            token['platform'] = True
         # Include groups in token
         token['groups'] = list(user.groups.values_list('name', flat=True))
         return token
@@ -56,7 +99,42 @@ class CustomTokenRefreshSerializer(TokenRefreshSerializer):
     """Custom token refresh serializer that handles deleted users gracefully"""
     def validate(self, attrs):
         try:
-            return super().validate(attrs)
+            from rest_framework_simplejwt.tokens import RefreshToken
+
+            submitted = RefreshToken(attrs["refresh"])
+            user = User.objects.filter(pk=submitted.get("user_id"), is_active=True).first()
+            if user is None:
+                raise InvalidToken("Token is invalid. User no longer exists.")
+            if (
+                submitted.get("pwd")
+                and submitted.get("pwd") != password_fingerprint(user)
+            ):
+                raise InvalidToken("Password changed. Please log in again.")
+            memberships = list(active_memberships(user))
+            if not memberships:
+                if submitted.get("platform") and user.is_superuser:
+                    return super().validate(attrs)
+                if getattr(settings, 'TENANT_BIND_LEGACY_SINGLE', False):
+                    return super().validate(attrs)
+                raise InvalidToken("Workspace membership is required.")
+            tenant_id = submitted.get("tenant_id")
+            membership = None
+            if tenant_id:
+                membership = next(
+                    (item for item in memberships if str(item.tenant_id) == str(tenant_id)),
+                    None,
+                )
+            elif len(memberships) == 1 and memberships[0].tenant.slug == "manish-traders":
+                membership = memberships[0]
+            if membership is None:
+                raise InvalidToken("Workspace selection is required.")
+            if tenant_id and (
+                submitted.get("membership_version") != membership.token_version
+                or submitted.get("tenant_version") != membership.tenant.config_version
+            ):
+                raise InvalidToken("Workspace session is no longer valid.")
+            membership.touch()
+            return issue_tenant_tokens(user, membership)
         except (InvalidToken, TokenError):
             raise InvalidToken('Token is invalid or expired.')
         except (ObjectDoesNotExist, User.DoesNotExist):
@@ -81,21 +159,10 @@ class CustomTokenRefreshView(TokenRefreshView):
 @permission_classes([AllowAny])
 def register(request):
     """User registration endpoint"""
-    serializer = UserCreateSerializer(data=request.data)
-    if serializer.is_valid():
-        user = serializer.save()
-        # Ensure user is active
-        user.is_active = True
-        user.save()
-        # Generate tokens for the new user
-        token_serializer = CustomTokenObtainPairSerializer()
-        token = token_serializer.get_token(user)
-        return Response({
-            'user': UserSerializer(user).data,
-            'access': str(token.access_token),
-            'refresh': str(token),
-        }, status=status.HTTP_201_CREATED)
-    return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    return Response(
+        {'detail': 'Open registration is disabled. Use a tenant onboarding invitation.'},
+        status=status.HTTP_403_FORBIDDEN,
+    )
 
 
 # User views
@@ -151,6 +218,14 @@ def user_me(request):
     
     # Add Django groups
     user_data['groups'] = list(user.groups.values_list('name', flat=True))
+    membership = getattr(request, 'membership', None)
+    if membership is not None:
+        user_data['workspace'] = workspace_payload(membership)
+    if hasattr(user, 'tenant_memberships'):
+        memberships = active_memberships(user)
+        user_data['workspaces'] = [
+            workspace_payload(item) for item in memberships.select_related('tenant')
+        ]
     
     # Add store info if available (safely handle missing store field)
     try:

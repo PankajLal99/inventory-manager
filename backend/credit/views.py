@@ -1860,8 +1860,8 @@ def credit_ledger_statement(request):
             continue
         period_entries.append(entry)
 
-    # Serial-wise order (id ascending) so the latest created entry always appears at the bottom.
-    period_entries.sort(key=lambda entry: entry.id or 0)
+    # Statements follow the underlying event time, not ledger-row insertion order.
+    period_entries.sort(key=_event_sort_key)
     serializer = CreditLedgerEntrySerializer(period_entries, many=True)
 
     running = opening

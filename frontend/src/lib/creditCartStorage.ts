@@ -1,6 +1,7 @@
 /**
  * Credit Cart Storage — separate from POS carts (pos_carts_*).
  */
+import { workspaceStorageKey } from './workspaceStorage';
 
 export interface CreditCartTab {
   id: number;
@@ -24,7 +25,7 @@ export interface UserCreditCarts {
 const STORAGE_KEY_PREFIX = 'credit_carts_';
 
 function getStorageKey(username: string): string {
-  return `${STORAGE_KEY_PREFIX}${username}`;
+  return workspaceStorageKey(`${STORAGE_KEY_PREFIX}${username}`, 'credit');
 }
 
 export function loadUserCreditCarts(username: string): UserCreditCarts | null {

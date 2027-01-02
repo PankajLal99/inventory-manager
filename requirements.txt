@@ -21,3 +21,4 @@ django-redis>=5.4.0
 # For PostgreSQL 9.6, use version 2.9.x (last version with 9.6 support)
 psycopg2-binary>=2.9.0,<2.10.0
 xhtml2pdf>=0.2.16
+gunicorn>=23.0.0,<24

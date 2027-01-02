@@ -538,6 +538,7 @@ async def get_mcp_tool_history(
         only_truncated=only_truncated,
         search=search,
         since=since,
+        tenant_id=str((get_request_auth_context() or {}).get("tenant_id", "")),
     )
 
 
@@ -1852,6 +1853,7 @@ def _install_tool_history_hook() -> None:
                     client_id=ctx.get("client_id", ""),
                     user_agent=ctx.get("user_agent", ""),
                     transport=ctx.get("transport", "stdio"),
+                    tenant_id=ctx.get("tenant_id", ""),
                 )
             raise
         if name != "get_mcp_tool_history":
@@ -1865,6 +1867,7 @@ def _install_tool_history_hook() -> None:
                 client_id=ctx.get("client_id", ""),
                 user_agent=ctx.get("user_agent", ""),
                 transport=ctx.get("transport", "stdio"),
+                tenant_id=ctx.get("tenant_id", ""),
             )
         return result
 
@@ -1902,6 +1905,7 @@ def _resolve_auth_context(request: Request, expected_token: str) -> tuple[bool, 
                     "django_access": str(claims.get("django_access", "")),
                     "django_refresh": str(claims.get("django_refresh", "")),
                     "api_url": str(claims.get("api_url", "")),
+                    "tenant_id": str(claims.get("tenant_id", "")),
                 }
     api_key = request.headers.get("x-api-key", "").strip()
     if api_key and expected_token and hmac.compare_digest(api_key, expected_token):
@@ -1952,6 +1956,9 @@ def build_http_app(transport: str = "streamable-http") -> Starlette:
             only_truncated=q.get("only_truncated", "").lower() in ("1", "true", "yes"),
             search=q.get("search", ""),
             since=q.get("since", ""),
+            tenant_id=str(
+                (get_request_auth_context() or {}).get("tenant_id", "")
+            ),
         )
         return JSONResponse(data)
 

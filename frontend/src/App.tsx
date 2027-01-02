@@ -93,6 +93,8 @@ const HolidaysPage = lazy(() => import('./pages/salary-book/HolidaysPage'));
 const ProfilePage = lazy(() => import('./pages/salary-book/ProfilePage'));
 const DeviceMappingsPage = lazy(() => import('./pages/salary-book/DeviceMappingsPage'));
 const AdvanceList = lazy(() => import('./pages/salary-book/AdvanceList'));
+const PlatformTenants = lazy(() => import('./pages/admin/PlatformTenants'));
+const AcceptInvitation = lazy(() => import('./pages/auth/Register'));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -263,6 +265,7 @@ function App() {
               <Route path="/credit-login" element={<CreditLogin />} />
               <Route path="/salary-book/login" element={<SalaryBookLogin />} />
               <Route path="/register" element={<Register />} />
+              <Route path="/accept-invitation" element={<AcceptInvitation />} />
               <Route path="/vendor-purchases" element={<VendorPurchases />} />
               <Route path="/vendor-purchases/:id" element={<VendorPurchaseDetail />} />
 
@@ -358,6 +361,7 @@ function App() {
                 <Route path="vendors" element={<FullAppOnly><Vendors /></FullAppOnly>} />
                 <Route path="categories-brands" element={<FullAppOnly><CategoriesBrands /></FullAppOnly>} />
                 <Route path="custom-nav-links" element={<FullAppOnly><CustomNavLinks /></FullAppOnly>} />
+                <Route path="platform/tenants" element={<FullAppOnly><PlatformTenants /></FullAppOnly>} />
                 <Route path="defective-move-outs" element={<FullAppOnly><DefectiveMoveOuts /></FullAppOnly>} />
                 <Route path="defective-move-outs/adjusted" element={<FullAppOnly><DefectiveAdjustedInvoices /></FullAppOnly>} />
               </Route>

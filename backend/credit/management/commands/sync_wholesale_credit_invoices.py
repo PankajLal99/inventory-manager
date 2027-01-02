@@ -12,12 +12,14 @@ from backend.credit.ledger_sync import (
 )
 from backend.credit.models import CreditLedgerEntry
 from backend.pos.models import Invoice
+from backend.platform_admin.management import TenantCommandMixin
 
 
-class Command(BaseCommand):
+class Command(TenantCommandMixin, BaseCommand):
     help = 'Link heart-marked customers and sync wholesale/wholesale1/wholesale2 POS credit invoices.'
 
     def add_arguments(self, parser):
+        super().add_arguments(parser)
         parser.add_argument(
             '--days',
             type=int,

@@ -3,6 +3,7 @@ from rest_framework import serializers
 from django.db.models import Q, F, Value, Case, When, Sum, DecimalField, ExpressionWrapper
 from django.db.models.functions import Coalesce
 from .models import POSSession, Cart, CartItem, Invoice, InvoiceItem, Payment, Return, ReturnItem, CreditNote, Exchange, Repair, Expenses, InvoiceTag
+from backend.platform_admin.serializer_fields import TenantPrimaryKeyRelatedField
 
 
 class CartItemSerializer(serializers.ModelSerializer):
@@ -235,8 +236,8 @@ class CartSerializer(serializers.ModelSerializer):
     customer_name = serializers.CharField(source='customer.name', read_only=True)
     customer_phone = serializers.CharField(source='customer.phone', read_only=True)
 
-    customer = serializers.PrimaryKeyRelatedField(
-        queryset=Cart._meta.get_field('customer').related_model.objects.all(),
+    customer = TenantPrimaryKeyRelatedField(
+        queryset=Cart._meta.get_field('customer').related_model.all_tenants.all(),
         required=False,
         allow_null=True
     )
@@ -595,8 +596,8 @@ class InvoiceSerializer(serializers.ModelSerializer):
     store_name = serializers.CharField(source='store.name', read_only=True)
     repair = RepairSerializer(read_only=True)
     tags = InvoiceTagSerializer(many=True, read_only=True)
-    tag_ids = serializers.PrimaryKeyRelatedField(
-        queryset=InvoiceTag.objects.filter(is_active=True),
+    tag_ids = TenantPrimaryKeyRelatedField(
+        queryset=InvoiceTag.all_tenants.filter(is_active=True),
         many=True,
         source='tags',
         required=False,
@@ -608,8 +609,8 @@ class InvoiceSerializer(serializers.ModelSerializer):
     replacement_summary = serializers.SerializerMethodField()
     credit_customer_id = serializers.SerializerMethodField()
 
-    customer = serializers.PrimaryKeyRelatedField(
-        queryset=Invoice._meta.get_field('customer').related_model.objects.all(),
+    customer = TenantPrimaryKeyRelatedField(
+        queryset=Invoice._meta.get_field('customer').related_model.all_tenants.all(),
         required=False,
         allow_null=True,
     )

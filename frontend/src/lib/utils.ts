@@ -330,7 +330,10 @@ export const MT_SHOP_BADGE_CLASS =
  * Parses as local date so the shown day doesn't shift (e.g. in timezones behind UTC).
  */
 export function formatDateOnlyDisplay(dateStr: string | null | undefined): string {
-    return formatAppDate(dateStr, { includeTime: false, empty: '' });
+    const value = dateStr?.trim();
+    if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return '';
+    const parsed = parseLocalDate(value);
+    return parsed ? formatAppDate(parsed, { includeTime: false, empty: '' }) : '';
 }
 
 /** POS cart / line item scan timestamp (ISO from API). */

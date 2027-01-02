@@ -1,8 +1,16 @@
 from datetime import time
 from django.db import models
+from backend.core.models import TenantModel
 
 
-class WABAGroup(models.Model):
+def waba_invoice_upload(instance, filename):
+    return (
+        f'tenants/{instance.tenant_id}/waba/credit-invoices/'
+        f'{filename}'
+    )
+
+
+class WABAGroup(TenantModel):
     """WhatsApp Business / Customer / Catalog broadcast group registry."""
 
     TAG_GENERAL = 'general'
@@ -69,7 +77,7 @@ class WABAGroup(models.Model):
         return {t for t in tags if t}
 
 
-class CustomerWABAGroup(models.Model):
+class CustomerWABAGroup(TenantModel):
     """Many-to-many link between a Customer (= MT Employee) and a WABAGroup with per-link routing tag."""
 
     customer = models.ForeignKey(
@@ -100,7 +108,7 @@ class CustomerWABAGroup(models.Model):
         ordering = ['customer_id', 'waba_group_id']
         constraints = [
             models.UniqueConstraint(
-                fields=['customer', 'waba_group', 'tag'],
+                fields=['tenant', 'customer', 'waba_group', 'tag'],
                 name='uniq_customer_waba_group_tag',
             )
         ]
@@ -109,7 +117,7 @@ class CustomerWABAGroup(models.Model):
         return f'{self.customer_id} -> {self.waba_group.name} ({self.tag})'
 
 
-class CreditInvoiceSnapshot(models.Model):
+class CreditInvoiceSnapshot(TenantModel):
     """One page of the exact 'Photo' PNG the Inventory Manager UI renders for a credit invoice.
 
     Uploaded by the browser (html2canvas) so WhatsApp always receives the same
@@ -124,7 +132,7 @@ class CreditInvoiceSnapshot(models.Model):
     )
     part_index = models.PositiveSmallIntegerField(default=1)
     part_count = models.PositiveSmallIntegerField(default=1)
-    image = models.FileField(upload_to='waba/credit-invoices/')
+    image = models.FileField(upload_to=waba_invoice_upload)
     size_bytes = models.PositiveIntegerField(default=0)
     updated_at = models.DateTimeField(auto_now=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -133,7 +141,10 @@ class CreditInvoiceSnapshot(models.Model):
         db_table = 'waba_credit_invoice_snapshots'
         ordering = ['invoice_id', 'part_index']
         constraints = [
-            models.UniqueConstraint(fields=['invoice', 'part_index'], name='uniq_waba_snapshot_part'),
+            models.UniqueConstraint(
+                fields=['tenant', 'invoice', 'part_index'],
+                name='uniq_waba_snapshot_part',
+            ),
         ]
 
     def read_bytes(self) -> bytes:
@@ -144,7 +155,7 @@ class CreditInvoiceSnapshot(models.Model):
             self.image.close()
 
 
-class WABADispatchLog(models.Model):
+class WABADispatchLog(TenantModel):
     """Audit log of automated WhatsApp group messages & invoice images dispatched via IntraFlow."""
 
     EVENT_CHECKIN = 'attendance_checkin'
@@ -204,6 +215,13 @@ class WABADispatchLog(models.Model):
     class Meta:
         db_table = 'waba_dispatch_logs'
         ordering = ['-created_at', '-id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant', 'dedupe_key'),
+                condition=~models.Q(dedupe_key=''),
+                name='uniq_waba_dispatch_tenant_key',
+            ),
+        ]
 
     def __str__(self):
         return f'{self.event_type} [{self.status}] @ {self.created_at}'
@@ -393,16 +411,26 @@ DEFAULT_MANISH_TRADERS_RULES = {
 }
 
 
-class WABAConfig(models.Model):
+class WABAConfig(TenantModel):
     """Tenant-level WhatsApp (WABA) routing & automation rules configuration."""
 
-    tenant_name = models.CharField(max_length=120, default='Manish Traders', unique=True)
+    tenant_name = models.CharField(max_length=120, default='Manish Traders')
     is_enabled = models.BooleanField(default=True)
     rules = models.JSONField(default=dict, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         db_table = 'waba_config'
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant',),
+                name='uniq_waba_config_tenant',
+            ),
+            models.UniqueConstraint(
+                fields=('tenant', 'tenant_name'),
+                name='uniq_waba_config_tenant_name',
+            ),
+        ]
 
     def __str__(self):
         return f'WABA Config ({self.tenant_name})'

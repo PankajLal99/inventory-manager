@@ -23,6 +23,7 @@ from backend.waba.services import (
     dispatch_pos_pending_images,
     normalize_indian_phone,
 )
+from backend.platform_admin.management import TenantCommandMixin
 
 
 WHOLESALE_PENDING_USERNAMES = {'wholesale', 'wholesale1', 'wholesale2'}
@@ -96,10 +97,11 @@ def _resolve_credit_customer(party_customer) -> CreditCustomer | None:
     return None
 
 
-class Command(BaseCommand):
+class Command(TenantCommandMixin, BaseCommand):
     help = 'Run nightly 11:45 PM auto-pending (mt_group) and auto-ledger (credit_invoice) WhatsApp dispatches.'
 
     def add_arguments(self, parser):
+        super().add_arguments(parser)
         parser.add_argument('--dry-run', action='store_true', help='Do not send messages via IntraFlow')
         parser.add_argument('--date', type=str, default='', help='Target date YYYY-MM-DD (default: today IST)')
 

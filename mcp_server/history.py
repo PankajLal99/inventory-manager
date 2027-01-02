@@ -109,6 +109,7 @@ def record_tool_call(
     client_id: str = "",
     user_agent: str = "",
     transport: str = "stdio",
+    tenant_id: str = "",
 ) -> dict[str, Any] | None:
     """Append a single MCP tool invocation record to the JSONL history log."""
     if not is_history_enabled():
@@ -119,6 +120,7 @@ def record_tool_call(
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "username": username or "service",
         "client_id": client_id or "",
+        "tenant_id": tenant_id or "",
         "transport": transport or "stdio",
         "user_agent": (user_agent or "")[:120],
         "tool_name": tool_name,
@@ -170,6 +172,7 @@ def query_tool_history(
     only_truncated: bool = False,
     search: str = "",
     since: str = "",
+    tenant_id: str = "",
 ) -> dict[str, Any]:
     """Read and summarize recorded MCP tool calls (newest first)."""
     path = get_history_log_path()
@@ -198,7 +201,10 @@ def query_tool_history(
     since_filter = since.strip()
 
     matched: list[dict[str, Any]] = []
+    tenant_filter = tenant_id.strip()
     for entry in all_entries:
+        if tenant_filter and str(entry.get("tenant_id", "")) != tenant_filter:
+            continue
         if tool_filter and tool_filter not in str(entry.get("tool_name", "")).lower():
             continue
         if user_filter and user_filter not in str(entry.get("username", "")).lower():

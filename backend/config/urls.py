@@ -30,6 +30,7 @@ urlpatterns = [
     path('health/', attendance_health, name='attendance-health'),
     path('iclock/', include('backend.attendance.urls')),
     path('api/v1/', include('backend.core.urls')),
+    path('api/v1/', include('backend.platform_admin.urls')),
     path('api/v1/', include('backend.locations.urls')),
     path('api/v1/', include('backend.catalog.urls')),
     path('api/v1/', include('backend.inventory.urls')),

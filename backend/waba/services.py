@@ -302,13 +302,17 @@ def dispatch_to_intraflow(
     bypass_rate_cap: bool = False,
 ) -> WABADispatchLog:
     """Send a WhatsApp group message (or PNG image + caption) via IntraFlow and log it."""
-    if dedupe_key and not force and not dry_run:
+    if dedupe_key and (force or not dry_run):
         existing = WABADispatchLog.objects.filter(
             dedupe_key=dedupe_key,
-            status__in=['sent', 'simulated', 'queued', 'queued_intraflow'],
+            status__in=['sent', 'simulated', 'queued', 'queued_intraflow', 'dry_run'],
         ).first()
         if existing:
             return existing
+    if dedupe_key and dry_run:
+        import uuid
+
+        dedupe_key = f"{dedupe_key}:dry-run:{uuid.uuid4().hex}"
 
     recipient = ''
     if waba_group:

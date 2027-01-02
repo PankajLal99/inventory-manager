@@ -8,23 +8,36 @@ from functools import wraps
 import hashlib
 import json
 import logging
+import uuid
 
 logger = logging.getLogger(__name__)
 
 # Cache TTLs (in seconds)
 PRODUCTS_LIST_CACHE_TTL = 120  # 2 minutes
+PRODUCTS_LIST_CACHE_VERSION_KEY = "products_list_cache_version"
 DASHBOARD_KPI_CACHE_TTL = 300  # 5 minutes  
 STOCK_LIST_CACHE_TTL = 180  # 3 minutes
 REPORTS_CACHE_TTL = 600  # 10 minutes
 
 
+def tenant_cache_namespace():
+    from backend.platform_admin.context import get_current_tenant_id
+
+    return str(get_current_tenant_id() or "unscoped")
+
+
+def tenant_cache_pattern(prefix):
+    return f"tenant:{tenant_cache_namespace()}:{prefix}"
+
+
 def make_cache_key(prefix, *args, **kwargs):
     """Generate a unique cache key from arguments"""
     # Convert args and kwargs to a stable string representation
-    key_data = f"{prefix}:{args}:{sorted(kwargs.items())}"
+    scoped_prefix = tenant_cache_pattern(prefix)
+    key_data = f"{scoped_prefix}:{args}:{sorted(kwargs.items())}"
     # Hash it to keep key length reasonable
     key_hash = hashlib.md5(key_data.encode()).hexdigest()
-    return f"{prefix}:{key_hash}"
+    return f"{scoped_prefix}:{key_hash}"
 
 
 def cached_query(cache_ttl=60, key_prefix="query"):
@@ -90,9 +103,38 @@ def get_cached_products_list(filters_dict):
     Get cached products list with filters
     Returns tuple: (cached_data, cache_key)
     """
-    cache_key = make_cache_key("products_list", **filters_dict)
+    cache_key = make_cache_key(
+        "products_list",
+        **filters_dict,
+        cache_version=get_products_list_cache_version(),
+    )
     cached_data = cache.get(cache_key)
     return cached_data, cache_key
+
+
+def get_products_list_cache_version():
+    """Return the cache namespace used to avoid stale product-list responses."""
+    try:
+        version_key = tenant_cache_pattern(PRODUCTS_LIST_CACHE_VERSION_KEY)
+        version = cache.get(version_key)
+        if version is None:
+            version = uuid.uuid4().hex
+            cache.set(version_key, version, timeout=None)
+        return version
+    except Exception:
+        return "fallback"
+
+
+def bump_products_list_cache_version():
+    """Change the product-list namespace on cache backends without pattern deletion."""
+    try:
+        cache.set(
+            tenant_cache_pattern(PRODUCTS_LIST_CACHE_VERSION_KEY),
+            uuid.uuid4().hex,
+            timeout=None,
+        )
+    except Exception as e:
+        logger.warning(f"Could not bump products list cache version: {e}")
 
 
 def cache_products_list(cache_key, data, ttl=PRODUCTS_LIST_CACHE_TTL):
@@ -130,17 +172,17 @@ def cache_stock_calculations(cache_key, data, ttl=STOCK_LIST_CACHE_TTL):
 
 def invalidate_products_cache():
     """Invalidate all products-related cache"""
-    invalidate_cache_pattern("products_list")
+    invalidate_cache_pattern(tenant_cache_pattern("products_list"))
     logger.info("Invalidated products cache")
 
 
 def invalidate_stock_cache():
     """Invalidate all stock-related cache"""
-    invalidate_cache_pattern("stock_calc")
+    invalidate_cache_pattern(tenant_cache_pattern("stock_calc"))
     logger.info("Invalidated stock cache")
 
 
 def invalidate_dashboard_cache():
     """Invalidate dashboard KPIs cache"""
-    invalidate_cache_pattern("dashboard_kpis")
+    invalidate_cache_pattern(tenant_cache_pattern("dashboard_kpis"))
     logger.info("Invalidated dashboard cache")

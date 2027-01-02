@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { getAuthScopeForPath, isCreditAppPath, isSalaryBookPath, type AuthScope } from './authPaths';
 import { sanitizeScannedBarcode } from './scanningQueue';
+import { getWorkspaceScope } from './workspaceStorage';
 
 // Get API URL from runtime config (for production) or build-time env (for development)
 // Priority: window.__ENV__ > import.meta.env.VITE_API_URL > default
@@ -64,6 +65,7 @@ api.interceptors.request.use(
     if (token && !isRefresh) {
       config.headers.Authorization = `Bearer ${token}`;
     }
+    (config as any).authWorkspace = getWorkspaceScope(scope);
     return config;
   },
   (error) => {
@@ -91,6 +93,16 @@ api.interceptors.response.use(
       const scope: AuthScope =
         originalRequest.authScope || getAuthScopeForPath();
       const keys = tokenKeys(scope);
+      if (
+        originalRequest.authWorkspace &&
+        originalRequest.authWorkspace !== getWorkspaceScope(scope)
+      ) {
+        const scopeChanged = new Error(
+          'The workspace changed while this request was in flight.',
+        );
+        (scopeChanged as any).code = 'ERR_WORKSPACE_CHANGED';
+        return Promise.reject(scopeChanged);
+      }
       try {
         const refreshToken = localStorage.getItem(keys.refresh);
         if (refreshToken) {
@@ -148,12 +160,25 @@ export default api;
 
 // Auth API
 export const authApi = {
-  register: (data: any) => api.post('/auth/register/', data),
+  acceptInvitation: (data: any) => api.post('/auth/accept-invitation/', data),
   login: (username: string, password: string) =>
     api.post('/auth/login/', { username, password }),
   refresh: (refresh: string) => api.post('/auth/refresh/', { refresh }),
   me: (scope?: AuthScope) =>
     api.get('/auth/me/', { authScope: scope ?? getAuthScopeForPath() } as any),
+  switchWorkspace: (tenantId: string) =>
+    api.post(`/workspaces/${tenantId}/switch/`),
+};
+
+export const platformApi = {
+  listTenants: () => api.get('/platform/tenants/'),
+  createTenant: (data: any) => api.post('/platform/tenants/', data),
+  activateTenant: (tenantId: string) =>
+    api.post(`/platform/tenants/${tenantId}/activate/`),
+  deboardTenant: (tenantId: string) =>
+    api.post(`/platform/tenants/${tenantId}/deboard/`),
+  createInvitation: (tenantId: string, data: any) =>
+    api.post(`/platform/tenants/${tenantId}/invitations/`, data),
 };
 
 // Products API

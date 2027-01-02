@@ -2,9 +2,10 @@ from django.db import models
 from decimal import Decimal
 from backend.catalog.models import Product, ProductVariant
 from backend.locations.models import Store, Warehouse
+from backend.core.models import TenantModel
 
 
-class Stock(models.Model):
+class Stock(TenantModel):
     """Stock entries per product/variant/location"""
     product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name='stock_entries')
     variant = models.ForeignKey(
@@ -35,7 +36,7 @@ class Stock(models.Model):
         # UniqueConstraint handles nullable fields better than unique_together
         constraints = [
             models.UniqueConstraint(
-                fields=['product', 'variant', 'store', 'warehouse'],
+                fields=['tenant', 'product', 'variant', 'store', 'warehouse'],
                 name='unique_stock_product_variant_store_warehouse',
             ),
         ]
@@ -46,7 +47,7 @@ class Stock(models.Model):
         ]
 
 
-class StockBatch(models.Model):
+class StockBatch(TenantModel):
     """Batches for products with expiry tracking"""
     product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name='batches')
     variant = models.ForeignKey(
@@ -65,10 +66,15 @@ class StockBatch(models.Model):
 
     class Meta:
         db_table = 'stock_batches'
-        unique_together = [['product', 'variant', 'store', 'warehouse', 'batch_number']]
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant', 'product', 'variant', 'store', 'warehouse', 'batch_number'),
+                name='uniq_stock_batch_tenant_location',
+            ),
+        ]
 
 
-class StockAdjustment(models.Model):
+class StockAdjustment(TenantModel):
     """Stock adjustments (in/out)"""
     ADJUSTMENT_TYPE_CHOICES = [
         ('in', 'Stock In'),
@@ -105,7 +111,7 @@ class StockAdjustment(models.Model):
         db_table = 'stock_adjustments'
 
 
-class StockTransfer(models.Model):
+class StockTransfer(TenantModel):
     """Stock transfers between locations"""
     STATUS_CHOICES = [
         ('pending', 'Pending'),
@@ -114,7 +120,7 @@ class StockTransfer(models.Model):
         ('cancelled', 'Cancelled'),
     ]
 
-    transfer_number = models.CharField(max_length=100, unique=True)
+    transfer_number = models.CharField(max_length=100)
     from_store = models.ForeignKey(Store, on_delete=models.CASCADE, related_name='transfers_from', null=True, blank=True)
     from_warehouse = models.ForeignKey(Warehouse, on_delete=models.CASCADE, related_name='transfers_from', null=True, blank=True)
     to_store = models.ForeignKey(Store, on_delete=models.CASCADE, related_name='transfers_to', null=True, blank=True)
@@ -127,9 +133,15 @@ class StockTransfer(models.Model):
 
     class Meta:
         db_table = 'stock_transfers'
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant', 'transfer_number'),
+                name='uniq_stock_transfer_tenant_number',
+            ),
+        ]
 
 
-class StockTransferItem(models.Model):
+class StockTransferItem(TenantModel):
     """Items in a stock transfer"""
     transfer = models.ForeignKey(StockTransfer, on_delete=models.CASCADE, related_name='items')
     product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name='transfer_items')
@@ -147,7 +159,7 @@ class StockTransferItem(models.Model):
         db_table = 'stock_transfer_items'
 
 
-class ProductStockSummary(models.Model):
+class ProductStockSummary(TenantModel):
     """Read-only database VIEW (`product_stock_summary_view`) for ultra-fast barcode-based stock queries."""
     product_id = models.IntegerField(primary_key=True)
     product_name = models.CharField(max_length=255)

@@ -5,17 +5,17 @@ from backend.catalog.models import Product, ProductVariant
 from backend.parties.models import Customer
 from backend.locations.models import Store
 from backend.pricing.models import Promotion
-from backend.core.models import User
+from backend.core.models import User, TenantModel
 
 
-class POSSession(models.Model):
+class POSSession(TenantModel):
     """POS sessions (optional)"""
     STATUS_CHOICES = [
         ('open', 'Open'),
         ('closed', 'Closed'),
     ]
 
-    session_number = models.CharField(max_length=100, unique=True)
+    session_number = models.CharField(max_length=100)
     store = models.ForeignKey(Store, on_delete=models.CASCADE, related_name='pos_sessions')
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='pos_sessions')
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='open')
@@ -29,9 +29,15 @@ class POSSession(models.Model):
 
     class Meta:
         db_table = 'pos_sessions'
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant', 'session_number'),
+                name='uniq_pos_session_tenant_number',
+            ),
+        ]
 
 
-class Cart(models.Model):
+class Cart(TenantModel):
     """POS carts"""
     STATUS_CHOICES = [
         ('active', 'Active'),
@@ -48,7 +54,7 @@ class Cart(models.Model):
         ('mixed', 'Mixed Payment (Cash + UPI)'),
     ]
 
-    cart_number = models.CharField(max_length=100, unique=True)
+    cart_number = models.CharField(max_length=100)
     store = models.ForeignKey(Store, on_delete=models.CASCADE, related_name='carts')
     customer = models.ForeignKey(Customer, on_delete=models.SET_NULL, null=True, blank=True, related_name='carts')
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='active')
@@ -65,9 +71,15 @@ class Cart(models.Model):
 
     class Meta:
         db_table = 'carts'
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant', 'cart_number'),
+                name='uniq_cart_tenant_number',
+            ),
+        ]
 
 
-class CartItem(models.Model):
+class CartItem(TenantModel):
     """Cart items"""
     cart = models.ForeignKey(Cart, on_delete=models.CASCADE, related_name='items')
     product = models.ForeignKey(
@@ -106,7 +118,7 @@ class CartItem(models.Model):
         ]
 
 
-class ReplacementCart(models.Model):
+class ReplacementCart(TenantModel):
     """Multi-cart persistence and barcode locking for Replacement POS."""
     STATUS_CHOICES = [
         ('active', 'Active'),
@@ -124,7 +136,7 @@ class ReplacementCart(models.Model):
         ('credit', 'Credit'),
     ]
 
-    cart_number = models.CharField(max_length=100, unique=True)
+    cart_number = models.CharField(max_length=100)
     customer = models.ForeignKey(
         Customer, on_delete=models.SET_NULL, null=True, blank=True, related_name='replacement_carts'
     )
@@ -147,9 +159,15 @@ class ReplacementCart(models.Model):
     class Meta:
         db_table = 'replacement_carts'
         ordering = ['created_at', 'id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant', 'cart_number'),
+                name='uniq_replacement_cart_tenant_number',
+            ),
+        ]
 
 
-class ReplacementCartItem(models.Model):
+class ReplacementCartItem(TenantModel):
     """Line item in a Replacement POS cart; locks the returned barcode while active."""
     cart = models.ForeignKey(ReplacementCart, on_delete=models.CASCADE, related_name='items')
     original_invoice_item = models.ForeignKey(
@@ -171,7 +189,7 @@ class ReplacementCartItem(models.Model):
         ordering = ['sort_order', 'id']
 
 
-class Invoice(models.Model):
+class Invoice(TenantModel):
     """Invoices"""
     STATUS_CHOICES = [
         ('draft', 'Draft'),
@@ -190,7 +208,7 @@ class Invoice(models.Model):
         ('mixed', 'Mixed Payment (Cash + UPI)'),
     ]
 
-    invoice_number = models.CharField(max_length=100, unique=True)
+    invoice_number = models.CharField(max_length=100)
     cart = models.ForeignKey(Cart, on_delete=models.SET_NULL, null=True, blank=True, related_name='invoices')
     store = models.ForeignKey(Store, on_delete=models.CASCADE, related_name='invoices')
     customer = models.ForeignKey(Customer, on_delete=models.SET_NULL, null=True, blank=True, related_name='invoices')
@@ -233,11 +251,17 @@ class Invoice(models.Model):
 
     class Meta:
         db_table = 'invoices'
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant', 'invoice_number'),
+                name='uniq_invoice_tenant_number',
+            ),
+        ]
 
 
-class InvoiceTag(models.Model):
+class InvoiceTag(TenantModel):
     """User-defined labels for invoices (name + color)."""
-    name = models.CharField(max_length=50, unique=True)
+    name = models.CharField(max_length=50)
     color = models.CharField(max_length=7, default='#3B82F6', help_text='Hex color, e.g. #3B82F6')
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -248,9 +272,15 @@ class InvoiceTag(models.Model):
     class Meta:
         db_table = 'invoice_tags'
         ordering = ['name']
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant', 'name'),
+                name='uniq_invoice_tag_tenant_name',
+            ),
+        ]
 
 
-class Repair(models.Model):
+class Repair(TenantModel):
     """Repair orders linked to invoices from Repair shops"""
     STATUS_CHOICES = [
         ('received', 'Received'),
@@ -267,7 +297,7 @@ class Repair(models.Model):
     description = models.TextField(help_text='Description of the repair issue')
     booking_amount = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True, help_text='Booking amount for repair')
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='received', help_text='Repair status')
-    barcode = models.CharField(max_length=100, unique=True, db_index=True, help_text='Barcode for tracking repair')
+    barcode = models.CharField(max_length=100, db_index=True, help_text='Barcode for tracking repair')
     label_image = models.TextField(blank=True, null=True, help_text='Label image URL (blob URL or base64 data URL)')
     delivery_date = models.DateField(null=True, blank=True, help_text='Expected or actual delivery date')
     created_at = models.DateTimeField(auto_now_add=True)
@@ -287,9 +317,15 @@ class Repair(models.Model):
     class Meta:
         db_table = 'repairs'
         ordering = ['-created_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant', 'barcode'),
+                name='uniq_repair_tenant_barcode',
+            ),
+        ]
 
 
-class InvoiceItem(models.Model):
+class InvoiceItem(TenantModel):
     """Invoice items"""
     invoice = models.ForeignKey(Invoice, on_delete=models.CASCADE, related_name='items')
     product = models.ForeignKey(
@@ -355,7 +391,7 @@ class InvoiceItem(models.Model):
         ]
 
 
-class Payment(models.Model):
+class Payment(TenantModel):
     """Payments"""
     PAYMENT_METHOD_CHOICES = [
         ('cash', 'Cash'),
@@ -379,7 +415,7 @@ class Payment(models.Model):
         db_table = 'payments'
 
 
-class Return(models.Model):
+class Return(TenantModel):
     """Returns"""
     STATUS_CHOICES = [
         ('pending', 'Pending'),
@@ -388,7 +424,7 @@ class Return(models.Model):
         ('completed', 'Completed'),
     ]
 
-    return_number = models.CharField(max_length=100, unique=True)
+    return_number = models.CharField(max_length=100)
     invoice = models.ForeignKey(Invoice, on_delete=models.CASCADE, related_name='returns')
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
     reason = models.TextField()
@@ -402,9 +438,15 @@ class Return(models.Model):
 
     class Meta:
         db_table = 'returns'
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant', 'return_number'),
+                name='uniq_return_tenant_number',
+            ),
+        ]
 
 
-class ReturnItem(models.Model):
+class ReturnItem(TenantModel):
     """Return items"""
     return_obj = models.ForeignKey(Return, on_delete=models.CASCADE, related_name='items')
     invoice_item = models.ForeignKey(InvoiceItem, on_delete=models.SET_NULL, null=True, blank=True, related_name='return_items')
@@ -428,9 +470,9 @@ class ReturnItem(models.Model):
 
 
 
-class CreditNote(models.Model):
+class CreditNote(TenantModel):
     """Credit notes for returns"""
-    credit_note_number = models.CharField(max_length=100, unique=True)
+    credit_note_number = models.CharField(max_length=100)
     return_obj = models.ForeignKey(Return, on_delete=models.CASCADE, related_name='credit_notes')
     amount = models.DecimalField(max_digits=10, decimal_places=2)
     quantity = models.DecimalField(max_digits=10, decimal_places=3, default=Decimal('0.000'))
@@ -443,11 +485,17 @@ class CreditNote(models.Model):
 
     class Meta:
         db_table = 'credit_notes'
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant', 'credit_note_number'),
+                name='uniq_credit_note_tenant_number',
+            ),
+        ]
 
 
-class Exchange(models.Model):
+class Exchange(TenantModel):
     """Product exchanges"""
-    exchange_number = models.CharField(max_length=100, unique=True)
+    exchange_number = models.CharField(max_length=100)
     invoice = models.ForeignKey(Invoice, on_delete=models.CASCADE, related_name='exchanges')
     return_obj = models.ForeignKey(Return, on_delete=models.CASCADE, related_name='exchanges', null=True, blank=True)
     notes = models.TextField(blank=True)
@@ -459,8 +507,14 @@ class Exchange(models.Model):
 
     class Meta:
         db_table = 'exchanges'
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant', 'exchange_number'),
+                name='uniq_exchange_tenant_number',
+            ),
+        ]
 
-class Expenses(models.Model):
+class Expenses(TenantModel):
     """
         Expenses -- This model will contain the expense informations for all 
                             entries

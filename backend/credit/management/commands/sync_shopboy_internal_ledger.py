@@ -2,12 +2,14 @@ from django.core.management.base import BaseCommand
 
 from backend.credit.ledger_sync import sync_internal_ledger_entry_to_credit
 from backend.parties.models import InternalLedgerEntry
+from backend.platform_admin.management import TenantCommandMixin
 
 
-class Command(BaseCommand):
+class Command(TenantCommandMixin, BaseCommand):
     help = 'Backfill Shop Boys (InternalLedgerEntry) rows into CreditLedgerEntry without double-counting.'
 
     def add_arguments(self, parser):
+        super().add_arguments(parser)
         parser.add_argument('--customer-id', type=int, default=None, help='Only sync for a specific Party Customer ID')
         parser.add_argument('--dry-run', action='store_true', help='Show count without modifying DB')
 

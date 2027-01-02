@@ -28,6 +28,7 @@ from backend.pos.models import InvoiceItem, Invoice
 from backend.core.utils import create_audit_log
 from .validators import run_comprehensive_data_check
 from .utils import generate_unique_sku
+from backend.core.cache_utils import make_cache_key
 
 
 def is_likely_sku(search_term):
@@ -975,7 +976,7 @@ def product_generate_label(request):
 
 def _filter_product_barcodes_queryset(product, purchase_id=None, purchase_item_id=None):
     """Scope barcodes for label print/generate/status (prefer purchase_item_id)."""
-    qs = product.barcodes.all()
+    qs = Barcode.objects.filter(product=product)
     if purchase_item_id is not None:
         try:
             return qs.filter(purchase_item_id=int(purchase_item_id))
@@ -1895,7 +1896,12 @@ def barcode_by_barcode(request, barcode=None):
         
         # Check cache first (5 minute TTL for barcode lookups) — skip when no_cache=true (e.g. invoice creation)
         # Include mode in cache key. POS scan uses lightweight payload, others use full payload.
-        cache_key = f'barcode_lookup:v3:{barcode_clean}:bo:{1 if barcode_only else 0}:ps:{1 if pos_scan else 0}'
+        cache_key = make_cache_key(
+            'barcode_lookup:v3',
+            barcode_clean,
+            barcode_only=barcode_only,
+            pos_scan=pos_scan,
+        )
         if not no_cache:
             cached_response = cache.get(cache_key)
             if cached_response:

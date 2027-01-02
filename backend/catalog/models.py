@@ -1,10 +1,22 @@
 from django.db import models
+import os
+import uuid
 from decimal import Decimal
 
 from django.utils import timezone
 
-from backend.core.models import SoftDeleteModel, SoftDeleteQuerySet, SoftDeleteManager
+from backend.core.models import (
+    SoftDeleteQuerySet,
+    SoftDeleteManager,
+    TenantModel,
+    TenantSoftDeleteModel,
+)
 from backend.core.storage import ProductImageStorage
+
+
+def product_image_upload(instance, filename):
+    ext = os.path.splitext(filename or '')[1].lower()
+    return f'tenants/{instance.tenant_id}/products/{uuid.uuid4().hex}{ext or ".jpg"}'
 
 
 class ProductQuerySet(SoftDeleteQuerySet):
@@ -15,10 +27,15 @@ class ProductQuerySet(SoftDeleteQuerySet):
 
 class ProductManager(SoftDeleteManager):
     def get_queryset(self):
-        return ProductQuerySet(self.model, using=self._db).filter(deleted_at__isnull=True)
+        queryset = ProductQuerySet(self.model, using=self._db).filter(
+            deleted_at__isnull=True,
+        )
+        from backend.core.models import _scope_tenant_queryset
+
+        return _scope_tenant_queryset(queryset, self.model)
 
 
-class Category(models.Model):
+class Category(TenantModel):
     """Product categories"""
     name = models.CharField(max_length=200, db_index=True)
     parent = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True, related_name='children')
@@ -40,9 +57,9 @@ class Category(models.Model):
         verbose_name_plural = 'categories'
 
 
-class Brand(models.Model):
+class Brand(TenantModel):
     """Product brands"""
-    name = models.CharField(max_length=200, unique=True)
+    name = models.CharField(max_length=200)
     description = models.TextField(blank=True)
     waba_groups = models.ManyToManyField(
         'waba.WABAGroup',
@@ -58,9 +75,15 @@ class Brand(models.Model):
 
     class Meta:
         db_table = 'brands'
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant', 'name'),
+                name='uniq_brand_tenant_name',
+            ),
+        ]
 
 
-class TaxRate(models.Model):
+class TaxRate(TenantModel):
     """Tax rates"""
     name = models.CharField(max_length=100)
     rate = models.DecimalField(max_digits=5, decimal_places=2)  # e.g., 18.00 for 18%
@@ -75,7 +98,7 @@ class TaxRate(models.Model):
         db_table = 'tax_rates'
 
 
-class Product(SoftDeleteModel):
+class Product(TenantSoftDeleteModel):
     """Product master"""
     objects = ProductManager()
 
@@ -86,7 +109,7 @@ class Product(SoftDeleteModel):
     ]
 
     name = models.CharField(max_length=200, db_index=True)
-    sku = models.CharField(max_length=100, unique=True, blank=True, null=True, db_index=True)
+    sku = models.CharField(max_length=100, blank=True, null=True, db_index=True)
     product_type = models.CharField(max_length=20, choices=PRODUCT_TYPE_CHOICES, default='simple')
     category = models.ForeignKey(Category, on_delete=models.SET_NULL, null=True, blank=True, related_name='products')
     brand = models.ForeignKey(Brand, on_delete=models.SET_NULL, null=True, blank=True, related_name='products')
@@ -96,7 +119,12 @@ class Product(SoftDeleteModel):
     track_inventory = models.BooleanField(default=True)
     track_batches = models.BooleanField(default=False)
     low_stock_threshold = models.IntegerField(default=0)
-    image = models.ImageField(storage=ProductImageStorage(), upload_to='mt-images/', blank=True, null=True)
+    image = models.ImageField(
+        storage=ProductImageStorage(),
+        upload_to=product_image_upload,
+        blank=True,
+        null=True,
+    )
     is_active = models.BooleanField(default=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -118,13 +146,20 @@ class Product(SoftDeleteModel):
             models.Index(fields=['category', 'is_active'], name='idx_product_category_active'),
             models.Index(fields=['brand', 'is_active'], name='idx_product_brand_active'),
         ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant', 'sku'),
+                condition=models.Q(sku__isnull=False),
+                name='uniq_product_tenant_sku',
+            ),
+        ]
 
 
-class ProductVariant(models.Model):
+class ProductVariant(TenantModel):
     """Product variants (size, color, etc.)"""
     product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name='variants')
     name = models.CharField(max_length=200)  # e.g., "Red - Large"
-    sku = models.CharField(max_length=100, unique=True)
+    sku = models.CharField(max_length=100)
     attributes = models.JSONField(default=dict)  # e.g., {"color": "red", "size": "L"}
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -136,9 +171,15 @@ class ProductVariant(models.Model):
 
     class Meta:
         db_table = 'product_variants'
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant', 'sku'),
+                name='uniq_variant_tenant_sku',
+            ),
+        ]
 
 
-class Barcode(SoftDeleteModel):
+class Barcode(TenantSoftDeleteModel):
     """Barcodes for products/variants - linked to purchases"""
     TAG_CHOICES = [
         ('new', 'NEW (Fresh)'),
@@ -163,9 +204,14 @@ class Barcode(SoftDeleteModel):
         null=True,
         blank=True,
     )
-    barcode = models.CharField(max_length=100, unique=True, db_index=True)
-    short_code = models.CharField(max_length=50, unique=True, db_index=True, null=True, blank=True, 
-                                  help_text='Short barcode identifier without date (e.g., FRAM-0001)')
+    barcode = models.CharField(max_length=100, db_index=True)
+    short_code = models.CharField(
+        max_length=50,
+        db_index=True,
+        null=True,
+        blank=True,
+        help_text='Short barcode identifier without date (e.g., FRAM-0001)',
+    )
     is_primary = models.BooleanField(default=False)
     tag = models.CharField(max_length=20, choices=TAG_CHOICES, default='new', db_index=True)
     # Link to purchase - tracks which purchase this barcode came from
@@ -217,14 +263,20 @@ class Barcode(SoftDeleteModel):
         """Override save to ensure short_code uniqueness before saving"""
         if self.short_code:
             # Check if short_code already exists for another barcode
-            if Barcode.all_objects.filter(short_code=self.short_code).exclude(pk=self.pk).exists():
+            if Barcode.all_objects.filter(
+                tenant_id=self.tenant_id,
+                short_code=self.short_code,
+            ).exclude(pk=self.pk).exists():
                 # Generate a unique short_code if collision detected
                 if not self.pk:  # Only for new barcodes
                     # If this is a new barcode and short_code collides, generate a new one
                     base_short_code = self.short_code
                     counter = 1
                     max_attempts = 1000
-                    while Barcode.all_objects.filter(short_code=self.short_code).exists():
+                    while Barcode.all_objects.filter(
+                        tenant_id=self.tenant_id,
+                        short_code=self.short_code,
+                    ).exists():
                         counter += 1
                         if counter > max_attempts:
                             # Fallback: use UUID suffix
@@ -241,7 +293,21 @@ class Barcode(SoftDeleteModel):
 
     class Meta:
         db_table = 'barcodes'
-        unique_together = [['product', 'variant', 'barcode']]
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant', 'barcode'),
+                name='uniq_barcode_tenant_value',
+            ),
+            models.UniqueConstraint(
+                fields=('tenant', 'short_code'),
+                condition=models.Q(short_code__isnull=False),
+                name='uniq_barcode_tenant_short_code',
+            ),
+            models.UniqueConstraint(
+                fields=('tenant', 'product', 'variant', 'barcode'),
+                name='uniq_barcode_tenant_product_variant',
+            ),
+        ]
         indexes = [
             models.Index(fields=['product', 'tag'], name='idx_barcode_product_tag'),
             models.Index(fields=['tag', 'product'], name='idx_barcode_tag_product'),
@@ -249,7 +315,7 @@ class Barcode(SoftDeleteModel):
         ]
 
 
-class ProductComponent(models.Model):
+class ProductComponent(TenantModel):
     """Components for composite/bundle products"""
     product = models.ForeignKey(
         Product,
@@ -270,10 +336,15 @@ class ProductComponent(models.Model):
 
     class Meta:
         db_table = 'product_components'
-        unique_together = [['product', 'component_product']]
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant', 'product', 'component_product'),
+                name='uniq_component_tenant_products',
+            ),
+        ]
 
 
-class BarcodeLabel(models.Model):
+class BarcodeLabel(TenantModel):
     """Cached barcode label images"""
     barcode = models.OneToOneField(Barcode, on_delete=models.CASCADE, related_name='label')
     label_image = models.TextField()  # Base64 encoded image
@@ -284,7 +355,7 @@ class BarcodeLabel(models.Model):
         db_table = 'barcode_labels'
 
 
-class DefectiveProductMoveOut(models.Model):
+class DefectiveProductMoveOut(TenantModel):
     """Track defective product move-out transactions"""
     REASON_CHOICES = [
         ('damaged', 'Damaged'),
@@ -295,7 +366,7 @@ class DefectiveProductMoveOut(models.Model):
         ('other', 'Other'),
     ]
 
-    move_out_number = models.CharField(max_length=100, unique=True)
+    move_out_number = models.CharField(max_length=100)
     store = models.ForeignKey('locations.Store', on_delete=models.CASCADE, related_name='defective_move_outs')
     invoice = models.ForeignKey('pos.Invoice', on_delete=models.CASCADE, null=True, blank=True, related_name='defective_move_outs')
     reason = models.CharField(max_length=50, choices=REASON_CHOICES, default='defective')
@@ -314,9 +385,15 @@ class DefectiveProductMoveOut(models.Model):
     class Meta:
         db_table = 'defective_product_move_outs'
         ordering = ['-created_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant', 'move_out_number'),
+                name='uniq_move_out_tenant_number',
+            ),
+        ]
 
 
-class DefectiveProductItem(models.Model):
+class DefectiveProductItem(TenantModel):
     """Individual items in a defective product move-out"""
     move_out = models.ForeignKey(DefectiveProductMoveOut, on_delete=models.CASCADE, related_name='items')
     product = models.ForeignKey(
@@ -337,4 +414,9 @@ class DefectiveProductItem(models.Model):
 
     class Meta:
         db_table = 'defective_product_items'
-        unique_together = [['move_out', 'barcode']]  # Each barcode can only be in one move-out
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant', 'move_out', 'barcode'),
+                name='uniq_move_out_tenant_barcode',
+            ),
+        ]

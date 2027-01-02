@@ -17,6 +17,7 @@ from django.core.cache import cache
 from backend.inventory.models import Stock
 from backend.inventory.serializers import StockSerializer
 import logging
+from backend.core.cache_utils import make_cache_key
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +43,14 @@ def optimized_stock_list(request):
     limit = int(request.query_params.get('limit', 20))  # Smaller default for stock (10K+ records)
     
     # Build cache key
-    cache_key = f"stock_list:{product_id}:{store_id}:{warehouse_id}:{page}:{limit}"
+    cache_key = make_cache_key(
+        "stock_list",
+        product_id,
+        store_id,
+        warehouse_id,
+        page,
+        limit,
+    )
     try:
         cached_data = cache.get(cache_key)
         
@@ -121,7 +129,7 @@ def optimized_stock_low(request):
     2. select_related for related objects
     3. Caching with 5-minute TTL
     """
-    cache_key = "stock_low"
+    cache_key = make_cache_key("stock_low")
     try:
         cached_data = cache.get(cache_key)
         
@@ -163,7 +171,7 @@ def optimized_stock_out_of_stock(request):
     2. select_related for related objects
     3. Caching with 5-minute TTL
     """
-    cache_key = "stock_out_of_stock"
+    cache_key = make_cache_key("stock_out_of_stock")
     try:
         cached_data = cache.get(cache_key)
         

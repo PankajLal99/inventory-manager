@@ -34,17 +34,19 @@ from backend.pos.invoice_credit_service import (
     resolve_item_target_unit_price,
 )
 from backend.pos.models import Invoice
+from backend.platform_admin.management import TenantCommandMixin
 
 User = get_user_model()
 
 
-class Command(BaseCommand):
+class Command(TenantCommandMixin, BaseCommand):
     help = (
         'Find draft pending invoices with items but all sell prices still 0; '
         'set unit price = purchase cost + profit, mark barcodes sold, mark credit + ledger.'
     )
 
     def add_arguments(self, parser):
+        super().add_arguments(parser)
         parser.add_argument(
             '--profit',
             type=str,

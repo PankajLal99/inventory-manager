@@ -22,6 +22,7 @@ from backend.catalog.product_name_relevance import order_product_ids_by_name_rel
 from backend.catalog.serializers import _get_supplier_breakdown_for_product
 from backend.inventory.models import ProductStockSummary
 from backend.pos.models import CartItem
+from backend.core.cache_utils import make_cache_key
 
 logger = logging.getLogger(__name__)
 
@@ -153,9 +154,18 @@ def fast_stock_summary_list(request):
         maximum=100,
     )
 
-    cache_key = (
-        f"stock_fast:v1:{search}:{product_id}:{category_id}:{brand_id}:"
-        f"{status_param}:{warehouse_qty_gt_zero}:{summary_only}:{include_breakdown}:{page}:{limit}"
+    cache_key = make_cache_key(
+        "stock_fast:v1",
+        search,
+        product_id,
+        category_id,
+        brand_id,
+        status_param,
+        warehouse_qty_gt_zero,
+        summary_only,
+        include_breakdown,
+        page,
+        limit,
     )
     if not bypass_cache:
         try:

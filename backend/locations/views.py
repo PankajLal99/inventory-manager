@@ -6,6 +6,7 @@ from rest_framework.permissions import IsAuthenticated, IsAdminUser
 from django.shortcuts import get_object_or_404
 from django.db import IntegrityError
 from django.core.cache import cache
+from django.http import Http404
 from .models import Store, Warehouse
 from .serializers import StoreSerializer, WarehouseSerializer
 
@@ -183,7 +184,7 @@ def store_detail(request, pk):
             store.delete()
             logger.info(f"Store {pk} deleted successfully")
             return Response(status=status.HTTP_204_NO_CONTENT)
-    except Store.DoesNotExist:
+    except (Store.DoesNotExist, Http404):
         logger.warning(f"Store {pk} not found")
         return Response({'error': 'Store not found'}, status=status.HTTP_404_NOT_FOUND)
     except Exception as e:

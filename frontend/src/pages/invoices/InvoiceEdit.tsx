@@ -7,6 +7,7 @@ import { scaleForEmergencyMask } from '../../lib/emergencyMaskGuard';
 import ProductName from '../../components/ProductName';
 import { getPriceValidationError } from '../pos/priceValidation';
 import { parseBarcodesFromInput, looksLikeBarcode } from '../../lib/scanningQueue';
+import { workspaceStorageKey } from '../../lib/workspaceStorage';
 import Button from '../../components/ui/Button';
 import Card from '../../components/ui/Card';
 import Table, { TableRow, TableCell } from '../../components/ui/Table';
@@ -28,7 +29,9 @@ export default function InvoiceEdit() {
   // Initialize cartId from localStorage if not in state
   useEffect(() => {
     if (!cartId) {
-      const saved = localStorage.getItem(`invoice_edit_cart_${invoiceId}`);
+      const saved = localStorage.getItem(
+        workspaceStorageKey(`invoice_edit_cart_${invoiceId}`),
+      );
       if (saved) {
         setCartId(parseInt(saved));
       }
@@ -123,7 +126,10 @@ export default function InvoiceEdit() {
   // Sync cartId to localStorage to handle refreshes
   useEffect(() => {
     if (cartId) {
-      localStorage.setItem(`invoice_edit_cart_${invoiceId}`, cartId.toString());
+      localStorage.setItem(
+        workspaceStorageKey(`invoice_edit_cart_${invoiceId}`),
+        cartId.toString(),
+      );
     }
   }, [cartId, invoiceId]);
 
@@ -403,7 +409,9 @@ export default function InvoiceEdit() {
       queryClient.invalidateQueries({ queryKey: ['invoices'] });
       queryClient.invalidateQueries({ queryKey: ['pos/carts/overview'] });
       queryClient.invalidateQueries({ queryKey: ['pos/carts'] });
-      localStorage.removeItem(`invoice_edit_cart_${invoiceId}`);
+      localStorage.removeItem(
+        workspaceStorageKey(`invoice_edit_cart_${invoiceId}`),
+      );
       setCartId(undefined);
       navigate(`/invoices/${invoiceId}`);
       // Backend deletes the cart in updateFromCart; clearing local state and cache above ensures no stale cart remains.
@@ -419,7 +427,9 @@ export default function InvoiceEdit() {
         queryClient.invalidateQueries({ queryKey: ['pos/carts'] });
       }).catch(() => {});
       queryClient.removeQueries({ queryKey: ['edit-cart', cid] });
-      localStorage.removeItem(`invoice_edit_cart_${invoiceId}`);
+      localStorage.removeItem(
+        workspaceStorageKey(`invoice_edit_cart_${invoiceId}`),
+      );
     }
     setCartId(undefined);
     navigate(`/invoices/${invoiceId}`);

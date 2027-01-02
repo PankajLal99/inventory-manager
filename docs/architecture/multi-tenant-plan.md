@@ -1298,6 +1298,8 @@ The feature is not complete while any of these remain true:
 
 ## 11. Phase dependencies and review gates
 
+See the [execution runbook](multi-tenant-execution-plan.md) for agent ownership, ticket dependencies, automated build checks, and manual release gates.
+
 ```mermaid
 flowchart TD
     P0["Phase 0: Synchronized baseline + DB"] --> P1["Phase 1: Golden Report Contract"]

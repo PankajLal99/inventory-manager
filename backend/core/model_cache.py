@@ -33,16 +33,24 @@ PRODUCT_CACHE_TTL = 300  # 5 minutes
 PRODUCT_LIST_CACHE_TTL = 180  # 3 minutes
 
 
+def _tenant_key(tenant_id=None):
+    if tenant_id is None:
+        from backend.platform_admin.context import get_current_tenant_id
+
+        tenant_id = get_current_tenant_id()
+    return f"tenant:{tenant_id or 'unscoped'}:"
+
+
 # ==================== STORE CACHING ====================
 
-def get_store_cache_key(store_id: int) -> str:
+def get_store_cache_key(store_id: int, tenant_id=None) -> str:
     """Get cache key for store by ID"""
-    return f"{STORE_KEY_PREFIX}{store_id}"
+    return f"{_tenant_key(tenant_id)}{STORE_KEY_PREFIX}{store_id}"
 
 
-def get_store_list_cache_key(user_groups_key: str = 'all') -> str:
+def get_store_list_cache_key(user_groups_key: str = 'all', tenant_id=None) -> str:
     """Get cache key for store list (filtered by user groups)"""
-    return f"{STORE_LIST_KEY_PREFIX}{user_groups_key}"
+    return f"{_tenant_key(tenant_id)}{STORE_LIST_KEY_PREFIX}{user_groups_key}"
 
 
 def cache_store_data(store_obj, ttl: int = None):
@@ -63,7 +71,7 @@ def cache_store_data(store_obj, ttl: int = None):
         'is_active': store_obj.is_active,
     }
     
-    store_key = get_store_cache_key(store_obj.id)
+    store_key = get_store_cache_key(store_obj.id, store_obj.tenant_id)
     cache.set(store_key, cached_data, ttl)
     logger.debug(f"Cached store data: {store_obj.name} (ID: {store_obj.id})")
 
@@ -83,7 +91,7 @@ def invalidate_store_cache(store_obj):
         return
     
     # Invalidate by ID
-    store_key = get_store_cache_key(store_obj.id)
+    store_key = get_store_cache_key(store_obj.id, store_obj.tenant_id)
     cache.delete(store_key)
     
     # Invalidate all store lists (they might include this store)
@@ -93,19 +101,22 @@ def invalidate_store_cache(store_obj):
 
 # ==================== CUSTOMER CACHING ====================
 
-def get_customer_cache_key(customer_id: int) -> str:
+def get_customer_cache_key(customer_id: int, tenant_id=None) -> str:
     """Get cache key for customer by ID"""
-    return f"{CUSTOMER_KEY_PREFIX}{customer_id}"
+    return f"{_tenant_key(tenant_id)}{CUSTOMER_KEY_PREFIX}{customer_id}"
 
 
-def get_customer_phone_cache_key(phone: str) -> str:
+def get_customer_phone_cache_key(phone: str, tenant_id=None) -> str:
     """Get cache key for customer by phone"""
-    return f"{CUSTOMER_PHONE_KEY_PREFIX}{phone}"
+    return f"{_tenant_key(tenant_id)}{CUSTOMER_PHONE_KEY_PREFIX}{phone}"
 
 
-def get_customer_list_cache_key(search_query: str = '', customer_group: str = '') -> str:
+def get_customer_list_cache_key(search_query: str = '', customer_group: str = '', tenant_id=None) -> str:
     """Get cache key for customer list"""
-    return f"{CUSTOMER_LIST_KEY_PREFIX}{search_query or 'all'}:{customer_group or 'any'}"
+    return (
+        f"{_tenant_key(tenant_id)}{CUSTOMER_LIST_KEY_PREFIX}"
+        f"{search_query or 'all'}:{customer_group or 'any'}"
+    )
 
 
 def cache_customer_data(customer_obj, ttl: int = None):
@@ -128,12 +139,15 @@ def cache_customer_data(customer_obj, ttl: int = None):
     }
     
     # Cache by ID
-    customer_key = get_customer_cache_key(customer_obj.id)
+    customer_key = get_customer_cache_key(customer_obj.id, customer_obj.tenant_id)
     cache.set(customer_key, cached_data, ttl)
     
     # Cache by phone if available
     if customer_obj.phone:
-        phone_key = get_customer_phone_cache_key(customer_obj.phone)
+        phone_key = get_customer_phone_cache_key(
+            customer_obj.phone,
+            customer_obj.tenant_id,
+        )
         cache.set(phone_key, cached_data, ttl)
     
     logger.debug(f"Cached customer data: {customer_obj.name} (ID: {customer_obj.id})")
@@ -168,12 +182,12 @@ def invalidate_customer_cache(customer_obj):
     old_phone = getattr(customer_obj, '_old_phone', None) or customer_obj.phone
     
     # Invalidate by ID
-    customer_key = get_customer_cache_key(customer_obj.id)
+    customer_key = get_customer_cache_key(customer_obj.id, customer_obj.tenant_id)
     cache.delete(customer_key)
     
     # Invalidate by phone
     if old_phone:
-        phone_key = get_customer_phone_cache_key(old_phone)
+        phone_key = get_customer_phone_cache_key(old_phone, customer_obj.tenant_id)
         cache.delete(phone_key)
     
     # Invalidate customer lists
@@ -184,7 +198,7 @@ def invalidate_customer_cache(customer_obj):
         from django_redis import get_redis_connection
         con = get_redis_connection("default")
         # Redis key will have the prefix from settings
-        pattern = f"*{CUSTOMER_LIST_KEY_PREFIX}*"
+        pattern = f"*{_tenant_key(customer_obj.tenant_id)}{CUSTOMER_LIST_KEY_PREFIX}*"
         keys = con.keys(pattern)
         if keys:
             con.delete(*keys)
@@ -201,19 +215,19 @@ def invalidate_customer_cache(customer_obj):
 
 # ==================== PRODUCT CACHING ====================
 
-def get_product_cache_key(product_id: int) -> str:
+def get_product_cache_key(product_id: int, tenant_id=None) -> str:
     """Get cache key for product by ID"""
-    return f"{PRODUCT_KEY_PREFIX}{product_id}"
+    return f"{_tenant_key(tenant_id)}{PRODUCT_KEY_PREFIX}{product_id}"
 
 
-def get_product_sku_cache_key(sku: str) -> str:
+def get_product_sku_cache_key(sku: str, tenant_id=None) -> str:
     """Get cache key for product by SKU"""
-    return f"{PRODUCT_SKU_KEY_PREFIX}{sku}"
+    return f"{_tenant_key(tenant_id)}{PRODUCT_SKU_KEY_PREFIX}{sku}"
 
 
-def get_product_list_cache_key(cache_key_suffix: str = '') -> str:
+def get_product_list_cache_key(cache_key_suffix: str = '', tenant_id=None) -> str:
     """Get cache key for product list"""
-    return f"{PRODUCT_LIST_KEY_PREFIX}{cache_key_suffix or 'default'}"
+    return f"{_tenant_key(tenant_id)}{PRODUCT_LIST_KEY_PREFIX}{cache_key_suffix or 'default'}"
 
 
 def cache_product_data(product_obj, ttl: int = None):
@@ -247,12 +261,12 @@ def cache_product_data(product_obj, ttl: int = None):
         cached_data['brand_name'] = product_obj.brand.name
     
     # Cache by ID
-    product_key = get_product_cache_key(product_obj.id)
+    product_key = get_product_cache_key(product_obj.id, product_obj.tenant_id)
     cache.set(product_key, cached_data, ttl)
     
     # Cache by SKU if available
     if product_obj.sku:
-        sku_key = get_product_sku_cache_key(product_obj.sku)
+        sku_key = get_product_sku_cache_key(product_obj.sku, product_obj.tenant_id)
         cache.set(sku_key, cached_data, ttl)
     
     logger.debug(f"Cached product data: {product_obj.name} (ID: {product_obj.id})")
@@ -287,12 +301,12 @@ def invalidate_product_cache(product_obj):
     old_sku = getattr(product_obj, '_old_sku', None) or product_obj.sku
     
     # Invalidate by ID
-    product_key = get_product_cache_key(product_obj.id)
+    product_key = get_product_cache_key(product_obj.id, product_obj.tenant_id)
     cache.delete(product_key)
     
     # Invalidate by SKU
     if old_sku:
-        sku_key = get_product_sku_cache_key(old_sku)
+        sku_key = get_product_sku_cache_key(old_sku, product_obj.tenant_id)
         cache.delete(sku_key)
     
     # Invalidate product lists

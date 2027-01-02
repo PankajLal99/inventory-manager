@@ -21,10 +21,11 @@ BASE_DIR = Path(__file__).resolve().parent.parent.parent
 LOGS_DIR = BASE_DIR / 'logs'
 LOGS_DIR.mkdir(parents=True, exist_ok=True)
 
-# Load environment variables from .env file in project root
-# This will look for .env file in the project root directory
-env_path = BASE_DIR / '.env'
-load_dotenv(dotenv_path=env_path)
+# Load environment variables from .env file in project root.
+# Isolated validation supplies its own environment and deliberately skips local secrets.
+if os.getenv('INVENTORY_MANAGER_SKIP_DOTENV', 'false').lower() != 'true':
+    env_path = BASE_DIR / '.env'
+    load_dotenv(dotenv_path=env_path)
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
@@ -65,6 +66,7 @@ INSTALLED_APPS = [
     'django_filters',
     'corsheaders',
     'backend.core',
+    'backend.platform_admin',
     'backend.locations',
     'backend.catalog',
     'backend.inventory',
@@ -84,6 +86,7 @@ MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.gzip.GZipMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
+    'backend.platform_admin.middleware.TenantContextMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
@@ -225,6 +228,16 @@ REST_FRAMEWORK = {
 MCP_SERVICE_USERNAME = os.environ.get('MCP_SERVICE_USERNAME', '').strip()
 MCP_SERVICE_KEY_SHA256 = os.environ.get('MCP_SERVICE_KEY_SHA256', '').strip().lower()
 MCP_SERVICE_ADMIN_ACCESS = os.environ.get('MCP_SERVICE_ADMIN_ACCESS', '').strip().lower() == 'true'
+MCP_SERVICE_TENANT_SLUG = os.environ.get(
+    'MCP_SERVICE_TENANT_SLUG',
+    'manish-traders',
+).strip()
+TENANT_BIND_LEGACY_SINGLE = (
+    os.environ.get('TENANT_BIND_LEGACY_SINGLE', 'false').strip().lower() == 'true'
+)
+TENANT_FAIL_CLOSED = (
+    os.environ.get('TENANT_FAIL_CLOSED', 'true').strip().lower() == 'true'
+)
 
 # JWT Settings
 from datetime import timedelta

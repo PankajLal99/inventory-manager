@@ -85,7 +85,9 @@ def _should_run_invalidation(name: str, cooldown_seconds: int = 5) -> bool:
     A single user action can trigger multiple model saves (e.g. Barcode + CartItem),
     which would otherwise run the same invalidation repeatedly.
     """
-    lock_key = f"cache_invalidation_lock:{name}"
+    from backend.core.cache_utils import tenant_cache_pattern
+
+    lock_key = tenant_cache_pattern(f"cache_invalidation_lock:{name}")
     try:
         # cache.add returns True only when key does not already exist.
         return cache.add(lock_key, 1, timeout=cooldown_seconds)
@@ -96,11 +98,18 @@ def _should_run_invalidation(name: str, cooldown_seconds: int = 5) -> bool:
 
 def invalidate_products_cache_manual():
     """Manually invalidate products cache"""
+    from backend.core.cache_utils import bump_products_list_cache_version
+
+    # Versioning works with LocMem/DatabaseCache as well as Redis. Pattern
+    # deletion below is only an eager cleanup when Redis is available.
+    bump_products_list_cache_version()
     try:
         if not _should_run_invalidation("products_list"):
             logger.debug("Skipped duplicate products cache invalidation (debounced)")
             return
-        invalidate_cache_pattern("products_list")
+        from backend.core.cache_utils import tenant_cache_pattern
+
+        invalidate_cache_pattern(tenant_cache_pattern("products_list"))
         logger.info("Invalidated products cache (Manual/Signal)")
         try:
             from backend.reports.stock_alerts import invalidate_stock_alerts_cache
@@ -116,7 +125,9 @@ def invalidate_purchases_cache_manual():
         if not _should_run_invalidation("purchases_list"):
             logger.debug("Skipped duplicate purchases cache invalidation (debounced)")
             return
-        invalidate_cache_pattern("purchases_list")
+        from backend.core.cache_utils import tenant_cache_pattern
+
+        invalidate_cache_pattern(tenant_cache_pattern("purchases_list"))
         logger.info("Invalidated purchases cache (Manual/Signal)")
     except Exception as e:
         logger.warning(f"Error invalidating purchases cache: {e}")
@@ -125,7 +136,9 @@ def invalidate_stock_cache_manual():
     """Manually invalidate stock cache"""
     try:
         if _should_run_invalidation("stock_calc"):
-            invalidate_cache_pattern("stock_calc")
+            from backend.core.cache_utils import tenant_cache_pattern
+
+            invalidate_cache_pattern(tenant_cache_pattern("stock_calc"))
             logger.info("Invalidated stock cache (Manual/Signal)")
         else:
             logger.debug("Skipped duplicate stock cache invalidation (debounced)")
@@ -144,7 +157,9 @@ def invalidate_dashboard_cache_manual():
         if not _should_run_invalidation("dashboard_kpis"):
             logger.debug("Skipped duplicate dashboard cache invalidation (debounced)")
             return
-        invalidate_cache_pattern("dashboard_kpis")
+        from backend.core.cache_utils import tenant_cache_pattern
+
+        invalidate_cache_pattern(tenant_cache_pattern("dashboard_kpis"))
         logger.info("Invalidated dashboard cache (Manual/Signal)")
     except Exception as e:
         logger.warning(f"Error invalidating dashboard cache: {e}")
@@ -189,10 +204,23 @@ def invalidate_purchases_cache(sender, instance, **kwargs):
     if model_name in ['Purchase', 'PurchaseItem']:
         try:
             from backend.purchasing.models import Purchase, PurchaseItem
+            from django.db import transaction
             if isinstance(instance, (Purchase, PurchaseItem)):
                 invalidate_purchases_cache_manual()
+                transaction.on_commit(invalidate_products_cache_manual)
         except Exception as e:
             logger.warning(f"Error in invalidate_purchases_cache signal: {e}")
+
+
+@receiver([post_save, post_delete])
+def invalidate_defective_product_cache(sender, instance, **kwargs):
+    """Invalidate product lists when defective move-out membership changes."""
+    if is_suspended():
+        return
+
+    if sender.__name__ in ['DefectiveProductMoveOut', 'DefectiveProductItem']:
+        from django.db import transaction
+        transaction.on_commit(invalidate_products_cache_manual)
 
 
 # Stock cache invalidation

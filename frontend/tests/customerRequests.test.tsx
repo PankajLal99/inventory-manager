@@ -31,7 +31,11 @@ it('requests customers once with repair groups excluded while groups load', asyn
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
   render(<QueryClientProvider client={client}><MemoryRouter><Customers /></MemoryRouter></QueryClientProvider>);
-  await waitFor(() => expect(customersApi.list).toHaveBeenCalledWith({ search: '', exclude_group_name: 'REPAIR' }));
+  await waitFor(() => expect(customersApi.list).toHaveBeenCalledWith({
+    search: '',
+    exclude_group_name: 'REPAIR',
+    limit: 'all',
+  }));
   await act(async () => resolveGroups(response({ results: [{ id: 1, name: 'REPAIR' }] })));
   await waitFor(() => expect(customersApi.groups.list).toHaveBeenCalledTimes(1));
   expect(customersApi.list).toHaveBeenCalledTimes(1);
@@ -47,12 +51,12 @@ it('sends status and group filters to the customer endpoint', async () => {
   await screen.findByDisplayValue('All Status');
   fireEvent.change(screen.getByDisplayValue('All Status'), { target: { value: 'false' } });
   await waitFor(() => expect(customersApi.list).toHaveBeenLastCalledWith({
-    search: '', exclude_group_name: 'REPAIR', is_active: 'false',
+    search: '', exclude_group_name: 'REPAIR', limit: 'all', is_active: 'false',
   }));
   const groupSelect = await screen.findByDisplayValue('All Groups');
   fireEvent.change(groupSelect, { target: { value: '2' } });
   await waitFor(() => expect(customersApi.list).toHaveBeenLastCalledWith({
-    search: '', exclude_group_name: 'REPAIR', is_active: 'false', customer_group: '2',
+    search: '', exclude_group_name: 'REPAIR', limit: 'all', is_active: 'false', customer_group: '2',
   }));
 });
 

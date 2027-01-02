@@ -1,7 +1,8 @@
 /**
  * Cart Storage Utility
- * Manages multiple carts in localStorage, keyed by username
+ * Manages multiple carts in localStorage, keyed by username and workspace
  */
+import { workspaceStorageKey } from './workspaceStorage';
 
 export interface CartTab {
   id: number;
@@ -29,7 +30,7 @@ const STORAGE_KEY_PREFIX = 'pos_carts_';
  * Get storage key for a username
  */
 function getStorageKey(username: string): string {
-  return `${STORAGE_KEY_PREFIX}${username}`;
+  return workspaceStorageKey(`${STORAGE_KEY_PREFIX}${username}`);
 }
 
 /**
@@ -194,7 +195,7 @@ export function clearUserCarts(username: string): void {
 const TRADE_IN_STORAGE_KEY_PREFIX = 'pos_trade_ins_';
 
 function getTradeInStorageKey(username: string): string {
-  return `${TRADE_IN_STORAGE_KEY_PREFIX}${username}`;
+  return workspaceStorageKey(`${TRADE_IN_STORAGE_KEY_PREFIX}${username}`);
 }
 
 /** Per-cart trade-in / exchange lines (POS). Keys are cart ids as strings. */

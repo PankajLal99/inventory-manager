@@ -9,6 +9,7 @@ from django.db.models.signals import post_save, post_delete, pre_save
 from django.dispatch import receiver
 from .models import Barcode
 import logging
+from backend.core.cache_utils import tenant_cache_pattern
 
 logger = logging.getLogger(__name__)
 
@@ -27,24 +28,32 @@ LOOKUP_CACHE_TTL = 300  # 5 minutes
 STATUS_CACHE_TTL = 120  # 2 minutes
 
 
-def get_barcode_cache_key(barcode_value: str) -> str:
+def get_barcode_cache_key(barcode_value: str, tenant_id=None) -> str:
     """Get cache key for barcode lookup"""
-    return f"{BARCODE_KEY_PREFIX}{barcode_value}"
+    return tenant_cache_pattern(f"{BARCODE_KEY_PREFIX}{barcode_value}") if tenant_id is None else (
+        f"tenant:{tenant_id}:{BARCODE_KEY_PREFIX}{barcode_value}"
+    )
 
 
-def get_short_code_cache_key(short_code_value: str) -> str:
+def get_short_code_cache_key(short_code_value: str, tenant_id=None) -> str:
     """Get cache key for short_code lookup"""
-    return f"{SHORT_CODE_KEY_PREFIX}{short_code_value}"
+    return tenant_cache_pattern(f"{SHORT_CODE_KEY_PREFIX}{short_code_value}") if tenant_id is None else (
+        f"tenant:{tenant_id}:{SHORT_CODE_KEY_PREFIX}{short_code_value}"
+    )
 
 
-def get_barcode_lookup_cache_key(barcode_value: str) -> str:
+def get_barcode_lookup_cache_key(barcode_value: str, tenant_id=None) -> str:
     """Get cache key for barcode lookup API response"""
-    return f"{BARCODE_LOOKUP_KEY_PREFIX}{barcode_value}"
+    return tenant_cache_pattern(f"{BARCODE_LOOKUP_KEY_PREFIX}{barcode_value}") if tenant_id is None else (
+        f"tenant:{tenant_id}:{BARCODE_LOOKUP_KEY_PREFIX}{barcode_value}"
+    )
 
 
-def get_barcode_status_cache_key(barcode_id: int) -> str:
+def get_barcode_status_cache_key(barcode_id: int, tenant_id=None) -> str:
     """Get cache key for barcode status"""
-    return f"{BARCODE_STATUS_KEY_PREFIX}{barcode_id}"
+    return tenant_cache_pattern(f"{BARCODE_STATUS_KEY_PREFIX}{barcode_id}") if tenant_id is None else (
+        f"tenant:{tenant_id}:{BARCODE_STATUS_KEY_PREFIX}{barcode_id}"
+    )
 
 
 def cache_barcode_data(barcode_obj: Barcode, ttl: int = None):
@@ -87,25 +96,36 @@ def cache_barcode_data(barcode_obj: Barcode, ttl: int = None):
         }
     
     # Cache by barcode value
-    barcode_key = get_barcode_cache_key(barcode_obj.barcode)
+    barcode_key = get_barcode_cache_key(barcode_obj.barcode, barcode_obj.tenant_id)
     cache.set(barcode_key, cached_data, ttl)
 
     # Also cache the space-stripped key so "DD-0002" hits a stored "DD -0002"
     from .barcode_resolution import clean_scanned_barcode
     compact_barcode = clean_scanned_barcode(barcode_obj.barcode)
     if compact_barcode and compact_barcode != barcode_obj.barcode:
-        cache.set(get_barcode_cache_key(compact_barcode), cached_data, ttl)
+        cache.set(
+            get_barcode_cache_key(compact_barcode, barcode_obj.tenant_id),
+            cached_data,
+            ttl,
+        )
     
     # Cache by short_code if it exists
     if barcode_obj.short_code:
-        short_code_key = get_short_code_cache_key(barcode_obj.short_code)
+        short_code_key = get_short_code_cache_key(
+            barcode_obj.short_code,
+            barcode_obj.tenant_id,
+        )
         cache.set(short_code_key, cached_data, ttl)
         compact_short = clean_scanned_barcode(barcode_obj.short_code)
         if compact_short and compact_short != barcode_obj.short_code:
-            cache.set(get_short_code_cache_key(compact_short), cached_data, ttl)
+            cache.set(
+                get_short_code_cache_key(compact_short, barcode_obj.tenant_id),
+                cached_data,
+                ttl,
+            )
     
     # Cache status separately for quick status checks
-    status_key = get_barcode_status_cache_key(barcode_obj.id)
+    status_key = get_barcode_status_cache_key(barcode_obj.id, barcode_obj.tenant_id)
     status_data = {
         'tag': barcode_obj.tag,
         'barcode': barcode_obj.barcode,
@@ -174,33 +194,49 @@ def invalidate_barcode_cache(barcode_obj: Barcode):
     old_short_code = getattr(barcode_obj, '_old_short_code', None) or barcode_obj.short_code
     
     # Invalidate by barcode
-    barcode_key = get_barcode_cache_key(old_barcode)
+    barcode_key = get_barcode_cache_key(old_barcode, barcode_obj.tenant_id)
     cache.delete(barcode_key)
 
     from .barcode_resolution import clean_scanned_barcode
     compact_barcode = clean_scanned_barcode(old_barcode)
     if compact_barcode and compact_barcode != old_barcode:
-        cache.delete(get_barcode_cache_key(compact_barcode))
+        cache.delete(
+            get_barcode_cache_key(compact_barcode, barcode_obj.tenant_id)
+        )
     
     # Invalidate by short_code
     if old_short_code:
-        short_code_key = get_short_code_cache_key(old_short_code)
+        short_code_key = get_short_code_cache_key(
+            old_short_code,
+            barcode_obj.tenant_id,
+        )
         cache.delete(short_code_key)
         compact_short = clean_scanned_barcode(old_short_code)
         if compact_short and compact_short != old_short_code:
-            cache.delete(get_short_code_cache_key(compact_short))
+            cache.delete(
+                get_short_code_cache_key(compact_short, barcode_obj.tenant_id)
+            )
     
     # Invalidate status cache
-    status_key = get_barcode_status_cache_key(barcode_obj.id)
+    status_key = get_barcode_status_cache_key(
+        barcode_obj.id,
+        barcode_obj.tenant_id,
+    )
     cache.delete(status_key)
     
     # Invalidate lookup cache (API response cache)
-    lookup_key = get_barcode_lookup_cache_key(old_barcode)
+    lookup_key = get_barcode_lookup_cache_key(
+        old_barcode,
+        barcode_obj.tenant_id,
+    )
     cache.delete(lookup_key)
     
     # Also invalidate by short_code lookup if it exists
     if old_short_code:
-        lookup_key_short = get_barcode_lookup_cache_key(old_short_code)
+        lookup_key_short = get_barcode_lookup_cache_key(
+            old_short_code,
+            barcode_obj.tenant_id,
+        )
         cache.delete(lookup_key_short)
     
     logger.debug(f"Invalidated cache for barcode: {old_barcode} (ID: {barcode_obj.id})")

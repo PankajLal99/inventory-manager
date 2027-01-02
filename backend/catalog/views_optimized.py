@@ -18,6 +18,7 @@ from backend.core.cache_utils import (
     get_cached_products_list,
     cache_products_list,
     make_cache_key,
+    get_products_list_cache_version,
     PRODUCTS_LIST_CACHE_TTL,
 )
 from backend.catalog.models import Product, Barcode, DefectiveProductItem
@@ -116,7 +117,11 @@ def _optimized_product_list_internal(request):
         logger.info(f"Products list cache MISS (user: {request.user.username})")
     except Exception as e:
         logger.warning(f"Cache unavailable, proceeding without cache: {e}")
-        cache_key = make_cache_key("products_list", **filters_dict)
+        cache_key = make_cache_key(
+            "products_list",
+            **filters_dict,
+            cache_version=get_products_list_cache_version(),
+        )
 
     # OPTIMIZATION 1: Base queryset without barcodes (faster for simple lists)
     queryset = Product.objects.select_related(

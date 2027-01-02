@@ -15,12 +15,14 @@ from django.utils import timezone
 
 from backend.pos.cart_discard import discard_cart_safely
 from backend.pos.models import Cart
+from backend.platform_admin.management import TenantCommandMixin
 
 
-class Command(BaseCommand):
+class Command(TenantCommandMixin, BaseCommand):
     help = 'List or safely discard stale active/held non-EDIT POS carts.'
 
     def add_arguments(self, parser):
+        super().add_arguments(parser)
         parser.add_argument(
             '--days',
             type=int,

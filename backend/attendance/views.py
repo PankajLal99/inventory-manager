@@ -12,6 +12,7 @@ from backend.attendance.services.attendance import persist_attlog
 from backend.attendance.services.devices import client_ip, resolve_device, touch_device
 from backend.attendance.services.parser import redact_operlog
 from backend.attendance.models import Device
+from backend.platform_admin.context import tenant_context
 
 logger = logging.getLogger('attendance.adms')
 
@@ -31,7 +32,7 @@ def cdata(request):
         device = resolve_device(sn, ip=ip) if sn else None
         # Handshake even for pending devices so they can be approved later.
         if sn and device is None:
-            pending = Device.objects.filter(serial_number=sn).first()
+            pending = Device.all_tenants.filter(serial_number=sn).first()
             if pending:
                 touch_device(pending, ip=ip)
         return adms_proto.plaintext(adms_proto.cdata_options(sn))
@@ -50,7 +51,8 @@ def cdata(request):
             # Plan: unknown/pending devices must not persist attendance.
             logger.warning('ADMS ATTLOG ignored for unaccepted device SN=%s', sn)
             return adms_proto.plaintext(adms_proto.ok_response())
-        created, duplicates, errors = persist_attlog(device, body, source_ip=ip)
+        with tenant_context(device.tenant):
+            created, duplicates, errors = persist_attlog(device, body, source_ip=ip)
         if errors and created == 0 and duplicates == 0:
             logger.warning(
                 'ADMS ATTLOG parse/persist errors SN=%s errors=%s',
@@ -89,7 +91,7 @@ def getrequest(request):
     ip = client_ip(request)
     device = None
     if sn:
-        device = Device.objects.filter(serial_number=sn).first()
+        device = Device.all_tenants.filter(serial_number=sn).first()
         if device:
             touch_device(device, ip=ip, info=info)
         else:
@@ -98,7 +100,8 @@ def getrequest(request):
     if device and device.is_accepted:
         from backend.attendance.services.commands import next_pending_command
 
-        cmd = next_pending_command(device)
+        with tenant_context(device.tenant):
+            cmd = next_pending_command(device)
         if cmd:
             logger.info(
                 'ADMS delivering command id=%s device=%s purpose=%s',
@@ -119,7 +122,7 @@ def devicecmd(request):
     body = request.body.decode('utf-8', errors='replace')
     device = None
     if sn:
-        device = Device.objects.filter(serial_number=sn).first()
+        device = Device.all_tenants.filter(serial_number=sn).first()
         if device:
             touch_device(device, ip=ip)
         else:
@@ -132,12 +135,13 @@ def devicecmd(request):
         )
 
         command_id, return_code = parse_devicecmd_body(body, request.GET)
-        acknowledge_command(
-            device,
-            command_id=command_id,
-            return_code=return_code,
-            raw_body=body,
-        )
+        with tenant_context(device.tenant):
+            acknowledge_command(
+                device,
+                command_id=command_id,
+                return_code=return_code,
+                raw_body=body,
+            )
 
     logger.info('ADMS /iclock/devicecmd SN=%s', sn or '(none)')
     return adms_proto.plaintext(adms_proto.ok_response())
@@ -147,12 +151,22 @@ def devicecmd(request):
 @require_http_methods(['GET'])
 def health(request):
     from django.db import connection
+    from django.db.migrations.executor import MigrationExecutor
     from django.http import JsonResponse
 
     db_ok = True
+    schema_ok = False
     try:
         connection.ensure_connection()
+        executor = MigrationExecutor(connection)
+        schema_ok = not bool(
+            executor.migration_plan(executor.loader.graph.leaf_nodes())
+        )
     except Exception:
         db_ok = False
-    status_code = 200 if db_ok else 503
-    return JsonResponse({'status': 'ok' if db_ok else 'degraded', 'database': db_ok}, status=status_code)
+    status_code = 200 if db_ok and schema_ok else 503
+    return JsonResponse({
+        'status': 'ok' if status_code == 200 else 'degraded',
+        'database': db_ok,
+        'schema': schema_ok,
+    }, status=status_code)

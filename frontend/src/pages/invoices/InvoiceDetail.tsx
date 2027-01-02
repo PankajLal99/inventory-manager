@@ -7,6 +7,7 @@ import { formatNumber, formatAmountINR, formatAppDate, getTodayDateString, toLoc
 import ProductName from '../../components/ProductName';
 import { formatProductNameHtml } from '../../lib/productNameColorRules';
 import { toast } from '../../lib/toast';
+import { workspaceStorageKey } from '../../lib/workspaceStorage';
 import { buildCreditInvoiceHtml } from '../credit/creditInvoiceHtml';
 import Badge from '../../components/ui/Badge';
 import Button from '../../components/ui/Button';
@@ -425,7 +426,9 @@ export default function InvoiceDetail() {
       let nextDate = (typeof inv?.replacement_date === 'string' && inv.replacement_date) ? inv.replacement_date : '';
 
       try {
-        const rawDraft = localStorage.getItem(`repl_checkout_draft_${inv.id}`);
+        const rawDraft = localStorage.getItem(
+          workspaceStorageKey(`repl_checkout_draft_${inv.id}`),
+        );
         if (rawDraft) {
           const draft = JSON.parse(rawDraft);
           if (draft && typeof draft === 'object') {
@@ -471,7 +474,7 @@ export default function InvoiceDetail() {
     if (replDraftHydratedForIdRef.current !== inv.id) return;
     try {
       localStorage.setItem(
-        `repl_checkout_draft_${inv.id}`,
+        workspaceStorageKey(`repl_checkout_draft_${inv.id}`),
         JSON.stringify({
           replLinePrices,
           replActualSoldPrices,
@@ -917,7 +920,9 @@ export default function InvoiceDetail() {
         // Do not treat post-success refetch/cache issues as finalize failure.
       }
       try {
-        localStorage.removeItem(`repl_checkout_draft_${invoiceId}`);
+        localStorage.removeItem(
+          workspaceStorageKey(`repl_checkout_draft_${invoiceId}`),
+        );
       } catch {
         // Ignore storage errors
       }

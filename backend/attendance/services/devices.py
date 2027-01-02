@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 
+from django.conf import settings
 from django.utils import timezone
 
 from backend.attendance.models import Device
@@ -71,8 +72,11 @@ def resolve_device(serial_number: str, *, ip: str | None = None, info: str | Non
     if not sn:
         return None
 
-    device = Device.objects.filter(serial_number=sn).first()
+    device = Device.all_tenants.filter(serial_number=sn).first()
     if device is None:
+        if getattr(settings, 'TENANT_FAIL_CLOSED', False):
+            logger.warning('ADMS unknown device rejected serial=%s', sn)
+            return None
         is_auto = auto_approve_enabled()
         device = Device.objects.create(
             serial_number=sn,

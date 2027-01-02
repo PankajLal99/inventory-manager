@@ -2,12 +2,12 @@ from django.db import models
 from decimal import Decimal
 from backend.catalog.models import Product, ProductVariant
 from backend.parties.models import CustomerGroup
-from backend.core.models import User
+from backend.core.models import User, TenantModel
 
 
-class PriceList(models.Model):
+class PriceList(TenantModel):
     """Price lists for different customer groups or channels"""
-    name = models.CharField(max_length=200, unique=True)
+    name = models.CharField(max_length=200)
     description = models.TextField(blank=True)
     customer_group = models.ForeignKey(CustomerGroup, on_delete=models.SET_NULL, null=True, blank=True, related_name='price_lists')
     is_active = models.BooleanField(default=True)
@@ -21,9 +21,15 @@ class PriceList(models.Model):
 
     class Meta:
         db_table = 'price_lists'
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant', 'name'),
+                name='uniq_price_list_tenant_name',
+            ),
+        ]
 
 
-class PriceListItem(models.Model):
+class PriceListItem(TenantModel):
     """Price list items"""
     price_list = models.ForeignKey(PriceList, on_delete=models.CASCADE, related_name='items')
     product = models.ForeignKey(
@@ -44,10 +50,15 @@ class PriceListItem(models.Model):
 
     class Meta:
         db_table = 'price_list_items'
-        unique_together = [['price_list', 'product', 'variant']]
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant', 'price_list', 'product', 'variant'),
+                name='uniq_price_item_tenant_variant',
+            ),
+        ]
 
 
-class BulkPriceUpdateLog(models.Model):
+class BulkPriceUpdateLog(TenantModel):
     """Log of bulk price updates"""
     UPDATE_TYPE_CHOICES = [
         ('increase_percent', 'Increase by %'),
@@ -68,7 +79,7 @@ class BulkPriceUpdateLog(models.Model):
         db_table = 'bulk_price_update_logs'
 
 
-class Promotion(models.Model):
+class Promotion(TenantModel):
     """Promotions and discounts"""
     PROMOTION_TYPE_CHOICES = [
         ('cart_total', 'Cart Total Discount'),

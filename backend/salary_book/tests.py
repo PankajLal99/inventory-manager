@@ -474,7 +474,7 @@ class EmployeeTests(SalaryBookMixin, APITestCase):
 
 class AttendanceGpsTests(SalaryBookMixin, APITestCase):
     def setUp(self):
-        self.user = self.make_user('owner', admin=True)
+        self.user = self.make_user('owner')
         self.client.force_authenticate(user=self.user)
         self.emp = self.make_employee()
         settings_obj = SalaryBookSettings.get_solo()
@@ -1414,19 +1414,40 @@ class MtshopAdvanceSyncTests(SalaryBookMixin, APITestCase):
         self.user = self.make_user('mtshop-owner', admin=True)
         self.client.force_authenticate(user=self.user)
         from backend.parties.models import Customer, CustomerGroup, InternalLedgerEntry
+        from backend.waba.models import CustomerWABAGroup, WABAConfig, WABAGroup
 
         self.Customer = Customer
         self.InternalLedgerEntry = InternalLedgerEntry
+        self.CustomerWABAGroup = CustomerWABAGroup
         self.mtshop_group = CustomerGroup.objects.create(name='MTSHOP', description='Shop boys')
-        self.customer = Customer.objects.create(
+        cfg = WABAConfig.get_manish_traders_config()
+        cfg.is_enabled = True
+        cfg.save(update_fields=['is_enabled'])
+        self.invoice_group = WABAGroup.objects.create(
+            name='MT Shop Test Invoice Group',
+            tag=WABAGroup.TAG_INVOICE,
+        )
+        self.customer = Customer(
             name='MT SHOP Ramesh Kumar',
             phone='9876543210',
             customer_group=self.mtshop_group,
         )
+        self.customer._skip_waba_sync = True
+        self.customer.save()
         self.emp = self.make_employee(
             name='Ramesh Kumar',
             mobile='9876543210',
             mtshop_customer=self.customer,
+        )
+        self._link_invoice_dispatch(self.customer)
+
+    def _link_invoice_dispatch(self, customer):
+        self.CustomerWABAGroup.objects.create(
+            customer=customer,
+            waba_group=self.invoice_group,
+            tag=self.invoice_group.tag,
+            notify_on_invoice=True,
+            is_active=True,
         )
 
     def test_debit_creates_active_advance(self):
@@ -1576,11 +1597,14 @@ class MtshopAdvanceSyncTests(SalaryBookMixin, APITestCase):
     def test_phone_match_without_explicit_link(self):
         from backend.parties.internal_ledger_utils import create_internal_ledger_entry_if_mtshop
 
-        other = self.Customer.objects.create(
+        other = self.Customer(
             name='MT SHOP Suresh',
             phone='9123456789',
             customer_group=self.mtshop_group,
         )
+        other._skip_waba_sync = True
+        other.save()
+        self._link_invoice_dispatch(other)
         emp2 = self.make_employee(name='Suresh', mobile='9123456789')
         create_internal_ledger_entry_if_mtshop(
             other, 'debit', Decimal('500.00'), 'Invoice INV-9 (CREDIT)', self.user,
@@ -1606,6 +1630,7 @@ class MtshopAdvanceSyncTests(SalaryBookMixin, APITestCase):
             employee_id='EMP-EMPTY-1',
             mtshop_customer=empty_customer,
         )
+        self._link_invoice_dispatch(empty_customer)
         create_internal_ledger_entry_if_mtshop(
             empty_customer,
             'debit',

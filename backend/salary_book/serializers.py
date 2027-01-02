@@ -382,6 +382,15 @@ class EmployeeSerializer(serializers.ModelSerializer):
                 {'overall_late_full_days': 'Full-day late count must be higher than the half-day count.'}
             )
         mtshop = attrs.get('mtshop_customer', serializers.empty)
+        employee_id = attrs.get('employee_id', serializers.empty)
+        if employee_id is not serializers.empty and employee_id:
+            qs = Employee.objects.filter(employee_id=employee_id)
+            if self.instance:
+                qs = qs.exclude(pk=self.instance.pk)
+            if qs.exists():
+                raise serializers.ValidationError(
+                    {'employee_id': 'An employee with this ID already exists.'}
+                )
         if mtshop is not serializers.empty and mtshop is not None:
             qs = Employee.objects.filter(mtshop_customer=mtshop)
             if self.instance:

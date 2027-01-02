@@ -1,8 +1,9 @@
 from django.db import models
 from django.utils import timezone
+from backend.core.models import TenantModel
 
 
-class Device(models.Model):
+class Device(TenantModel):
     STATUS_PENDING = 'PENDING'
     STATUS_ACTIVE = 'ACTIVE'
     STATUS_INACTIVE = 'INACTIVE'
@@ -41,7 +42,7 @@ class Device(models.Model):
         return self.is_active and self.status == self.STATUS_ACTIVE
 
 
-class DeviceUserMapping(models.Model):
+class DeviceUserMapping(TenantModel):
     device = models.ForeignKey(
         Device, on_delete=models.CASCADE, related_name='user_mappings'
     )
@@ -62,7 +63,7 @@ class DeviceUserMapping(models.Model):
         verbose_name_plural = 'Device user mappings'
         constraints = [
             models.UniqueConstraint(
-                fields=['device', 'device_user_id'],
+                fields=['tenant', 'device', 'device_user_id'],
                 name='uniq_attendance_device_user',
             ),
         ]
@@ -75,7 +76,7 @@ class DeviceUserMapping(models.Model):
         return f'{self.device.serial_number}:{self.device_user_id} → {self.employee_id}'
 
 
-class AttendanceEvent(models.Model):
+class AttendanceEvent(TenantModel):
     device = models.ForeignKey(
         Device, on_delete=models.PROTECT, related_name='attendance_events'
     )
@@ -87,7 +88,7 @@ class AttendanceEvent(models.Model):
     raw_payload = models.TextField()
     source_ip = models.GenericIPAddressField(null=True, blank=True)
     received_at = models.DateTimeField(default=timezone.now)
-    event_hash = models.CharField(max_length=64, unique=True)
+    event_hash = models.CharField(max_length=64)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -100,12 +101,18 @@ class AttendanceEvent(models.Model):
             models.Index(fields=['device_user_id', 'punch_datetime']),
             models.Index(fields=['event_hash']),
         ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant', 'event_hash'),
+                name='uniq_attendance_event_tenant_hash',
+            ),
+        ]
 
     def __str__(self):
         return f'{self.device.serial_number} user={self.device_user_id} @ {self.punch_datetime}'
 
 
-class DeviceCommand(models.Model):
+class DeviceCommand(TenantModel):
     """Queued ADMS commands delivered on GET /iclock/getrequest."""
 
     STATUS_PENDING = 'PENDING'

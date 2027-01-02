@@ -1,0 +1,123 @@
+name: inventory-manager
+
+x-backend-environment: &backend-environment
+  DJANGO_ENV: production
+  DEBUG: "false"
+  SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY}
+  DB_NAME: ${DB_NAME:-inventory_manager}
+  DB_USER: ${DB_USER:-inventory_manager}
+  DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+  DB_HOST: postgres
+  DB_PORT: "5432"
+  REDIS_URL: redis://redis:6379/0
+  TENANT_FAIL_CLOSED: "true"
+  TENANT_BIND_LEGACY_SINGLE: "false"
+  MCP_SERVICE_TENANT_SLUG: ${MCP_SERVICE_TENANT_SLUG:-manish-traders}
+  DISABLE_BARCODE_LABEL_GENERATION: ${DISABLE_BARCODE_LABEL_GENERATION:-true}
+
+x-backend: &backend
+  build:
+    context: .
+    dockerfile: Dockerfile.backend
+  environment: *backend-environment
+  volumes:
+    - inventory_media:/app/media
+  networks:
+    - private
+  restart: unless-stopped
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${DB_NAME:-inventory_manager}
+      POSTGRES_USER: ${DB_USER:-inventory_manager}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+    volumes:
+      - inventory_postgres:/var/lib/postgresql/data
+    networks:
+      - private
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U ${DB_USER:-inventory_manager} -d ${DB_NAME:-inventory_manager}
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+    volumes:
+      - inventory_redis:/data
+    networks:
+      - private
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  backend-blue:
+    <<: *backend
+    profiles: ["blue"]
+
+  backend-green:
+    <<: *backend
+    profiles: ["green"]
+
+  frontend-blue:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+      args:
+        VITE_API_URL: /api/v1
+    profiles: ["blue"]
+    networks:
+      - private
+    restart: unless-stopped
+
+  frontend-green:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+      args:
+        VITE_API_URL: /api/v1
+    profiles: ["green"]
+    networks:
+      - private
+    restart: unless-stopped
+
+  edge:
+    image: nginx:1.27-alpine
+    environment:
+      BACKEND_UPSTREAM: ${BACKEND_UPSTREAM:-backend-blue:8000}
+      FRONTEND_UPSTREAM: ${FRONTEND_UPSTREAM:-frontend-blue:80}
+    volumes:
+      - ./deploy/edge.conf.template:/etc/nginx/templates/default.conf.template:ro
+    ports:
+      - "${EDGE_PORT:-8080}:80"
+    networks:
+      - private
+    restart: unless-stopped
+
+  migrate:
+    <<: *backend
+    profiles: ["ops"]
+    command: ["python", "manage.py", "migrate", "--noinput"]
+
+volumes:
+  inventory_postgres:
+  inventory_redis:
+  inventory_media:
+
+networks:
+  private:
+    internal: false

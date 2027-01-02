@@ -6,6 +6,7 @@ from django.core.management.base import BaseCommand
 from backend.credit.models import CreditCustomer
 from backend.credit.views import CREDIT_ELIGIBLE_NAME_MARKER, _normalize_credit_match_phone
 from backend.parties.models import Customer
+from backend.platform_admin.management import TenantCommandMixin
 
 
 def _clean_name_for_match(value: str | None) -> str:
@@ -22,10 +23,11 @@ def _clean_name_for_match(value: str | None) -> str:
     return s
 
 
-class Command(BaseCommand):
+class Command(TenantCommandMixin, BaseCommand):
     help = 'Auto-link unlinked CreditCustomers to parties.Customer by phone, normalized name, or spelling similarity.'
 
     def add_arguments(self, parser):
+        super().add_arguments(parser)
         parser.add_argument(
             '--threshold',
             type=float,

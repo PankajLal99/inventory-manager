@@ -42,6 +42,19 @@ export interface User {
   emergency_mask_active?: boolean;
   emergency_mask_percent?: number;
   emergency_mask_visibility_days?: number;
+  workspace?: Workspace;
+  workspaces?: Workspace[];
+}
+
+export interface Workspace {
+  id: string;
+  name: string;
+  slug: string;
+  short_code: string;
+  timezone: string;
+  currency: string;
+  is_default: boolean;
+  is_tenant_admin: boolean;
 }
 
 const KEYS: Record<AuthScope, { access: string; refresh: string }> = {
@@ -87,14 +100,31 @@ function setSlot(scope: AuthScope, user: User | null) {
 }
 
 export const auth = {
-  register: async (data: any) => {
-    const response = await authApi.register(data);
+  acceptInvitation: async (data: {
+    token: string;
+    username: string;
+    email: string;
+    password: string;
+  }) => {
+    const response = await authApi.acceptInvitation(data);
+    const { access, refresh } = response.data;
+    if (access && refresh) {
+      invalidateUserLoad('main');
+      localStorage.setItem(KEYS.main.access, access);
+      localStorage.setItem(KEYS.main.refresh, refresh);
+      await auth.loadUser('main');
+    }
+    return response.data;
+  },
+
+  switchWorkspace: async (tenantId: string) => {
+    const response = await authApi.switchWorkspace(tenantId);
     const { access, refresh } = response.data;
     invalidateUserLoad('main');
     localStorage.setItem(KEYS.main.access, access);
     localStorage.setItem(KEYS.main.refresh, refresh);
-    await auth.loadUser('main');
-    return response.data;
+    const user = await auth.loadUser('main');
+    return { ...response.data, user };
   },
 
   /**

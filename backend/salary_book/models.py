@@ -11,27 +11,31 @@ from django.db import models
 from django.db.models import Q
 
 from backend.core.storage import SalaryBookImageStorage
-def _uuid_upload(folder, filename):
+from backend.core.models import TenantModel
+def _uuid_upload(instance, folder, filename):
     ext = os.path.splitext(filename or '')[1].lower() or '.jpg'
     if ext not in {'.jpg', '.jpeg', '.png', '.webp'}:
         ext = '.jpg'
-    return f'salary_book/{folder}/{uuid.uuid4().hex}{ext}'
+    return (
+        f'tenants/{instance.tenant_id}/salary-book/{folder}/'
+        f'{uuid.uuid4().hex}{ext}'
+    )
 
 
 def employee_photo_upload(instance, filename):
-    return _uuid_upload('profiles', filename)
+    return _uuid_upload(instance, 'profiles', filename)
 
 
 def attendance_photo_upload(instance, filename):
-    return _uuid_upload('attendance', filename)
+    return _uuid_upload(instance, 'attendance', filename)
 
 
 def checkout_photo_upload(instance, filename):
-    return _uuid_upload('attendance', filename)
+    return _uuid_upload(instance, 'attendance', filename)
 
 
 def shop_logo_upload(instance, filename):
-    return _uuid_upload('branding', filename)
+    return _uuid_upload(instance, 'branding', filename)
 
 
 mobile_validator = RegexValidator(
@@ -40,7 +44,7 @@ mobile_validator = RegexValidator(
 )
 
 
-class SalaryBookSettings(models.Model):
+class SalaryBookSettings(TenantModel):
     METHOD_CALENDAR = 'CALENDAR_DAYS'
     METHOD_FIXED = 'FIXED_WORKING_DAYS'
     METHOD_CHOICES = [
@@ -94,6 +98,12 @@ class SalaryBookSettings(models.Model):
 
     class Meta:
         db_table = 'salary_book_settings'
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant',),
+                name='uniq_salary_settings_tenant',
+            ),
+        ]
 
     def __str__(self):
         return 'Salary Book Settings'
@@ -154,7 +164,7 @@ class SalaryBookSettings(models.Model):
         return self.attendance_capture_mode == self.CAPTURE_MANUAL
 
 
-class Employee(models.Model):
+class Employee(TenantModel):
     STATUS_ACTIVE = 'ACTIVE'
     STATUS_INACTIVE = 'INACTIVE'
     STATUS_CHOICES = [
@@ -182,7 +192,7 @@ class Employee(models.Model):
         ('O-', 'O-'),
     ]
 
-    employee_id = models.CharField(max_length=50, unique=True)
+    employee_id = models.CharField(max_length=50)
     name = models.CharField(max_length=200)
     mobile = models.CharField(max_length=15, validators=[mobile_validator])
     alternate_contact = models.CharField(max_length=15, blank=True)
@@ -255,6 +265,12 @@ class Employee(models.Model):
             models.Index(fields=['name']),
             models.Index(fields=['mobile']),
         ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant', 'employee_id'),
+                name='uniq_employee_tenant_id',
+            ),
+        ]
 
     def __str__(self):
         return f'{self.name} ({self.employee_id})'
@@ -320,7 +336,7 @@ class Employee(models.Model):
         return f'EMP-{max_n + 1:03d}'
 
 
-class EmployeeAttendanceRule(models.Model):
+class EmployeeAttendanceRule(TenantModel):
     TYPE_CONSECUTIVE_LATE = 'CONSECUTIVE_LATE'
     TYPE_CHOICES = [
         (TYPE_CONSECUTIVE_LATE, 'Consecutive late days'),
@@ -362,7 +378,7 @@ class EmployeeAttendanceRule(models.Model):
             )
 
 
-class LeaveRecord(models.Model):
+class LeaveRecord(TenantModel):
     TYPE_PAID = 'PAID'
     TYPE_UNPAID = 'UNPAID'
     TYPE_CHOICES = [
@@ -417,7 +433,7 @@ class LeaveRecord(models.Model):
         super().save(*args, **kwargs)
 
 
-class Attendance(models.Model):
+class Attendance(TenantModel):
     STATUS_PRESENT = 'PRESENT'
     STATUS_ABSENT = 'ABSENT'
     STATUS_PAID_LEAVE = 'PAID_LEAVE'
@@ -512,7 +528,10 @@ class Attendance(models.Model):
         db_table = 'salary_book_attendance'
         ordering = ['-date', 'employee_id']
         constraints = [
-            models.UniqueConstraint(fields=['employee', 'date'], name='uniq_salary_book_att_emp_date'),
+            models.UniqueConstraint(
+                fields=('tenant', 'employee', 'date'),
+                name='uniq_salary_book_att_emp_date',
+            ),
         ]
         indexes = [
             models.Index(fields=['date']),
@@ -524,7 +543,7 @@ class Attendance(models.Model):
         return f'{self.employee} {self.date} {self.status}'
 
 
-class SalaryAdvance(models.Model):
+class SalaryAdvance(TenantModel):
     STATUS_ACTIVE = 'ACTIVE'
     STATUS_VOID = 'VOID'
     STATUS_PAID = 'PAID'
@@ -566,7 +585,7 @@ class SalaryAdvance(models.Model):
     )
     # When sourced from Shop Boys ledger debit; unique so we don't double-create.
     source_internal_entry_id = models.PositiveIntegerField(
-        null=True, blank=True, unique=True, db_index=True
+        null=True, blank=True, db_index=True
     )
     source_invoice_number = models.CharField(max_length=64, blank=True)
     created_by = models.ForeignKey(
@@ -593,12 +612,19 @@ class SalaryAdvance(models.Model):
             models.Index(fields=['status']),
             models.Index(fields=['source', 'status']),
         ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant', 'source_internal_entry_id'),
+                condition=models.Q(source_internal_entry_id__isnull=False),
+                name='uniq_salary_advance_tenant_source',
+            ),
+        ]
 
     def __str__(self):
         return f'{self.employee} {self.date} {self.amount}'
 
 
-class SalaryRecord(models.Model):
+class SalaryRecord(TenantModel):
     STATUS_DRAFT = 'DRAFT'
     STATUS_FINALIZED = 'FINALIZED'
     STATUS_CHOICES = [
@@ -657,7 +683,7 @@ class SalaryRecord(models.Model):
         ordering = ['-year', '-month', 'employee_id']
         constraints = [
             models.UniqueConstraint(
-                fields=['employee', 'year', 'month'],
+                fields=['tenant', 'employee', 'year', 'month'],
                 name='uniq_salary_book_record_emp_month',
             ),
             models.CheckConstraint(
@@ -675,7 +701,7 @@ class SalaryRecord(models.Model):
         return f'{self.employee} {self.month:02d}/{self.year} {self.net_salary}'
 
 
-class SalaryPayment(models.Model):
+class SalaryPayment(TenantModel):
     STATUS_ACTIVE = 'ACTIVE'
     STATUS_VOID = 'VOID'
     STATUS_CHOICES = [
@@ -736,9 +762,9 @@ class SalaryPayment(models.Model):
         return f'{self.employee} {self.amount} {self.payment_date}'
 
 
-class ShopHoliday(models.Model):
+class ShopHoliday(TenantModel):
     """Shop-wide paid holidays configured by the admin."""
-    date = models.DateField(unique=True, db_index=True)
+    date = models.DateField(db_index=True)
     name = models.CharField(max_length=120, blank=True, default='Shop Holiday')
     notes = models.TextField(blank=True)
     created_by = models.ForeignKey(
@@ -754,6 +780,12 @@ class ShopHoliday(models.Model):
     class Meta:
         db_table = 'salary_book_holidays'
         ordering = ['-date', '-id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant', 'date'),
+                name='uniq_salary_holiday_tenant_date',
+            ),
+        ]
 
     def __str__(self):
         return f'{self.date} - {self.name or "Shop Holiday"}'

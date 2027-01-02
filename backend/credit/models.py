@@ -4,12 +4,12 @@ from django.db import models
 from django.utils import timezone
 
 from backend.catalog.models import Product
-from backend.core.models import User
+from backend.core.models import User, TenantModel
 from backend.locations.models import Store
 from backend.parties.models import Customer, CustomerGroup
 
 
-class CreditCustomer(models.Model):
+class CreditCustomer(TenantModel):
     """Customers used only by the credit POS / ledger (may link to parties.Customer)."""
     name = models.CharField(max_length=200)
     phone = models.CharField(max_length=20, blank=True, null=True)
@@ -57,7 +57,7 @@ class CreditCustomer(models.Model):
         ]
 
 
-class CreditCollectionEvent(models.Model):
+class CreditCollectionEvent(TenantModel):
     """Audit trail for collection CRM: reasons, follow-up dates, auto-bumps."""
 
     EVENT_REASON = 'reason'
@@ -101,7 +101,7 @@ class CreditCollectionEvent(models.Model):
         ]
 
 
-class CreditProduct(models.Model):
+class CreditProduct(TenantModel):
     """Ad-hoc / temporary products created only in credit POS."""
     name = models.CharField(max_length=255)
     sku = models.CharField(max_length=100, blank=True, null=True)
@@ -121,14 +121,14 @@ class CreditProduct(models.Model):
         ]
 
 
-class CreditCart(models.Model):
+class CreditCart(TenantModel):
     STATUS_CHOICES = [
         ('active', 'Active'),
         ('completed', 'Completed'),
         ('cancelled', 'Cancelled'),
     ]
 
-    cart_number = models.CharField(max_length=100, unique=True)
+    cart_number = models.CharField(max_length=100)
     store = models.ForeignKey(Store, on_delete=models.CASCADE, related_name='credit_carts')
     customer = models.ForeignKey(
         CreditCustomer,
@@ -149,9 +149,15 @@ class CreditCart(models.Model):
     class Meta:
         db_table = 'credit_carts'
         ordering = ['-created_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant', 'cart_number'),
+                name='uniq_credit_cart_tenant_number',
+            ),
+        ]
 
 
-class CreditCartItem(models.Model):
+class CreditCartItem(TenantModel):
     cart = models.ForeignKey(CreditCart, on_delete=models.CASCADE, related_name='items')
     product = models.ForeignKey(
         Product,
@@ -179,13 +185,13 @@ class CreditCartItem(models.Model):
         ordering = ['id']
 
 
-class CreditInvoice(models.Model):
+class CreditInvoice(TenantModel):
     STATUS_CHOICES = [
         ('open', 'Open'),
         ('void', 'Void'),
     ]
 
-    invoice_number = models.CharField(max_length=100, unique=True)
+    invoice_number = models.CharField(max_length=100)
     cart = models.ForeignKey(
         CreditCart,
         on_delete=models.SET_NULL,
@@ -227,9 +233,15 @@ class CreditInvoice(models.Model):
             models.Index(fields=['-created_at'], name='idx_cred_inv_created'),
             models.Index(fields=['status'], name='idx_cred_inv_status'),
         ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant', 'invoice_number'),
+                name='uniq_credit_invoice_tenant_number',
+            ),
+        ]
 
 
-class CreditInvoiceItem(models.Model):
+class CreditInvoiceItem(TenantModel):
     invoice = models.ForeignKey(CreditInvoice, on_delete=models.CASCADE, related_name='items')
     product = models.ForeignKey(
         Product,
@@ -266,14 +278,14 @@ class CreditInvoiceItem(models.Model):
         ordering = ['id']
 
 
-class CreditReturn(models.Model):
+class CreditReturn(TenantModel):
     """Credit POS return — reduces customer debt against prior credit invoice lines."""
     STATUS_CHOICES = [
         ('completed', 'Completed'),
         ('void', 'Void'),
     ]
 
-    return_number = models.CharField(max_length=100, unique=True)
+    return_number = models.CharField(max_length=100)
     store = models.ForeignKey(Store, on_delete=models.CASCADE, related_name='credit_returns')
     customer = models.ForeignKey(
         CreditCustomer,
@@ -293,9 +305,15 @@ class CreditReturn(models.Model):
     class Meta:
         db_table = 'credit_returns'
         ordering = ['-created_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant', 'return_number'),
+                name='uniq_credit_return_tenant_number',
+            ),
+        ]
 
 
-class CreditReturnItem(models.Model):
+class CreditReturnItem(TenantModel):
     credit_return = models.ForeignKey(CreditReturn, on_delete=models.CASCADE, related_name='items')
     invoice_item = models.ForeignKey(
         CreditInvoiceItem,
@@ -328,7 +346,7 @@ class CreditReturnItem(models.Model):
         ordering = ['id']
 
 
-class CreditPayment(models.Model):
+class CreditPayment(TenantModel):
     """
     Payments recorded against credit customers / ledger only.
     Unrelated to pos.Payment — cash / UPI / mixed receipts that reduce credit balance.
@@ -380,7 +398,7 @@ class CreditPayment(models.Model):
         ]
 
 
-class CreditLedgerEntry(models.Model):
+class CreditLedgerEntry(TenantModel):
     ENTRY_TYPE_CHOICES = [
         ('debit', 'Debit'),
         ('credit', 'Credit'),  # Void reversals, returns, and payments

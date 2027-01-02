@@ -183,7 +183,7 @@ def salary_book_login(request):
     user = serializer.user
     if not user_can_access_salary_book(user):
         return _err('You do not have access to Salary Book.', status.HTTP_403_FORBIDDEN)
-    return Response(issue_salary_book_tokens(user))
+    return Response(issue_salary_book_tokens(user, getattr(serializer, 'membership', None)))
 
 
 @api_view(['POST'])
@@ -201,7 +201,28 @@ def salary_book_refresh(request):
         return _err('Session expired. Please log in again.', status.HTTP_401_UNAUTHORIZED)
     if token.get('pwd') != password_fingerprint(user):
         return _err('Password changed. Please log in again.', status.HTTP_401_UNAUTHORIZED)
-    return Response(issue_salary_book_tokens(user))
+    memberships = list(user.tenant_memberships.select_related('tenant').filter(
+        is_active=True,
+        tenant__is_active=True,
+    ))
+    membership = None
+    if token.get('tenant_id'):
+        membership = next(
+            (item for item in memberships if str(item.tenant_id) == str(token.get('tenant_id'))),
+            None,
+        )
+        if membership is None:
+            return _err('Session expired. Please log in again.', status.HTTP_401_UNAUTHORIZED)
+        if (
+            token.get('membership_version') != membership.token_version
+            or token.get('tenant_version') != membership.tenant.config_version
+        ):
+            return _err('Session expired. Please log in again.', status.HTTP_401_UNAUTHORIZED)
+    elif len(memberships) == 1 and memberships[0].tenant.slug == 'manish-traders':
+        membership = memberships[0]
+    elif memberships:
+        return _err('Workspace selection is required.', status.HTTP_401_UNAUTHORIZED)
+    return Response(issue_salary_book_tokens(user, membership))
 
 
 def _user_profile(user):

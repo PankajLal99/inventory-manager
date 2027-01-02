@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { auth } from '../../lib/auth';
 import { UserPlus, Eye, EyeOff } from 'lucide-react';
 
@@ -16,7 +16,10 @@ export default function Register() {
   const [showPasswordConfirm, setShowPasswordConfirm] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [successMessage, setSuccessMessage] = useState('');
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const token = searchParams.get('token') || '';
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
@@ -25,6 +28,7 @@ export default function Register() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setSuccessMessage('');
 
     if (formData.password !== formData.password_confirm) {
       setError('Passwords do not match');
@@ -33,15 +37,17 @@ export default function Register() {
 
     setLoading(true);
     try {
-      await auth.register({
+      const result = await auth.acceptInvitation({
+        token,
         username: formData.username,
         email: formData.email,
         password: formData.password,
-        password_confirm: formData.password_confirm,
-        first_name: formData.first_name,
-        last_name: formData.last_name,
       });
-      navigate('/');
+      if (result.pending_activation) {
+        setSuccessMessage(result.detail || 'Invitation accepted. Workspace activation is pending.');
+      } else {
+        navigate('/');
+      }
     } catch (err: any) {
       setError(err.response?.data?.detail || err.response?.data?.message || 'Registration failed');
     } finally {
@@ -55,12 +61,24 @@ export default function Register() {
         <div className="text-center">
           <UserPlus className="mx-auto h-12 w-12 text-blue-600" />
           <h2 className="mt-6 text-3xl font-bold text-gray-900">Create Account</h2>
-          <p className="mt-2 text-sm text-gray-600">Sign up for Inventory Manager</p>
+          <p className="mt-2 text-sm text-gray-600">
+            Accept a workspace invitation
+          </p>
         </div>
         <form className="mt-8 space-y-6" onSubmit={handleSubmit}>
+          {!token && (
+            <div className="bg-amber-50 border border-amber-200 text-amber-800 px-4 py-3 rounded-lg">
+              An invitation link from a platform administrator is required.
+            </div>
+          )}
           {error && (
             <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg">
               {error}
+            </div>
+          )}
+          {successMessage && (
+            <div className="bg-emerald-50 border border-emerald-200 text-emerald-700 px-4 py-3 rounded-lg">
+              {successMessage}
             </div>
           )}
           <div className="space-y-4">
@@ -179,7 +197,7 @@ export default function Register() {
           </div>
           <button
             type="submit"
-            disabled={loading}
+            disabled={loading || !token}
             className="w-full flex justify-center py-2 px-4 border border-transparent rounded-lg shadow-sm text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50"
           >
             {loading ? 'Creating account...' : 'Sign up'}

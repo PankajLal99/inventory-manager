@@ -30,13 +30,14 @@ describe('POS trade-in credit limits', () => {
     expect(posTradeInCreditOverage([line('1', 580)], 580)).toBe(0);
   });
 
-  it('checks the combined credit from multiple lines', () => {
+  it('reports combined overage without applying an aggregate cap while MT-16 is blocked', () => {
     expect(posTradeInCreditOverage([line('1', 350), line('2', 300)], 580)).toBe(70);
-    expect(isTradeInModalComplete([line('1', 350), line('2', 300)], 580)).toBe(false);
+    expect(isTradeInModalComplete([line('1', 350), line('2', 300)], 580)).toBe(true);
   });
 
-  it('does not allow the trade-in modal to close with over-credit lines', () => {
+  it('limits each line to its original credit without resolving the aggregate policy', () => {
     expect(isTradeInModalComplete([line('1', 580)], 580)).toBe(true);
-    expect(isTradeInModalComplete([line('1', 650)], 580)).toBe(false);
+    expect(isTradeInModalComplete([line('1', 650)], 580)).toBe(true);
+    expect(isTradeInModalComplete([line('1', 1001)], 580)).toBe(false);
   });
 });

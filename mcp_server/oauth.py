@@ -169,7 +169,12 @@ def verify_oauth_bearer(token: str) -> bool:
     return decode_oauth_bearer(token) is not None
 
 
-async def _authenticate_inventory_user(username: str, password: str, api_url: str) -> dict[str, str]:
+async def _authenticate_inventory_user(
+    username: str,
+    password: str,
+    api_url: str,
+    workspace: str = "",
+) -> dict[str, str]:
     login_url = f"{api_url.rstrip('/')}/auth/login/"
     headers = {"Accept": "application/json", "Content-Type": "application/json"}
     loopback_https = os.environ.get("INVENTORY_LOOPBACK_FORWARDED_HTTPS", "true").strip().lower() == "true"
@@ -179,7 +184,11 @@ async def _authenticate_inventory_user(username: str, password: str, api_url: st
     async with httpx.AsyncClient(timeout=10.0) as client:
         resp = await client.post(
             login_url,
-            json={"username": username, "password": password},
+            json={
+                "username": username,
+                "password": password,
+                **({"workspace": workspace} if workspace else {}),
+            },
             headers=headers,
         )
     if resp.status_code != 200:
@@ -196,7 +205,12 @@ async def _authenticate_inventory_user(username: str, password: str, api_url: st
     refresh = data.get("refresh", "")
     if not access:
         raise ValueError("Login succeeded but no access token was returned.")
-    return {"access": access, "refresh": refresh}
+    workspace_data = data.get("workspace") or {}
+    return {
+        "access": access,
+        "refresh": refresh,
+        "tenant_id": str(workspace_data.get("id") or ""),
+    }
 
 
 def _env_int(name: str, default: int) -> int:
@@ -240,6 +254,7 @@ def _issue_tokens(
     django_access: str,
     django_refresh: str,
     api_url: str,
+    tenant_id: str = "",
 ) -> dict[str, Any]:
     now = int(time.time())
     access_ttl = _env_int("MCP_OAUTH_ACCESS_TTL_SECONDS", 3600 * 24 * 4)
@@ -253,6 +268,7 @@ def _issue_tokens(
         "django_access": django_access,
         "django_refresh": django_refresh,
         "api_url": api_url,
+        "tenant_id": tenant_id,
     }
     access_token = jwt.encode(
         {**shared_claims, "typ": "access", "iat": now, "exp": now + access_ttl},
@@ -337,6 +353,8 @@ def _render_login_page(
       <input id="username" name="username" type="text" placeholder="Inventory Manager username" required autofocus>
       <label for="password">Password</label>
       <input id="password" name="password" type="password" placeholder="Password" required>
+      <label for="workspace">Workspace slug (optional for the default workspace)</label>
+      <input id="workspace" name="workspace" type="text" placeholder="manish-traders">
       <button type="submit">Sign In &amp; Approve</button>
     </form>
   </div>
@@ -450,10 +468,16 @@ def oauth_routes() -> list[Route]:
         form = await request.form()
         username = str(form.get("username", "")).strip()
         password = str(form.get("password", ""))
+        workspace = str(form.get("workspace", "")).strip()
         api_url = get_api_base_url()
 
         try:
-            tokens = await _authenticate_inventory_user(username, password, api_url)
+            tokens = await _authenticate_inventory_user(
+                username,
+                password,
+                api_url,
+                workspace,
+            )
         except Exception as exc:
             return _render_login_page(
                 client_id=client_id,
@@ -480,6 +504,7 @@ def oauth_routes() -> list[Route]:
                 "django_access": tokens["access"],
                 "django_refresh": tokens["refresh"],
                 "api_url": api_url,
+                "tenant_id": str(tokens.get("tenant_id", "")),
                 "iat": now,
                 "exp": now + 300,
             },
@@ -546,6 +571,7 @@ def oauth_routes() -> list[Route]:
                     django_access=str(record.get("django_access", "")),
                     django_refresh=str(record.get("django_refresh", "")),
                     api_url=str(record.get("api_url", get_api_base_url())),
+                    tenant_id=str(record.get("tenant_id", "")),
                 )
             )
 
@@ -574,6 +600,7 @@ def oauth_routes() -> list[Route]:
                     django_access=django_access,
                     django_refresh=django_refresh,
                     api_url=api_url,
+                    tenant_id=str(payload.get("tenant_id", "")),
                 )
             )
 

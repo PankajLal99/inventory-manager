@@ -3,10 +3,10 @@ from decimal import Decimal
 from backend.catalog.models import Product, ProductVariant
 from backend.parties.models import Supplier
 from backend.locations.models import Store, Warehouse
-from backend.core.models import User, SoftDeleteModel
+from backend.core.models import User, TenantModel, TenantSoftDeleteModel
 
 
-class Purchase(SoftDeleteModel):
+class Purchase(TenantSoftDeleteModel):
     """Purchase/Bill from supplier"""
     STATUS_CHOICES = [
         ('draft', 'Draft'),
@@ -14,7 +14,7 @@ class Purchase(SoftDeleteModel):
         ('cancelled', 'Cancelled'),
     ]
     
-    purchase_number = models.CharField(max_length=100, unique=True, blank=True, null=True)
+    purchase_number = models.CharField(max_length=100, blank=True, null=True)
     supplier = models.ForeignKey(
         Supplier,
         on_delete=models.SET_NULL,
@@ -52,9 +52,16 @@ class Purchase(SoftDeleteModel):
             models.Index(fields=['supplier', 'status'], name='idx_purchase_supplier_status'),
             models.Index(fields=['-purchase_date', '-created_at'], name='idx_purchase_date_created'),
         ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant', 'purchase_number'),
+                condition=models.Q(purchase_number__isnull=False),
+                name='uniq_purchase_tenant_number',
+            ),
+        ]
 
 
-class PurchaseItem(models.Model):
+class PurchaseItem(TenantModel):
     """Purchase line items"""
     purchase = models.ForeignKey(Purchase, on_delete=models.CASCADE, related_name='items')
     product = models.ForeignKey(
@@ -93,7 +100,7 @@ class PurchaseItem(models.Model):
         ]
 
 
-class PurchaseStockMovement(models.Model):
+class PurchaseStockMovement(TenantModel):
     """Audit log for shop ↔ warehouse quantity changes on a purchase line."""
     DIRECTION_CHOICES = [
         ('warehouse_to_shop', 'Warehouse to shop'),

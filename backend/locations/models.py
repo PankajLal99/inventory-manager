@@ -1,7 +1,9 @@
 from django.db import models
 
+from backend.core.models import TenantModel
 
-class Store(models.Model):
+
+class Store(TenantModel):
     """Retail stores"""
     SHOP_TYPE_CHOICES = [
         ('retail', 'Retail Shop'),
@@ -12,7 +14,7 @@ class Store(models.Model):
     ]
     
     name = models.CharField(max_length=200)
-    code = models.CharField(max_length=50, unique=True)
+    code = models.CharField(max_length=50)
     shop_type = models.CharField(max_length=20, choices=SHOP_TYPE_CHOICES, default='retail')
     address = models.TextField(blank=True)
     phone = models.CharField(max_length=20, blank=True)
@@ -26,12 +28,18 @@ class Store(models.Model):
 
     class Meta:
         db_table = 'stores'
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant', 'code'),
+                name='uniq_store_tenant_code',
+            ),
+        ]
 
 
-class Warehouse(models.Model):
+class Warehouse(TenantModel):
     """Warehouses"""
     name = models.CharField(max_length=200)
-    code = models.CharField(max_length=50, unique=True)
+    code = models.CharField(max_length=50)
     address = models.TextField(blank=True)
     phone = models.CharField(max_length=20, blank=True)
     email = models.EmailField(blank=True)
@@ -44,3 +52,9 @@ class Warehouse(models.Model):
 
     class Meta:
         db_table = 'warehouses'
+        constraints = [
+            models.UniqueConstraint(
+                fields=('tenant', 'code'),
+                name='uniq_warehouse_tenant_code',
+            ),
+        ]

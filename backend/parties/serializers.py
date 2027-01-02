@@ -2,6 +2,7 @@ import re
 from rest_framework import serializers
 from decimal import Decimal
 from backend.pos.models import Payment
+from backend.platform_admin.serializer_fields import TenantPrimaryKeyRelatedField
 from .models import Customer, CustomerGroup, Supplier, LedgerEntry, PersonalCustomer, PersonalLedgerEntry, InternalCustomer, InternalLedgerEntry, PaymentReminder
 
 
@@ -216,7 +217,11 @@ class PaymentReminderSerializer(serializers.ModelSerializer):
     customer_name = serializers.CharField(source='customer.name', read_only=True)
     customer_group = serializers.IntegerField(source='customer.customer_group_id', read_only=True)
     customer_group_name = serializers.CharField(source='customer.customer_group.name', read_only=True, allow_null=True)
-    settled_payment = serializers.PrimaryKeyRelatedField(queryset=Payment.objects.all(), required=False, allow_null=True)
+    settled_payment = TenantPrimaryKeyRelatedField(
+        queryset=Payment.all_tenants.all(),
+        required=False,
+        allow_null=True,
+    )
     settled_payment_amount = serializers.CharField(source='settled_payment.amount', read_only=True)
     settled_payment_method = serializers.CharField(source='settled_payment.payment_method', read_only=True)
 

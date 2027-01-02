@@ -17,6 +17,7 @@ from django.db.models import Count, Exists, OuterRef
 
 from backend.catalog.models import Product, Barcode
 from backend.pos.models import InvoiceItem, CartItem
+from backend.core.cache_utils import make_cache_key, tenant_cache_pattern
 
 logger = logging.getLogger('backend.reports')
 
@@ -25,11 +26,11 @@ STOCK_ALERTS_LIST_TTL = 60
 
 
 def _counts_cache_key(store_id: Optional[str] = None) -> str:
-    return f'stock_alerts:v3:counts:{store_id or "all"}'
+    return make_cache_key('stock_alerts:v3:counts', store_id or 'all')
 
 
 def _list_cache_key(store_id: Optional[str] = None) -> str:
-    return f'stock_alerts:v3:list:{store_id or "all"}'
+    return make_cache_key('stock_alerts:v3:list', store_id or 'all')
 
 
 def invalidate_stock_alerts_cache() -> None:
@@ -37,7 +38,7 @@ def invalidate_stock_alerts_cache() -> None:
     try:
         from django_redis import get_redis_connection
         con = get_redis_connection('default')
-        keys = con.keys('*stock_alerts:v3:*')
+        keys = con.keys(f'*{tenant_cache_pattern("stock_alerts:v3")}*')
         if keys:
             con.delete(*keys)
             logger.debug('Invalidated %s stock alert cache keys', len(keys))

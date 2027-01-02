@@ -1,0 +1,41 @@
+resolver 127.0.0.11 valid=10s;
+
+server {
+    listen 80;
+    server_name _;
+
+    client_max_body_size 25m;
+
+    location /api/v1/ {
+        set $backend http://${BACKEND_UPSTREAM};
+        proxy_pass $backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 120s;
+    }
+
+    location /iclock/ {
+        set $backend http://${BACKEND_UPSTREAM};
+        proxy_pass $backend;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location /health/ {
+        set $backend http://${BACKEND_UPSTREAM};
+        proxy_pass $backend;
+    }
+
+    location / {
+        set $frontend http://${FRONTEND_UPSTREAM};
+        proxy_pass $frontend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}

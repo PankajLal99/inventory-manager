@@ -161,6 +161,34 @@ class MCPServiceAuthentication(BaseAuthentication):
         if user.is_staff or user.is_superuser:
             raise AuthenticationFailed('Service account is unavailable.')
 
+        from backend.platform_admin.context import set_current_tenant
+        from backend.platform_admin.models import TenantMembership
+
+        membership = TenantMembership.objects.select_related('tenant').filter(
+            user=user,
+            tenant__slug=settings.MCP_SERVICE_TENANT_SLUG,
+            is_active=True,
+            tenant__is_active=True,
+        ).first()
+        if membership is None and settings.TENANT_BIND_LEGACY_SINGLE:
+            from backend.platform_admin.models import Tenant
+
+            tenant = Tenant.objects.filter(
+                slug=settings.MCP_SERVICE_TENANT_SLUG,
+                is_active=True,
+            ).first()
+            if tenant:
+                membership, _ = TenantMembership.objects.get_or_create(
+                    user=user,
+                    tenant=tenant,
+                    defaults={'is_default': True},
+                )
+        if membership is None:
+            raise AuthenticationFailed('Service credential has no active tenant binding.')
+        set_current_tenant(membership.tenant)
+        request.tenant = membership.tenant
+        request.membership = membership
+
         match = request.resolver_match
         name = match.url_name if match else None
         if request.method not in _ALLOWED.get(name, set()):
