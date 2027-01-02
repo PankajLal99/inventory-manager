@@ -1,5 +1,10 @@
 # ReplacementPOS.tsx - Redevelopment Guide
 
+> Historical design notes. Use the [current API reference](REPLACEMENT_POS_CALLED_APIS.md)
+> for `deploy`: the active-cart and finalize routes are live, pending drafts may
+> be unpriced and restore stock before finalization, and the old single-store and
+> retailer-scoping assumptions below no longer describe the implementation.
+
 > **Backend note (verify on your checkout):** Replacement POS APIs are implemented in `backend/pos/views.py` and mounted at hyphenated paths **`pos/replacement-pos/...`** (not `pos/replacement/pos/...`). The frontend should call **`/pos/replacement-pos/lookup/`** and **`/pos/replacement-pos/create/`** relative to `VITE_API_URL` (`/api/v1` prefix comes from Django `backend/config/urls.py`).
 >
 > **HTTP reference (exact calls from the Replacement POS page):** see `Doc/REPLACEMENT_POS_CALLED_APIS.md`.

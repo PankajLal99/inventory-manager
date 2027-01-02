@@ -1,5 +1,14 @@
 # Current Access Control Implementation
 
+> Legacy role/UI snapshot. For the reviewed `deploy` baseline (`a13f081`), the
+> [sidebar](../frontend/src/components/layout/Layout.tsx) includes `CustomersAccess`
+> for the Customers link, but [`/auth/me/`](../backend/core/views.py) does not map
+> that group to `can_access_customers`. The [Customers route](../frontend/src/App.tsx)
+> uses the full-app guard; the [customer API](../backend/parties/views.py) requires
+> authentication, not the sidebar group. Menu visibility is not an API grant.
+> The [multi-tenant role migration](../docs/architecture/multi-tenant-plan.md#71-required-administration-operations)
+> must use current route and action checks, not this historical role list.
+
 ## Backend Implementation
 
 ### User Model (`backend/core/models.py`)

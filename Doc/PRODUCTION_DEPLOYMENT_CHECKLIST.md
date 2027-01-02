@@ -1,5 +1,9 @@
 # Production Deployment Checklist - Barcode Cache
 
+This is the existing barcode-cache checklist. The
+[EC2 Docker plan](../docs/architecture/multi-tenant-plan.md#123-stateful-data-and-connectivity)
+requires a successful Redis readiness probe before routing traffic.
+
 ## ✅ Pre-Deployment Checklist
 
 ### 1. Environment Variables
@@ -16,12 +20,14 @@
   ```
 - [ ] `django-redis` is in `requirements.txt` (already done ✅)
 
-### 3. Database Cache Table (Backup)
-- [ ] Run `createcachetable` as backup (in case Redis fails):
+### 3. Database Cache Table (Only If Selected)
+- [ ] If explicitly operating with `DatabaseCache`, create its table:
   ```bash
   python manage.py createcachetable
   ```
-  **Note:** This is only needed as a fallback. If Redis works, it won't be used.
+  [Settings](../backend/config/settings.py) select `DatabaseCache` when Redis
+  is not configured or `django-redis` is missing, not when a running Redis
+  connection fails. The Redis backend currently ignores connection errors.
 
 ### 4. Verify Cache on Production
 - [ ] Run test command after deployment:
@@ -32,6 +38,8 @@
   ```
   ✅ Using External Redis Cache (BEST PERFORMANCE)
   ```
+- [ ] Confirm an actual write/read/delete through the configured cache. The log
+  identifies the selected backend; it does not verify connectivity.
 
 ### 5. Code Already in Place ✅
 - [x] `barcode_cache.py` - Cache utility module
@@ -62,11 +70,11 @@ pip install -r requirements.txt
 REDIS_URL=redis://default:your_password@your_redis_host:port
 ```
 
-### Step 4: Create Cache Table (Backup)
+### Step 4: Create Cache Table (Only If Selected)
 ```bash
 python manage.py createcachetable
 ```
-**Why:** If Redis connection fails, system falls back to database cache automatically.
+Skip this for Redis. Creating the table does not enable runtime failover.
 
 ### Step 5: Run Migrations (if any)
 ```bash
@@ -103,7 +111,7 @@ Once deployed:
 ## 🔍 Troubleshooting
 
 ### If Redis Connection Fails:
-- System automatically falls back to database cache
+- Redis errors may surface as misses. The backend does not switch to the database cache.
 - Check Redis URL in `.env`
 - Verify Redis service is accessible from production server
 - Check firewall/network settings
@@ -124,4 +132,5 @@ After deployment:
 - ✅ Database load: Reduced by 80-90% for barcode queries
 - ✅ Server startup shows: "✅ Using External Redis Cache"
 
-**You're ready to deploy!** 🚀
+Treat these as estimates; check live latency, hit rate and PostgreSQL load
+against the baseline before promotion.

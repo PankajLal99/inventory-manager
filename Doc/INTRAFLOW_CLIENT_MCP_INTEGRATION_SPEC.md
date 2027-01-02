@@ -1,9 +1,13 @@
 # IntraFlow Client MCP & Integration Spec
 
-Status: **source inspection, not an implemented integration**. This document distinguishes
-existing HTTP contracts from proposed MCP/gateway contracts. There is no MCP server or
-WhatsApp identity/group mapping in the inspected project. Examples are illustrative,
-not captured production responses. Do not send live customer, employee, or financial
+Status: **proposed inbound customer/employee contract, not production evidence**.
+The `deploy` baseline (`a13f081`) has an [Inventory MCP server](../mcp_server/server.py),
+[service authentication](../backend/core/mcp_authentication.py) and
+[WABA customer-to-group links](../backend/waba/models.py). These do not establish
+verified chat user ownership or implement this spec's restricted tool policy.
+The [multi-tenant plan](../docs/architecture/multi-tenant-plan.md#394-separate-inbound-client-mcp-approval)
+keeps this bridge separate from outbound WABA. Examples are illustrative, not
+captured production responses. Do not send live customer, employee or financial
 data to an untrusted MCP host.
 
 Scope requested: fetch products, bills, invoices, ledgers, and an employee's own
@@ -41,10 +45,11 @@ other business writes.
   [Auth](../backend/salary_book/authentication.py),
   [views](../backend/salary_book/views.py),
   [permissions](../backend/salary_book/permissions.py).
-- No API-key or tenant/org header is defined in these API authentication settings.
-  User groups and `CustomerGroup` are **not** SaaS tenants or WhatsApp groups.
-  Tenant isolation must be supplied by the integration deployment. Do not treat
-  an arbitrary incoming header or MCP argument as trusted tenant identity.
+- Django also supports an optional `Authorization: MCP <service-key>`
+  configuration. Its route/method allowlist includes operations outside this bot's
+  scope, and the optional administrative mode is not suitable for the bot.
+  Neither the key nor user groups or `CustomerGroup` establishes tenant or
+  chat-user ownership. Do not trust an arbitrary header or MCP argument.
 - Normal API errors vary: `{"detail":"..."}`, `{"error":"..."}`, and DRF
   field-error objects all occur. Preserve HTTP status and surface failures.
   An empty result, permission denial, expired token, ambiguous identity, or upstream
@@ -56,7 +61,7 @@ other business writes.
 
 | Model / table | Identity and limitations |
 |---|---|
-| `parties.Customer` / `customers` | Integer `id`; unique `name`; nullable, blank, unique `phone` up to 20 characters; `is_active`; `customer_group`. [Model](../backend/parties/models.py) |
+| `parties.Customer` / `customers` | Integer `id`; indexed, non-unique `name`; nullable, blank, unique `phone` up to 20 characters; `is_active`; `customer_group`. [Model](../backend/parties/models.py) |
 | `credit.CreditCustomer` / `credit_customers` | Integer `id`; nullable `phone` up to 20, **not unique**; `is_active`; optional `linked_customer` FK to `customers`; `customer_group`. [Model](../backend/credit/models.py) |
 | `salary_book.Employee` / `salary_book_employees` | Integer `id`, unique string `employee_id`, `name`, `mobile` (not unique in the model), `status`; optional `mtshop_customer` relation. No user/WhatsApp account FK. [Model](../backend/salary_book/models.py) |
 | `attendance.DeviceUserMapping` | Biometric/device-user mapping, not a WhatsApp identity mapping. [Model](../backend/attendance/models.py) |
@@ -73,11 +78,12 @@ See [handler](../backend/credit/views.py) and
 `GET /api/v1/salary-book/employees/?q=...` is also a substring search, not an
 employee verifier, and exposes sensitive employee fields.
 
-No inspected model or route registers a WhatsApp `group_id`, relates it to a
-customer, or classifies it as `bill`/`mt`. The UI contains manual WhatsApp clipboard
-operations, not a group registry. `bill` and `mt` are not model enum values; their
-mapping to POS versus credit invoices requires an explicit business decision.
-**Do not infer it** from `CustomerGroup`, invoice type, or the MT SHOP UI label.
+[WABA group links](../backend/waba/models.py) record outbound group routing.
+They do not prove that an inbound sender is authorized for a customer or an
+employee. Use verified transport context and an explicit, revocable binding for
+that purpose. The proposed `bill` and `mt` authorization categories still need
+an explicit mapping; do not infer it from routing tags, `CustomerGroup`,
+invoice type or the MT SHOP UI label.
 
 ### Proposed minimum additions
 
@@ -214,7 +220,9 @@ bot scope**, even after confirmation:
 | `POST /credit/invoices/{id}/update/` | `{"items":[{"id":1,"catalog_product_id":2,"credit_product_id":null,"product_name":"...","quantity":1,"unit_price":"100.00"}],"notes":"...","created_at":"ISO datetime"}`; line `id` and product identifiers are conditional, `items` nonempty. Returns `CreditInvoice` plus `ledger_delta`; changes ledger/balance and requires extra edit permission. **Blocked.** [Handler](../backend/credit/views.py). |
 | `POST /credit/invoices/{id}/void/`, POS checkout/void/mark-credit/return/exchange, and ledger/payment mutations | State-changing, often financially consequential. **Blocked.** [Credit routes](../backend/credit/urls.py), [POS routes](../backend/pos/urls.py). |
 
-Neither POS nor credit routes provide a dedicated invoice PDF/image download API.
+POS and Credit document routes do not provide a dedicated PDF download API.
+The [WABA photo routes](../backend/waba/urls.py) render POS/Credit invoice images
+for delivery workflows; they are not owner-checked bot tools.
 Credit invoice PDF and image are generated in the browser with `html2canvas` and
 `jsPDF`; POS invoice image uses `html2canvas`/clipboard.
 [Credit UI](../frontend/src/pages/credit/CreditInvoiceDetail.tsx),
