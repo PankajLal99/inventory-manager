@@ -36,6 +36,8 @@ export default function RepairRegistration() {
     const [isModelDropdownOpen, setIsModelDropdownOpen] = useState(false);
     const [repairBookingAmount, setRepairBookingAmount] = useState('');
     const [showCreateCustomerModal, setShowCreateCustomerModal] = useState(false);
+    const [editingPhoneCustomer, setEditingPhoneCustomer] = useState<any>(null);
+    const [editingPhoneValue, setEditingPhoneValue] = useState('');
     const [newCustomerName, setNewCustomerName] = useState('');
     const [newCustomerPhone, setNewCustomerPhone] = useState('');
     const [selectedStoreId, setSelectedStoreId] = useState<number | null>(null);
@@ -538,19 +540,35 @@ export default function RepairRegistration() {
                                                         <div className="w-10 h-10 bg-gray-100 rounded-xl flex items-center justify-center group-hover:bg-blue-600 transition-colors">
                                                             <User className="h-5 w-5 text-gray-400 group-hover:text-white" />
                                                         </div>
-                                                        <div className="min-w-0">
+                                                        <div className="min-w-0 flex-1">
                                                             <div className="flex items-center gap-2 flex-wrap">
-                                                                <p className="font-black text-gray-900">
+                                                                <p className="font-black text-gray-900 truncate">
                                                                     {c.name}
-                                                                    <span className="ml-2 text-xs font-semibold text-gray-500 font-mono">
-                                                                        {c.phone ? `• ${c.phone}` : '• No mobile'}
-                                                                    </span>
                                                                 </p>
                                                                 {(c.customer_group_name || c.customer_group?.name) && (
-                                                                    <span className="px-1.5 py-0.5 bg-blue-100 text-blue-700 text-[10px] uppercase tracking-wider rounded font-bold">
+                                                                    <span className="px-1.5 py-0.5 bg-blue-100 text-blue-700 text-[10px] uppercase tracking-wider rounded font-bold shrink-0">
                                                                         {c.customer_group_name || c.customer_group?.name}
                                                                     </span>
                                                                 )}
+                                                            </div>
+                                                            <div className="flex items-center justify-between gap-2 mt-0.5">
+                                                                <p className={`text-xs font-mono ${c.phone ? 'font-bold text-gray-700' : 'font-semibold text-amber-700'}`}>
+                                                                    {c.phone ? `📞 ${c.phone}` : 'No mobile number'}
+                                                                </p>
+                                                                <span
+                                                                    role="button"
+                                                                    tabIndex={0}
+                                                                    onMouseDown={(e) => {
+                                                                        e.preventDefault();
+                                                                        e.stopPropagation();
+                                                                        setEditingPhoneCustomer(c);
+                                                                        setEditingPhoneValue(c.phone || '');
+                                                                    }}
+                                                                    onClick={(e) => e.stopPropagation()}
+                                                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-blue-200 bg-white hover:bg-blue-50 text-blue-700 text-[11px] font-bold shrink-0"
+                                                                >
+                                                                    {c.phone ? 'Edit' : '+ Add Mobile'}
+                                                                </span>
                                                             </div>
                                                         </div>
                                                     </div>
@@ -712,6 +730,73 @@ export default function RepairRegistration() {
             </div>
 
             <ToastContainer toasts={toasts} onRemove={removeToast} />
+
+            {/* Edit Customer Mobile Modal */}
+            <Modal
+                isOpen={Boolean(editingPhoneCustomer)}
+                onClose={() => {
+                    setEditingPhoneCustomer(null);
+                    setEditingPhoneValue('');
+                }}
+                title={editingPhoneCustomer ? `Mobile Number — ${editingPhoneCustomer.name}` : 'Edit Mobile Number'}
+                size="sm"
+            >
+                {editingPhoneCustomer && (
+                    <div className="space-y-4">
+                        <Input
+                            label="Mobile Number"
+                            type="tel"
+                            inputMode="tel"
+                            placeholder="Enter 10-digit mobile number"
+                            value={editingPhoneValue}
+                            onChange={(e) => setEditingPhoneValue(e.target.value)}
+                            error={editingPhoneValue.trim() ? (getMobileNumberError(editingPhoneValue) || undefined) : undefined}
+                            autoFocus
+                        />
+                        <div className="flex justify-end gap-2">
+                            <Button
+                                variant="outline"
+                                onClick={() => {
+                                    setEditingPhoneCustomer(null);
+                                    setEditingPhoneValue('');
+                                }}
+                            >
+                                Cancel
+                            </Button>
+                            <Button
+                                disabled={
+                                    editingPhoneValue.trim() !== '' && Boolean(getMobileNumberError(editingPhoneValue))
+                                }
+                                onClick={async () => {
+                                    try {
+                                        const res = await customersApi.update(editingPhoneCustomer.id, {
+                                            phone: editingPhoneValue.trim() ? normalizeMobileNumber(editingPhoneValue) : null,
+                                        });
+                                        const updated = res?.data;
+                                        if (updated && selectedCustomer?.id === updated.id) {
+                                            setSelectedCustomer((prev: any) => (prev ? { ...prev, phone: updated.phone } : prev));
+                                            if (updated.phone) setRepairContactNo(updated.phone);
+                                        }
+                                        setEditingPhoneCustomer(null);
+                                        setEditingPhoneValue('');
+                                        showToast('Customer mobile number updated', 'success');
+                                        queryClient.invalidateQueries({ queryKey: ['customers'] });
+                                    } catch (err: any) {
+                                        showToast(
+                                            err?.response?.data?.phone?.[0] ||
+                                            err?.response?.data?.error ||
+                                            'Failed to update mobile number',
+                                            'error'
+                                        );
+                                    }
+                                }}
+                            >
+                                Save Mobile
+                            </Button>
+                        </div>
+                    </div>
+                )}
+            </Modal>
 
             {/* Quick Customer Modal */}
             <Modal

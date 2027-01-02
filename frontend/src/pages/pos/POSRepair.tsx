@@ -61,6 +61,8 @@ export default function POS() {
   const [customerSearch, setCustomerSearch] = useState('');
   const [isSearchTyped, setIsSearchTyped] = useState(false);
   const [showCreateCustomerModal, setShowCreateCustomerModal] = useState(false);
+  const [editingPhoneCustomer, setEditingPhoneCustomer] = useState<any>(null);
+  const [editingPhoneValue, setEditingPhoneValue] = useState('');
   const [newCustomerName, setNewCustomerName] = useState('');
   const [newCustomerPhone, setNewCustomerPhone] = useState('');
   const [productSearchSelectedIndex, setProductSearchSelectedIndex] = useState(-1);
@@ -1485,6 +1487,29 @@ export default function POS() {
     },
   });
 
+  const updateCustomerPhoneMutation = useMutation({
+    mutationFn: ({ id, phone }: { id: number; phone: string }) =>
+      customersApi.update(id, { phone: phone ? normalizeMobileNumber(phone) : null }),
+    onSuccess: (res: any) => {
+      const updated = res?.data;
+      if (updated && selectedCustomer?.id === updated.id) {
+        setSelectedCustomer((prev: any) => (prev ? { ...prev, phone: updated.phone } : prev));
+      }
+      setEditingPhoneCustomer(null);
+      setEditingPhoneValue('');
+      showToast('Customer mobile number updated', 'success');
+      queryClient.invalidateQueries({ queryKey: ['customers'] });
+    },
+    onError: (error: any) => {
+      const errorMsg =
+        error?.response?.data?.phone?.[0] ||
+        error?.response?.data?.error ||
+        error?.response?.data?.detail ||
+        'Failed to update mobile number';
+      showToast(errorMsg, 'error');
+    },
+  });
+
   const checkoutSubmitLock = useSubmitLock();
 
   const checkoutMutation = useMutation({
@@ -2707,7 +2732,7 @@ export default function POS() {
                           {customers.map((customer: any, index: number) => {
                             const isSelected = index === customerSearchSelectedIndex;
                             return (
-                              <button
+                              <div
                                 key={customer.id}
                                 onClick={() => {
                                   setSelectedCustomer(customer);
@@ -2715,24 +2740,38 @@ export default function POS() {
                                   setCustomerSearchSelectedIndex(-1);
                                   updateCartMutation.mutate({ customer: customer.id });
                                 }}
-                                className={`w-full text-left px-4 py-2 border-b last:border-b-0 ${isSelected ? 'bg-blue-100' : 'hover:bg-blue-50'
+                                className={`w-full text-left px-4 py-2 border-b last:border-b-0 cursor-pointer ${isSelected ? 'bg-blue-100' : 'hover:bg-blue-50'
                                   }`}
                                 onMouseEnter={() => setCustomerSearchSelectedIndex(index)}
                               >
                                 <div className="flex items-center justify-between gap-2">
-                                  <div className="font-medium truncate">
-                                    {customer.name}
-                                    <span className="ml-2 text-xs font-normal text-gray-500 font-mono">
-                                      {customer.phone ? `• ${customer.phone}` : '• No mobile'}
-                                    </span>
-                                  </div>
+                                  <div className="font-medium text-gray-900 truncate">{customer.name}</div>
                                   {customer.customer_group_name && (
                                     <span className="px-1.5 py-0.5 bg-blue-100 text-blue-700 text-[10px] uppercase tracking-wider rounded font-bold shrink-0">
                                       {customer.customer_group_name}
                                     </span>
                                   )}
                                 </div>
-                              </button>
+                                <div className="flex items-center justify-between gap-2 mt-0.5">
+                                  <span className={`text-xs font-mono ${customer.phone ? 'text-gray-700 font-semibold' : 'text-amber-700'}`}>
+                                    {customer.phone ? `📞 ${customer.phone}` : 'No mobile number'}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onMouseDown={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      setEditingPhoneCustomer(customer);
+                                      setEditingPhoneValue(customer.phone || '');
+                                    }}
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-blue-200 bg-white hover:bg-blue-50 text-blue-700 text-[11px] font-semibold shrink-0"
+                                  >
+                                    <Edit className="h-3 w-3" />
+                                    {customer.phone ? 'Edit' : '+ Add Mobile'}
+                                  </button>
+                                </div>
+                              </div>
                             );
                           })}
                           {customerSearch.trim().length > 0 && (
@@ -4190,6 +4229,57 @@ export default function POS() {
       </div>
 
       <ToastContainer toasts={toasts} onRemove={removeToast} />
+
+      {/* Edit Customer Mobile Modal */}
+      <Modal
+        isOpen={Boolean(editingPhoneCustomer)}
+        onClose={() => {
+          setEditingPhoneCustomer(null);
+          setEditingPhoneValue('');
+        }}
+        title={editingPhoneCustomer ? `Mobile Number — ${editingPhoneCustomer.name}` : 'Edit Mobile Number'}
+        size="sm"
+      >
+        {editingPhoneCustomer && (
+          <div className="space-y-4">
+            <Input
+              label="Mobile Number"
+              type="tel"
+              inputMode="tel"
+              placeholder="Enter 10-digit mobile number"
+              value={editingPhoneValue}
+              onChange={(e) => setEditingPhoneValue(e.target.value)}
+              error={editingPhoneValue.trim() ? (getMobileNumberError(editingPhoneValue) || undefined) : undefined}
+              autoFocus
+            />
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setEditingPhoneCustomer(null);
+                  setEditingPhoneValue('');
+                }}
+              >
+                Cancel
+              </Button>
+              <Button
+                disabled={
+                  updateCustomerPhoneMutation.isPending ||
+                  (editingPhoneValue.trim() !== '' && Boolean(getMobileNumberError(editingPhoneValue)))
+                }
+                onClick={() =>
+                  updateCustomerPhoneMutation.mutate({
+                    id: editingPhoneCustomer.id,
+                    phone: editingPhoneValue.trim(),
+                  })
+                }
+              >
+                {updateCustomerPhoneMutation.isPending ? 'Saving...' : 'Save Mobile'}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       {/* Repair Modal */}
       <RepairModal
