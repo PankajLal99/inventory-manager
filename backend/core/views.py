@@ -854,7 +854,54 @@ def global_search(request):
                                 'items_count': c.items.count(),
                             }
                         else:
-                            entry['in_cart_info'] = None
+                            # Fallback: show most recent cart (any status) so stale in-cart tags never show blank
+                            last_ci = (
+                                PosCartItem.objects.filter(
+                                    scanned_barcodes__contains=[b.barcode],
+                                )
+                                .select_related('cart', 'cart__created_by', 'cart__customer', 'cart__store')
+                                .order_by('-cart__updated_at', '-id')
+                                .first()
+                            )
+                            if last_ci and last_ci.cart:
+                                c = last_ci.cart
+                                entry['in_cart_info'] = {
+                                    'type': 'pos',
+                                    'cart_number': c.cart_number,
+                                    'username': c.created_by.username if c.created_by else None,
+                                    'customer_name': c.customer.name if c.customer else None,
+                                    'store_name': c.store.name if c.store else None,
+                                    'status': c.status,
+                                    'locked': bool(getattr(c, 'locked', False)),
+                                    'created_at': c.created_at.isoformat() if c.created_at else None,
+                                    'last_active_at': c.updated_at.isoformat() if c.updated_at else None,
+                                    'items_count': c.items.count(),
+                                    'is_stale': True,
+                                }
+                            else:
+                                last_rci = (
+                                    ReplacementCartItem.objects.filter(barcode_id=b.id)
+                                    .select_related('cart', 'cart__created_by', 'cart__customer')
+                                    .order_by('-cart__updated_at', '-id')
+                                    .first()
+                                )
+                                if last_rci and last_rci.cart:
+                                    rc = last_rci.cart
+                                    entry['in_cart_info'] = {
+                                        'type': 'replacement',
+                                        'cart_number': rc.cart_number,
+                                        'username': rc.created_by.username if rc.created_by else None,
+                                        'customer_name': rc.customer.name if rc.customer else None,
+                                        'store_name': None,
+                                        'status': rc.status,
+                                        'locked': bool(getattr(rc, 'locked', False)),
+                                        'created_at': rc.created_at.isoformat() if rc.created_at else None,
+                                        'last_active_at': rc.updated_at.isoformat() if rc.updated_at else None,
+                                        'items_count': rc.items.count(),
+                                        'is_stale': True,
+                                    }
+                                else:
+                                    entry['in_cart_info'] = None
                 else:
                     entry['in_cart_info'] = None
     
