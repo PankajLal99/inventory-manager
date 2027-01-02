@@ -46,6 +46,7 @@ export default function WabaConfig() {
   const [creditLedgerUsersDraft, setCreditLedgerUsersDraft] = useState<string | null>(null);
   const [creditLedgerStartDateDraft, setCreditLedgerStartDateDraft] = useState<string | null>(null);
   const [routingTagsDraft, setRoutingTagsDraft] = useState<Record<string, string> | null>(null);
+  const [messageTemplatesDraft, setMessageTemplatesDraft] = useState<Record<string, string> | null>(null);
   const [triggerSearch, setTriggerSearch] = useState('');
   const [showTriggerTree, setShowTriggerTree] = useState(true);
   const [expandedModules, setExpandedModules] = useState<Record<string, boolean>>({
@@ -739,6 +740,145 @@ export default function WabaConfig() {
           </div>
         )}
       </Card>
+
+      {/* Customizable Attendance & Repair Message Templates */}
+      {(() => {
+        const DEFAULT_TEMPLATES: Record<string, { label: string; placeholders: string; defaultText: string }> = {
+          attendance_checkin: {
+            label: 'Attendance — Check-In',
+            placeholders: '{employee_name}, {employee_code}, {date}, {time}',
+            defaultText:
+              '✅ *Attendance Check-In — Manish Traders*\n👤 *{employee_name}* ({employee_code})\n📅 Date: {date}\n🕘 Checked In: *{time}*',
+          },
+          attendance_checkout: {
+            label: 'Attendance — Check-Out',
+            placeholders: '{employee_name}, {employee_code}, {date}, {time}, {worked_hours}',
+            defaultText:
+              '🏁 *Attendance Check-Out — Manish Traders*\n👤 *{employee_name}* ({employee_code})\n📅 Date: {date}\n🕒 Checked Out: *{time}*\n⏱️ Worked: {worked_hours} hrs',
+          },
+          repair_received: {
+            label: 'Repair — Received (Registration)',
+            placeholders: '{customer_name}, {model_name}, {barcode}, {invoice_number}, {description}, {booking_amount}, {delivery_date}',
+            defaultText:
+              'Hi *{customer_name}*,\nWe have received your *{model_name}* for repair at Manish Traders.\n🎫 Ticket: *{barcode}*\n🧾 Invoice: #{invoice_number}\n🔧 Issue / Details: {description}\n💰 Booking Amount: Rs. {booking_amount}\n📅 Expected Delivery: {delivery_date}\nWe will keep you updated as your repair progresses.',
+          },
+          repair_item_added: {
+            label: 'Repair — Product / Part Added',
+            placeholders: '{customer_name}, {model_name}, {barcode}, {status_label}, {added_items}, {total}',
+            defaultText:
+              'Hi *{customer_name}*,\nUpdate on your *{model_name}* repair (Ticket: *{barcode}*):\n🛠️ Status: *{status_label}*\n➕ Added: {added_items}\n💵 Updated Total: Rs. {total}',
+          },
+          repair_work_in_progress: {
+            label: 'Repair — Work in Progress',
+            placeholders: '{customer_name}, {model_name}, {barcode}, {invoice_number}, {status_label}, {total}',
+            defaultText:
+              'Hi *{customer_name}*,\nYour *{model_name}* repair (Ticket: *{barcode}*) is now *{status_label}*.\n🧾 Invoice: #{invoice_number}\n💵 Total Amount: Rs. {total}',
+          },
+          repair_done: {
+            label: 'Repair — Done (Ready for Pickup)',
+            placeholders: '{customer_name}, {model_name}, {barcode}, {invoice_number}, {status_label}, {total}',
+            defaultText:
+              'Hi *{customer_name}*,\nYour *{model_name}* repair (Ticket: *{barcode}*) is *{status_label}*!\n🧾 Invoice: #{invoice_number}\n💵 Total Amount: Rs. {total}\n✅ Your device is ready for pickup!',
+          },
+          repair_delivered: {
+            label: 'Repair — Delivered',
+            placeholders: '{customer_name}, {model_name}, {barcode}, {invoice_number}, {status_label}, {total}, {delivery_date}',
+            defaultText:
+              'Hi *{customer_name}*,\nYour *{model_name}* repair (Ticket: *{barcode}*) has been *{status_label}*.\n🧾 Invoice: #{invoice_number}\n💵 Total Amount: Rs. {total}\n📅 Delivery Date: {delivery_date}\n🙏 Thank you for choosing Manish Traders!',
+          },
+          repair_not_repaired: {
+            label: 'Repair — Not Repaired',
+            placeholders: '{customer_name}, {model_name}, {barcode}, {invoice_number}, {status_label}',
+            defaultText:
+              'Hi *{customer_name}*,\nUpdate on your *{model_name}* repair (Ticket: *{barcode}*): Status is *{status_label}*.\n🧾 Invoice: #{invoice_number}',
+          },
+          repair_cancelled: {
+            label: 'Repair — Cancelled',
+            placeholders: '{customer_name}, {model_name}, {barcode}, {invoice_number}, {status_label}',
+            defaultText:
+              'Hi *{customer_name}*,\nYour *{model_name}* repair (Ticket: *{barcode}*) has been *{status_label}*.\n🧾 Invoice: #{invoice_number}',
+          },
+        };
+
+        const savedTemplates: Record<string, string> = rules.message_templates || {};
+        const currentTemplates: Record<string, string> = {};
+        Object.keys(DEFAULT_TEMPLATES).forEach((k) => {
+          currentTemplates[k] =
+            messageTemplatesDraft?.[k] !== undefined
+              ? messageTemplatesDraft[k]
+              : savedTemplates[k] || DEFAULT_TEMPLATES[k].defaultText;
+        });
+
+        const saveTemplates = () => {
+          if (!isAdmin) return;
+          updateMutation.mutate({ rules: { message_templates: currentTemplates } });
+          setMessageTemplatesDraft(null);
+        };
+
+        const resetTemplates = () => {
+          const resetObj: Record<string, string> = {};
+          Object.keys(DEFAULT_TEMPLATES).forEach((k) => {
+            resetObj[k] = DEFAULT_TEMPLATES[k].defaultText;
+          });
+          setMessageTemplatesDraft(resetObj);
+        };
+
+        return (
+          <Card className="p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-gray-900">
+                  WhatsApp Message Templates (Attendance &amp; Repair Statuses)
+                </h3>
+                <p className="text-xs text-gray-500">
+                  Customize messages sent for staff attendance and every repair lifecycle step.
+                </p>
+              </div>
+              {isAdmin && (
+                <div className="flex items-center gap-2">
+                  <Button size="sm" variant="outline" onClick={resetTemplates}>
+                    Reset Defaults
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={saveTemplates}
+                    disabled={updateMutation.isPending}
+                    className="gap-1.5"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    Save Templates
+                  </Button>
+                </div>
+              )}
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {Object.entries(DEFAULT_TEMPLATES).map(([key, meta]) => (
+                <div key={key} className="rounded-lg border border-gray-200 p-3 bg-gray-50/50 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-semibold text-gray-800">{meta.label}</label>
+                    <span className="text-[10px] font-mono text-gray-400">{key}</span>
+                  </div>
+                  <textarea
+                    rows={4}
+                    disabled={!isAdmin}
+                    value={currentTemplates[key]}
+                    onChange={(e) =>
+                      setMessageTemplatesDraft({
+                        ...currentTemplates,
+                        [key]: e.target.value,
+                      })
+                    }
+                    className="w-full rounded-md border border-gray-300 bg-white px-2.5 py-2 text-xs font-sans text-gray-800 focus:border-blue-500 focus:outline-none disabled:bg-gray-100"
+                  />
+                  <p className="text-[10px] text-gray-500">
+                    Placeholders: <span className="font-mono">{meta.placeholders}</span>
+                  </p>
+                </div>
+              ))}
+            </div>
+          </Card>
+        );
+      })()}
     </div>
   );
 }

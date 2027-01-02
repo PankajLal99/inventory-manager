@@ -789,14 +789,19 @@ class RepairInvoiceListSerializer(serializers.ModelSerializer):
     tags = InvoiceTagSerializer(many=True, read_only=True)
     computed_total = serializers.SerializerMethodField()
     computed_paid = serializers.SerializerMethodField()
+    waba_delivery = serializers.SerializerMethodField()
 
     class Meta:
         model = Invoice
         fields = [
             'id', 'invoice_number', 'store', 'store_name', 'customer', 'customer_name', 'customer_phone', 'customer_group_name',
             'status', 'invoice_type', 'total', 'paid_amount', 'created_at', 'repair', 'tags',
-            'computed_total', 'computed_paid'
+            'computed_total', 'computed_paid', 'waba_delivery',
         ]
+
+    def get_waba_delivery(self, obj):
+        wmap = self.context.get('waba_delivery_map') or {}
+        return wmap.get(obj.id) or {'delivery_status': 'not_sent', 'steps': [], 'attempts': 0}
 
     def get_computed_total(self, obj):
         item_count = getattr(obj, '_items_count', None)

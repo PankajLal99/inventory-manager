@@ -1149,63 +1149,14 @@ def invoice_delivery_report_view(request):
     delivery_by_invoice: dict[int, dict] = {}
 
     if invoice_id_set:
-        log_rows = (
-            WABADispatchLog.objects.filter(
-                event_type__in=[WABADispatchLog.EVENT_POS_INVOICE, WABADispatchLog.EVENT_POS_PENDING]
-            )
-            .order_by('-created_at', '-id')
-            .values(
-                'dedupe_key',
-                'event_type',
-                'status',
-                'recipient',
-                'waba_group__name',
-                'provider_response',
-                'created_at',
-            )
+        from .services import build_waba_delivery_map_for_invoices
+        repair_id_to_invoice_id = {
+            r['repair__id']: r['id'] for r in rows if r.get('repair__id')
+        }
+        delivery_by_invoice = build_waba_delivery_map_for_invoices(
+            invoice_id_set,
+            repair_id_to_invoice_id=repair_id_to_invoice_id,
         )
-        for lr in log_rows:
-            inv_id = _extract_invoice_id_from_dedupe_key(lr.get('dedupe_key'))
-            if inv_id is None or inv_id not in invoice_id_set:
-                continue
-            norm_status = _normalize_wa_delivery_status(lr.get('status'))
-            existing = delivery_by_invoice.get(inv_id)
-            pr = lr.get('provider_response') if isinstance(lr.get('provider_response'), dict) else {}
-            inner_pr = pr.get('provider_response') if isinstance(pr.get('provider_response'), dict) else {}
-            inner_errors = inner_pr.get('errors') if isinstance(inner_pr.get('errors'), list) else []
-            if inner_pr.get('queued') is False or inner_errors:
-                norm_status = 'failed'
-            reason = str(
-                pr.get('reason')
-                or pr.get('openwa_note')
-                or inner_pr.get('openwa_note')
-                or pr.get('error')
-                or (inner_errors[0] if inner_errors else '')
-                or ''
-            )[:180]
-            if norm_status == 'pending' and not reason:
-                reason = 'Queued in IntraFlow (delivery not confirmed)'
-            if existing is None:
-                delivery_by_invoice[inv_id] = {
-                    'delivery_status': norm_status,
-                    'event_type': lr.get('event_type'),
-                    'group_name': lr.get('waba_group__name') or '',
-                    'recipient': lr.get('recipient') or '',
-                    'sent_at': timezone.localtime(lr['created_at']).isoformat() if lr.get('created_at') else None,
-                    'reason': reason,
-                    'attempts': 1,
-                }
-            else:
-                existing['attempts'] += 1
-                if _WA_STATUS_PRIORITY.get(norm_status, 0) > _WA_STATUS_PRIORITY.get(existing['delivery_status'], 0):
-                    existing['delivery_status'] = norm_status
-                    existing['event_type'] = lr.get('event_type')
-                    existing['group_name'] = lr.get('waba_group__name') or ''
-                    existing['recipient'] = lr.get('recipient') or ''
-                    existing['sent_at'] = (
-                        timezone.localtime(lr['created_at']).isoformat() if lr.get('created_at') else None
-                    )
-                    existing['reason'] = reason
 
     def _empty_bucket():
         return {
@@ -1244,8 +1195,7 @@ def invoice_delivery_report_view(request):
         dstatus = dinfo['delivery_status'] if dinfo else 'not_sent'
 
         has_linked_group = bool(r.get('customer_id') and r['customer_id'] in linked_customer_ids)
-        has_real_dispatch = bool(dinfo and dstatus != 'skipped')
-        if not has_linked_group and not has_real_dispatch:
+        if not has_linked_group and not dinfo:
             continue
 
         summary_all['total'] += 1
@@ -1289,6 +1239,8 @@ def invoice_delivery_report_view(request):
                 'recipient': dinfo['recipient'] if dinfo else '',
                 'sent_at': dinfo['sent_at'] if dinfo else None,
                 'reason': reason_text,
+                'message_text': dinfo.get('message_text', '') if dinfo else '',
+                'steps': dinfo.get('steps', []) if dinfo else [],
                 'attempts': dinfo['attempts'] if dinfo else 0,
             }
         )

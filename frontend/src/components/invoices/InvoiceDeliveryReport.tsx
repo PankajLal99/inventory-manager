@@ -30,6 +30,17 @@ interface DeliveryBucket {
   dry_run: number;
 }
 
+interface DeliveryStepLog {
+  event_type: string | null;
+  step_label: string;
+  status: DeliveryStatus;
+  recipient: string;
+  group_name: string;
+  message_text: string;
+  reason: string;
+  sent_at: string | null;
+}
+
 interface DeliveryReportItem {
   id: number;
   invoice_number: string;
@@ -46,6 +57,8 @@ interface DeliveryReportItem {
   recipient: string;
   sent_at: string | null;
   reason: string;
+  message_text?: string;
+  steps?: DeliveryStepLog[];
   attempts: number;
 }
 
@@ -133,6 +146,7 @@ export default function InvoiceDeliveryReport({
   const [statusFilter, setStatusFilter] = useState<'all' | 'sent' | 'not_sent_any' | 'pending' | 'failed' | 'skipped'>('all');
   const [retryingIds, setRetryingIds] = useState<Set<number>>(() => new Set());
   const [retryFeedback, setRetryFeedback] = useState<{ invoiceNumber: string; ok: boolean; text: string } | null>(null);
+  const [selectedMessageItem, setSelectedMessageItem] = useState<DeliveryReportItem | null>(null);
   const autoRetriedKeyRef = useRef<string>('');
 
   const handleRetry = async (e: React.MouseEvent, item: DeliveryReportItem) => {
@@ -537,6 +551,7 @@ export default function InvoiceDeliveryReport({
                     <th className="text-right font-semibold px-3 py-2">Amount</th>
                     <th className="text-left font-semibold px-3 py-2">WA Status</th>
                     <th className="text-left font-semibold px-3 py-2">Group / Details</th>
+                    <th className="text-left font-semibold px-3 py-2">Messages</th>
                     <th className="text-right font-semibold px-3 py-2">Action</th>
                   </tr>
                 </thead>
@@ -581,11 +596,29 @@ export default function InvoiceDeliveryReport({
                         <td className="px-3 py-2 text-gray-600 max-w-[260px] truncate">
                           {item.delivery_status === 'sent' ? (
                             <span title={`${item.group_name || item.recipient || ''}${item.sent_at ? ` @ ${formatAppDate(item.sent_at, { includeTime: true, empty: '' })}` : ''}`}>
-                              {item.group_name || 'WhatsApp Group'}
+                              {item.group_name || item.recipient || 'WhatsApp'}
                               {item.sent_at ? ` · ${formatAppDate(item.sent_at, { includeTime: true, empty: '' })}` : ''}
                             </span>
                           ) : item.reason ? (
                             <span className="text-amber-800" title={item.reason}>{item.reason}</span>
+                          ) : (
+                            <span className="text-gray-400">—</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 whitespace-nowrap">
+                          {(item.steps && item.steps.length > 0) || item.message_text ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedMessageItem(item);
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-gray-200 bg-gray-50 hover:bg-blue-50 hover:border-blue-300 text-gray-700 text-[11px] font-medium"
+                              title={item.message_text || 'View step messages'}
+                            >
+                              <MessageSquare className="h-3 w-3 text-blue-600" />
+                              View ({item.steps?.length || 1})
+                            </button>
                           ) : (
                             <span className="text-gray-400">—</span>
                           )}
@@ -611,6 +644,79 @@ export default function InvoiceDeliveryReport({
                 </tbody>
               </table>
             )}
+          </div>
+        </div>
+      )}
+
+      {selectedMessageItem && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4"
+          onClick={() => setSelectedMessageItem(null)}
+        >
+          <div
+            className="bg-white rounded-xl shadow-xl border border-gray-200 max-w-xl w-full max-h-[80vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-gray-200 flex items-center justify-between bg-gray-50">
+              <div>
+                <div className="text-sm font-bold text-gray-900">
+                  WhatsApp Messages — {selectedMessageItem.invoice_number}
+                </div>
+                <div className="text-xs text-gray-500">{selectedMessageItem.customer_name}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedMessageItem(null)}
+                className="text-xs font-semibold text-gray-500 hover:text-gray-900 px-2 py-1 rounded border border-gray-200 bg-white"
+              >
+                Close
+              </button>
+            </div>
+            <div className="p-4 overflow-y-auto space-y-3">
+              {(selectedMessageItem.steps && selectedMessageItem.steps.length > 0
+                ? selectedMessageItem.steps
+                : [
+                    {
+                      event_type: selectedMessageItem.event_type,
+                      step_label: 'WhatsApp Dispatch',
+                      status: selectedMessageItem.delivery_status,
+                      recipient: selectedMessageItem.recipient,
+                      group_name: selectedMessageItem.group_name,
+                      message_text: selectedMessageItem.message_text || '',
+                      reason: selectedMessageItem.reason,
+                      sent_at: selectedMessageItem.sent_at,
+                    },
+                  ]
+              ).map((st, idx) => {
+                const sb = getStatusBadge(st.status);
+                const StIcon = sb.Icon;
+                return (
+                  <div key={idx} className="rounded-lg border border-gray-200 p-3 bg-gray-50/50 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-xs font-bold text-gray-900">{st.step_label}</span>
+                      <div className="flex items-center gap-2">
+                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${sb.className}`}>
+                          <StIcon className="h-3 w-3" />
+                          {sb.label}
+                        </span>
+                        {st.sent_at && (
+                          <span className="text-[11px] text-gray-500">
+                            {formatAppDate(st.sent_at, { includeTime: true, empty: '' })}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="text-[11px] text-gray-600">
+                      To: <span className="font-mono">{st.group_name || st.recipient || '—'}</span>
+                      {st.reason ? <span className="ml-2 text-amber-700">({st.reason})</span> : null}
+                    </div>
+                    <pre className="whitespace-pre-wrap font-sans text-xs text-gray-800 bg-white border border-gray-200 rounded p-2.5">
+                      {st.message_text || '(Image / no text caption)'}
+                    </pre>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
       )}

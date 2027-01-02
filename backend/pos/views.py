@@ -983,9 +983,16 @@ def repair_invoices_list(request):
     # Only explicit unpaginated requests return full result set.
     # Filtered views should stay paginated to avoid multi-MB responses that can freeze UI.
     if force_unpaginated:
+        inv_list = list(queryset)
+        from backend.waba.services import build_waba_delivery_map_for_invoices
+        waba_map = build_waba_delivery_map_for_invoices(
+            [inv.id for inv in inv_list],
+            repair_id_to_invoice_id={inv.repair.id: inv.id for inv in inv_list if getattr(inv, 'repair', None)},
+        )
         serializer = RepairInvoiceListSerializer(
-            queryset,
+            inv_list,
             many=True,
+            context={'waba_delivery_map': waba_map},
         )
         return Response({
             'results': serializer.data,
@@ -1009,10 +1016,16 @@ def repair_invoices_list(request):
     
     paginator = Paginator(queryset, limit)
     page_obj = paginator.get_page(page)
-    
+    page_list = list(page_obj)
+    from backend.waba.services import build_waba_delivery_map_for_invoices
+    waba_map = build_waba_delivery_map_for_invoices(
+        [inv.id for inv in page_list],
+        repair_id_to_invoice_id={inv.repair.id: inv.id for inv in page_list if getattr(inv, 'repair', None)},
+    )
     serializer = RepairInvoiceListSerializer(
-        page_obj,
+        page_list,
         many=True,
+        context={'waba_delivery_map': waba_map},
     )
     return Response({
         'results': serializer.data,

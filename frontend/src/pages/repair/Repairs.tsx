@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { useState, useEffect, useRef } from 'react';
-import { posApi, catalogApi, customersApi } from '../../lib/api';
+import { posApi, catalogApi, customersApi, wabaApi } from '../../lib/api';
 import { auth } from '../../lib/auth';
 import ToastContainer from '../../components/ui/Toast';
 import type { Toast } from '../../components/ui/Toast';
@@ -28,6 +28,7 @@ import {
   Pencil,
   ChevronDown,
   ChevronRight,
+  MessageSquare,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -72,6 +73,24 @@ interface RepairInvoice {
   items?: RepairInvoiceItem[];
   status?: 'draft' | 'paid' | 'partial' | 'credit' | 'void';
   tags?: InvoiceTag[];
+  waba_delivery?: {
+    delivery_status: string;
+    recipient?: string;
+    group_name?: string;
+    reason?: string;
+    sent_at?: string | null;
+    attempts?: number;
+    steps?: Array<{
+      event_type?: string | null;
+      step_label?: string;
+      status: string;
+      recipient?: string;
+      group_name?: string;
+      message_text?: string;
+      reason?: string;
+      sent_at?: string | null;
+    }>;
+  };
   repair?: {
     id: number;
     contact_no: string;
@@ -224,6 +243,8 @@ export default function Repairs() {
   const [lastRegenerateAt, setLastRegenerateAt] = useState<Record<number, number>>({});
   // Not Repaired section collapsed by default
   const [notRepairedCollapsed, setNotRepairedCollapsed] = useState(true);
+  const [waModalInvoice, setWaModalInvoice] = useState<any>(null);
+  const [retryingWaId, setRetryingWaId] = useState<number | null>(null);
   // Date filter for each status group (independent controls).
   // Delivered defaults to today and should use delivery_date matching.
   const [groupDateFilters, setGroupDateFilters] = useState<Record<string, string>>(() => ({
@@ -1175,6 +1196,7 @@ export default function Repairs() {
                   { label: 'Booking', align: 'right' },
                   { label: 'Work', align: 'left' },
                   { label: 'Status', align: 'left' },
+                  { label: 'WA', align: 'center' },
                   { label: 'Type', align: 'left' },
                   ...(canSeeTotalColumn ? [{ label: 'Total', align: 'right' as const }] : []),
                   { label: 'Paid', align: 'right' },
@@ -1289,6 +1311,48 @@ export default function Repairs() {
                           ) : (
                             'N/A'
                           )}
+                        </TableCell>
+                        <TableCell align="center">
+                          {(() => {
+                            const wa = invoice.waba_delivery || { delivery_status: 'not_sent', steps: [], attempts: 0 };
+                            const st = wa.delivery_status || 'not_sent';
+                            const stepCount = Array.isArray(wa.steps) ? wa.steps.length : 0;
+                            const badgeCls =
+                              st === 'sent'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                                : st === 'failed'
+                                  ? 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
+                                  : st === 'skipped'
+                                    ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                                    : st === 'pending'
+                                      ? 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'
+                                      : 'bg-gray-50 text-gray-500 border-gray-200 hover:bg-gray-100';
+                            const label =
+                              st === 'sent'
+                                ? 'Sent'
+                                : st === 'failed'
+                                  ? 'Failed'
+                                  : st === 'skipped'
+                                    ? 'Skipped'
+                                    : st === 'pending'
+                                      ? 'Queued'
+                                      : '—';
+                            return (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setWaModalInvoice(invoice);
+                                }}
+                                title={wa.reason || (stepCount > 0 ? `${stepCount} WhatsApp message(s)` : 'View WhatsApp status')}
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold border transition-colors ${badgeCls}`}
+                              >
+                                <MessageSquare className="h-2.5 w-2.5 shrink-0" />
+                                <span>{label}</span>
+                                {stepCount > 0 && <span className="opacity-75">({stepCount})</span>}
+                              </button>
+                            );
+                          })()}
                         </TableCell>
                         <TableCell>
                           <Badge variant="outline" className="uppercase text-[9px] font-bold tracking-wide px-1.5 py-0">
@@ -1406,7 +1470,7 @@ export default function Repairs() {
                   })}
                   {canSeeTotalColumn && displayedGroupItems.length > 0 && (
                     <TableRow className="bg-gray-100 border-t-2 border-gray-300 font-semibold">
-                      <TableCell colSpan={10} className="text-right text-gray-700 text-xs whitespace-nowrap">
+                      <TableCell colSpan={11} className="text-right text-gray-700 text-xs whitespace-nowrap">
                       {' '}
                       </TableCell>
                       <TableCell align="right" className="text-emerald-700 text-xs tabular-nums">
@@ -1889,6 +1953,97 @@ export default function Repairs() {
               </Button>
             </div>
           </form>
+        )}
+      </Modal>
+
+      {/* WhatsApp Step Messages Modal */}
+      <Modal
+        isOpen={Boolean(waModalInvoice)}
+        onClose={() => setWaModalInvoice(null)}
+        title={`WhatsApp Updates — ${waModalInvoice?.invoice_number || ''}`}
+        size="lg"
+      >
+        {waModalInvoice && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2 text-xs text-gray-600 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
+              <div>
+                <span className="font-semibold text-gray-900">{waModalInvoice.customer_name || 'Walk-in'}</span>
+                {waModalInvoice.customer_phone && (
+                  <span className="ml-2 font-mono text-gray-500">• {waModalInvoice.customer_phone}</span>
+                )}
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={retryingWaId === waModalInvoice.id}
+                onClick={async () => {
+                  setRetryingWaId(waModalInvoice.id);
+                  try {
+                    const res = await wabaApi.autoDispatchPosInvoice(waModalInvoice.id, { force: true });
+                    const d = res?.data || {};
+                    showToast(
+                      d.skipped
+                        ? `Skipped: ${d.skipped}`
+                        : `Dispatched ${d.dispatched_count ?? 0} message(s)`,
+                      d.dispatched_count > 0 ? 'success' : 'info',
+                    );
+                    queryClient.invalidateQueries({
+                      predicate: (q) => String(q.queryKey[0] || '').startsWith('repair-invoices-section'),
+                    });
+                    setWaModalInvoice(null);
+                  } catch {
+                    showToast('Failed to send WhatsApp message', 'error');
+                  } finally {
+                    setRetryingWaId(null);
+                  }
+                }}
+              >
+                {retryingWaId === waModalInvoice.id ? 'Sending...' : 'Send / Retry Invoice'}
+              </Button>
+            </div>
+            {(waModalInvoice.waba_delivery?.steps || []).length === 0 ? (
+              <div className="text-xs text-gray-500 py-6 text-center border border-dashed border-gray-200 rounded-lg">
+                No WhatsApp messages logged yet for this repair.
+              </div>
+            ) : (
+              <div className="space-y-2.5 max-h-[60vh] overflow-y-auto">
+                {(waModalInvoice.waba_delivery?.steps || []).map((st: any, idx: number) => (
+                  <div key={idx} className="rounded-lg border border-gray-200 p-3 bg-gray-50/60 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-xs font-bold text-gray-900">{st.step_label || st.event_type}</span>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                            st.status === 'sent'
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : st.status === 'failed'
+                                ? 'bg-red-50 text-red-700 border-red-200'
+                                : st.status === 'skipped'
+                                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                  : 'bg-gray-100 text-gray-700 border-gray-200'
+                          }`}
+                        >
+                          {st.status}
+                        </span>
+                        {st.sent_at && (
+                          <span className="text-[11px] text-gray-500">
+                            {formatAppDate(st.sent_at, { includeTime: true, empty: '' })}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="text-[11px] text-gray-600">
+                      To: <span className="font-mono">{st.group_name || st.recipient || '—'}</span>
+                      {st.reason ? <span className="ml-2 text-amber-700">({st.reason})</span> : null}
+                    </div>
+                    <pre className="whitespace-pre-wrap font-sans text-xs text-gray-800 bg-white border border-gray-200 rounded p-2.5">
+                      {st.message_text || '(Image / no text caption)'}
+                    </pre>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         )}
       </Modal>
 

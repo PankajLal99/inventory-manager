@@ -621,6 +621,33 @@ def resolve_customer_groups_for_tag(customer, accepted_tags: set[str], flag_fiel
     return groups
 
 
+class _SafeTemplateDict(dict):
+    def __missing__(self, key):
+        return ''
+
+
+def _render_waba_template(template_key: str, context: dict[str, Any]) -> str:
+    """Render a customizable WABA message template from WABAConfig.rules['message_templates'] with safe fallback."""
+    from .models import DEFAULT_MANISH_TRADERS_RULES
+    defaults = DEFAULT_MANISH_TRADERS_RULES.get('message_templates') or {}
+    raw_tpl = ''
+    try:
+        cfg = WABAConfig.get_manish_traders_config()
+        tpl_map = (cfg.rules or {}).get('message_templates')
+        if isinstance(tpl_map, dict):
+            raw_tpl = str(tpl_map.get(template_key) or '').strip()
+    except Exception:
+        pass
+    if not raw_tpl:
+        raw_tpl = str(defaults.get(template_key) or '').strip()
+    if not raw_tpl:
+        return ''
+    rendered = raw_tpl.format_map(_SafeTemplateDict(context))
+    # Remove blank lines where optional placeholders (like booking_amount/delivery_date) were empty
+    cleaned_lines = [ln for ln in rendered.splitlines() if ln.strip() and not ln.strip().endswith(': Rs.') and not ln.strip().endswith(':')]
+    return '\n'.join(cleaned_lines).strip()
+
+
 def notify_attendance_event(
     attendance,
     *,
@@ -658,22 +685,29 @@ def notify_attendance_event(
 
     if is_checkout:
         hrs = round((attendance.worked_minutes or 0) / 60.0, 2)
-        msg = (
-            f'🏁 *Attendance Check-Out — Manish Traders*\n'
-            f'👤 *{employee.name}* ({employee.employee_id})\n'
-            f'📅 Date: {attendance.date.strftime("%d %b %Y")}\n'
-            f'🕒 Checked Out: *{time_str}*\n'
-            f'⏱️ Worked: {hrs} hrs'
-        )
         ev_code = WABADispatchLog.EVENT_CHECKOUT
-    else:
-        msg = (
-            f'✅ *Attendance Check-In — Manish Traders*\n'
-            f'👤 *{employee.name}* ({employee.employee_id})\n'
-            f'📅 Date: {attendance.date.strftime("%d %b %Y")}\n'
-            f'🕘 Checked In: *{time_str}*'
+        msg = _render_waba_template(
+            'attendance_checkout',
+            {
+                'employee_name': employee.name,
+                'employee_code': employee.employee_id,
+                'date': attendance.date.strftime('%d %b %Y'),
+                'time': time_str,
+                'worked_hours': hrs,
+            },
         )
+    else:
         ev_code = WABADispatchLog.EVENT_CHECKIN
+        msg = _render_waba_template(
+            'attendance_checkin',
+            {
+                'employee_name': employee.name,
+                'employee_code': employee.employee_id,
+                'date': attendance.date.strftime('%d %b %Y'),
+                'time': time_str,
+                'worked_hours': '',
+            },
+        )
 
     logs: list[WABADispatchLog] = []
     for grp in groups:
@@ -1247,49 +1281,40 @@ def dispatch_repair_status_update(
     booking_amt = getattr(repair, 'booking_amount', None)
     delivery_date = getattr(repair, 'delivery_date', None)
     inv_total = Decimal(str(getattr(invoice, 'total', None) or '0'))
+    items_text = ', '.join(str(x).strip() for x in (added_items or []) if str(x).strip()) or 'Repair part / service'
+    booking_str = f'{Decimal(str(booking_amt)):,.2f}' if (booking_amt and Decimal(str(booking_amt)) > 0) else ''
+    delivery_str = str(delivery_date) if delivery_date else ''
+    total_str = f'{inv_total:,.2f}' if inv_total > 0 else '0.00'
 
     if event_kind == 'registered':
-        lines = [
-            f'Hi *{cust_name}*,',
-            f'We have received your *{model_name}* for repair at Manish Traders.',
-            f'🎫 Ticket: *{barcode}*',
-            f'🧾 Invoice: #{invoice.invoice_number}',
-        ]
-        if description:
-            lines.append(f'🔧 Issue / Details: {description}')
-        if booking_amt and Decimal(str(booking_amt)) > 0:
-            lines.append(f'💰 Booking Amount: Rs. {Decimal(str(booking_amt)):,.2f}')
-        if delivery_date:
-            lines.append(f'📅 Expected Delivery: {delivery_date}')
-        lines.append('We will keep you updated as your repair progresses.')
+        template_key = 'repair_received'
         dedupe_suffix = f'registered:{current_status}'
     elif event_kind == 'item_added':
-        items_text = ', '.join(str(x).strip() for x in (added_items or []) if str(x).strip()) or 'Repair part / service'
-        lines = [
-            f'Hi *{cust_name}*,',
-            f'Update on your *{model_name}* repair (Ticket: *{barcode}*):',
-            f'🛠️ Status: *{status_label}*',
-            f'➕ Added: {items_text}',
-            f'💵 Updated Total: Rs. {inv_total:,.2f}',
-        ]
+        template_key = 'repair_item_added'
         dedupe_suffix = f'item_added:{uuid.uuid4().hex[:8]}'
     else:
-        lines = [
-            f'Hi *{cust_name}*,',
-            f'Your *{model_name}* repair (Ticket: *{barcode}*) status is now: *{status_label}*.',
-            f'🧾 Invoice: #{invoice.invoice_number}',
-        ]
-        if inv_total > 0 and current_status in {'done', 'delivered', 'work_in_progress'}:
-            lines.append(f'💵 Total Amount: Rs. {inv_total:,.2f}')
-        if delivery_date and current_status in {'done', 'delivered'}:
-            lines.append(f'📅 Delivery Date: {delivery_date}')
-        if current_status == 'done':
-            lines.append('✅ Your device is ready for pickup!')
-        elif current_status == 'delivered':
-            lines.append('🙏 Thank you for choosing Manish Traders!')
+        template_key = f'repair_{current_status}'
         dedupe_suffix = f'status:{old_status}->{current_status}'
 
-    message_text = '\n'.join(lines)
+    ctx = {
+        'customer_name': cust_name,
+        'model_name': model_name,
+        'barcode': barcode,
+        'invoice_number': invoice.invoice_number,
+        'description': description or 'N/A',
+        'booking_amount': booking_str,
+        'delivery_date': delivery_str,
+        'status_label': status_label,
+        'added_items': items_text,
+        'total': total_str,
+    }
+    message_text = _render_waba_template(template_key, ctx)
+    if not message_text:
+        message_text = (
+            f'Hi *{cust_name}*,\n'
+            f'Your *{model_name}* repair (Ticket: *{barcode}*) status is now: *{status_label}*.\n'
+            f'🧾 Invoice: #{invoice.invoice_number}'
+        )
 
     groups = resolve_customer_groups_for_tag(party_customer, get_routing_tags('invoice'))
     if not groups:
@@ -1345,6 +1370,154 @@ def dispatch_repair_status_update(
             bypass_rate_cap=True,
         )
     ]
+
+
+def _step_label_from_log(event_type: str | None, dedupe_key: str | None) -> str:
+    ev = str(event_type or '').strip()
+    dk = str(dedupe_key or '').strip()
+    if ev == WABADispatchLog.EVENT_REPAIR_UPDATE:
+        if ':registered:' in dk:
+            return 'Repair Registered'
+        if ':item_added:' in dk:
+            return 'Item / Part Added'
+        if ':status:' in dk:
+            status_part = dk.split(':status:', 1)[1].split(':', 1)[0]
+            if '->' in status_part:
+                new_st = status_part.split('->', 1)[1]
+                return f"Status → {REPAIR_STATUS_LABELS.get(new_st, new_st.replace('_', ' ').title())}"
+        return 'Repair Update'
+    if ev == WABADispatchLog.EVENT_POS_PENDING:
+        return 'Pending Invoice'
+    if ev == WABADispatchLog.EVENT_POS_INVOICE:
+        return 'Invoice Photo'
+    return ev or 'Message'
+
+
+def build_waba_delivery_map_for_invoices(
+    invoice_ids: set[int] | list[int],
+    repair_id_to_invoice_id: dict[int, int] | None = None,
+) -> dict[int, dict[str, Any]]:
+    """Build per-invoice WhatsApp delivery summary + step-by-step message logs in one query."""
+    inv_id_set = {int(i) for i in (invoice_ids or []) if i}
+    if not inv_id_set:
+        return {}
+    rep_map = repair_id_to_invoice_id or {}
+
+    sent_statuses = {'sent', 'delivered', 'read', 'simulated'}
+    pending_statuses = {'pending', 'queued', 'queued_intraflow'}
+    priority = {'sent': 6, 'failed': 5, 'logged_offline': 4, 'pending': 3, 'skipped': 2, 'dry_run': 1, 'not_sent': 0}
+
+    q_filter = Q()
+    for iid in inv_id_set:
+        q_filter |= Q(dedupe_key__startswith=f'posinv:{iid}:') | Q(dedupe_key__startswith=f'pospending:{iid}:')
+    for rid in rep_map.keys():
+        q_filter |= Q(dedupe_key__startswith=f'repair:{rid}:')
+
+    log_rows = (
+        WABADispatchLog.objects.filter(
+            event_type__in=[
+                WABADispatchLog.EVENT_POS_INVOICE,
+                WABADispatchLog.EVENT_POS_PENDING,
+                WABADispatchLog.EVENT_REPAIR_UPDATE,
+            ]
+        )
+        .filter(q_filter)
+        .order_by('-created_at', '-id')
+        .values(
+            'dedupe_key',
+            'event_type',
+            'status',
+            'recipient',
+            'waba_group__name',
+            'message_text',
+            'provider_response',
+            'created_at',
+        )
+    )
+
+    delivery_by_invoice: dict[int, dict[str, Any]] = {}
+    for lr in log_rows:
+        dk = str(lr.get('dedupe_key') or '')
+        parts = dk.split(':')
+        inv_id: int | None = None
+        if len(parts) >= 2 and parts[0] in {'posinv', 'pospending'}:
+            try:
+                inv_id = int(parts[1])
+            except (TypeError, ValueError):
+                inv_id = None
+        elif len(parts) >= 2 and parts[0] == 'repair':
+            try:
+                inv_id = rep_map.get(int(parts[1]))
+            except (TypeError, ValueError):
+                inv_id = None
+        if inv_id is None or inv_id not in inv_id_set:
+            continue
+
+        raw_st = str(lr.get('status') or '').strip().lower()
+        if raw_st in sent_statuses:
+            norm_status = 'sent'
+        elif raw_st in pending_statuses:
+            norm_status = 'pending'
+        elif raw_st in {'failed', 'logged_offline', 'skipped', 'dry_run'}:
+            norm_status = raw_st
+        else:
+            norm_status = 'not_sent'
+
+        pr = lr.get('provider_response') if isinstance(lr.get('provider_response'), dict) else {}
+        inner_pr = pr.get('provider_response') if isinstance(pr.get('provider_response'), dict) else {}
+        inner_errors = inner_pr.get('errors') if isinstance(inner_pr.get('errors'), list) else []
+        if inner_pr.get('queued') is False or inner_errors:
+            norm_status = 'failed'
+        reason = str(
+            pr.get('reason')
+            or pr.get('openwa_note')
+            or inner_pr.get('openwa_note')
+            or pr.get('error')
+            or (inner_errors[0] if inner_errors else '')
+            or ''
+        )[:180]
+        if norm_status == 'pending' and not reason:
+            reason = 'Queued in IntraFlow (delivery not confirmed)'
+
+        sent_at_iso = timezone.localtime(lr['created_at']).isoformat() if lr.get('created_at') else None
+        step_entry = {
+            'event_type': lr.get('event_type'),
+            'step_label': _step_label_from_log(lr.get('event_type'), dk),
+            'status': norm_status,
+            'recipient': lr.get('recipient') or '',
+            'group_name': lr.get('waba_group__name') or '',
+            'message_text': lr.get('message_text') or '',
+            'reason': reason,
+            'sent_at': sent_at_iso,
+        }
+
+        existing = delivery_by_invoice.get(inv_id)
+        if existing is None:
+            delivery_by_invoice[inv_id] = {
+                'delivery_status': norm_status,
+                'event_type': lr.get('event_type'),
+                'group_name': lr.get('waba_group__name') or '',
+                'recipient': lr.get('recipient') or '',
+                'sent_at': sent_at_iso,
+                'reason': reason,
+                'message_text': lr.get('message_text') or '',
+                'attempts': 1,
+                'steps': [step_entry],
+            }
+        else:
+            existing['attempts'] += 1
+            existing['steps'].append(step_entry)
+            if priority.get(norm_status, 0) > priority.get(existing['delivery_status'], 0):
+                existing['delivery_status'] = norm_status
+                existing['event_type'] = lr.get('event_type')
+                existing['group_name'] = lr.get('waba_group__name') or ''
+                existing['recipient'] = lr.get('recipient') or ''
+                existing['sent_at'] = sent_at_iso
+                existing['reason'] = reason
+                if lr.get('message_text'):
+                    existing['message_text'] = lr.get('message_text') or ''
+
+    return delivery_by_invoice
 
 
 def notify_salary_group_payment(

@@ -244,6 +244,69 @@ DEFAULT_MANISH_TRADERS_RULES = {
     'auto_send_ledger_on_entry': True,
     'attendance_master_group_name': 'MT ATTENDANCE',
     'attendance_salary_tag': 'salary',
+    'message_templates': {
+        'attendance_checkin': (
+            '✅ *Attendance Check-In — Manish Traders*\n'
+            '👤 *{employee_name}* ({employee_code})\n'
+            '📅 Date: {date}\n'
+            '🕘 Checked In: *{time}*'
+        ),
+        'attendance_checkout': (
+            '🏁 *Attendance Check-Out — Manish Traders*\n'
+            '👤 *{employee_name}* ({employee_code})\n'
+            '📅 Date: {date}\n'
+            '🕒 Checked Out: *{time}*\n'
+            '⏱️ Worked: {worked_hours} hrs'
+        ),
+        'repair_received': (
+            'Hi *{customer_name}*,\n'
+            'We have received your *{model_name}* for repair at Manish Traders.\n'
+            '🎫 Ticket: *{barcode}*\n'
+            '🧾 Invoice: #{invoice_number}\n'
+            '🔧 Issue / Details: {description}\n'
+            '💰 Booking Amount: Rs. {booking_amount}\n'
+            '📅 Expected Delivery: {delivery_date}\n'
+            'We will keep you updated as your repair progresses.'
+        ),
+        'repair_item_added': (
+            'Hi *{customer_name}*,\n'
+            'Update on your *{model_name}* repair (Ticket: *{barcode}*):\n'
+            '🛠️ Status: *{status_label}*\n'
+            '➕ Added: {added_items}\n'
+            '💵 Updated Total: Rs. {total}'
+        ),
+        'repair_work_in_progress': (
+            'Hi *{customer_name}*,\n'
+            'Your *{model_name}* repair (Ticket: *{barcode}*) is now *{status_label}*.\n'
+            '🧾 Invoice: #{invoice_number}\n'
+            '💵 Total Amount: Rs. {total}'
+        ),
+        'repair_done': (
+            'Hi *{customer_name}*,\n'
+            'Your *{model_name}* repair (Ticket: *{barcode}*) is *{status_label}*!\n'
+            '🧾 Invoice: #{invoice_number}\n'
+            '💵 Total Amount: Rs. {total}\n'
+            '✅ Your device is ready for pickup!'
+        ),
+        'repair_delivered': (
+            'Hi *{customer_name}*,\n'
+            'Your *{model_name}* repair (Ticket: *{barcode}*) has been *{status_label}*.\n'
+            '🧾 Invoice: #{invoice_number}\n'
+            '💵 Total Amount: Rs. {total}\n'
+            '📅 Delivery Date: {delivery_date}\n'
+            '🙏 Thank you for choosing Manish Traders!'
+        ),
+        'repair_not_repaired': (
+            'Hi *{customer_name}*,\n'
+            'Update on your *{model_name}* repair (Ticket: *{barcode}*): Status is *{status_label}*.\n'
+            '🧾 Invoice: #{invoice_number}'
+        ),
+        'repair_cancelled': (
+            'Hi *{customer_name}*,\n'
+            'Your *{model_name}* repair (Ticket: *{barcode}*) has been *{status_label}*.\n'
+            '🧾 Invoice: #{invoice_number}'
+        ),
+    },
     'custom_rules': [
         {
             'id': 'mt-wholesale-credit',
