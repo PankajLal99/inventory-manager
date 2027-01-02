@@ -254,6 +254,8 @@ export const productsApi = {
 export const inventoryApi = {
   stock: {
     list: (params?: any) => api.get('/stock/', { params }),
+    fastList: (params?: any) => api.get('/stock/fast/', { params }),
+    fastDetail: (productId: number, params?: any) => api.get(`/stock/fast/${productId}/`, { params }),
     get: (productId: number) => api.get(`/stock/${productId}/`),
     low: () => api.get('/stock/low/'),
     outOfStock: () => api.get('/stock/out-of-stock/'),

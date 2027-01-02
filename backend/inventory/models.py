@@ -145,3 +145,33 @@ class StockTransferItem(models.Model):
 
     class Meta:
         db_table = 'stock_transfer_items'
+
+
+class ProductStockSummary(models.Model):
+    """Read-only database VIEW (`product_stock_summary_view`) for ultra-fast barcode-based stock queries."""
+    product_id = models.IntegerField(primary_key=True)
+    product_name = models.CharField(max_length=255)
+    sku = models.CharField(max_length=100, blank=True)
+    category_id = models.IntegerField(null=True, blank=True)
+    category_name = models.CharField(max_length=255, blank=True)
+    brand_id = models.IntegerField(null=True, blank=True)
+    brand_name = models.CharField(max_length=255, blank=True)
+    track_inventory = models.BooleanField(default=True)
+    low_stock_threshold = models.IntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(null=True, blank=True)
+    total_stock = models.IntegerField(default=0)
+    sold_count = models.IntegerField(default=0)
+    defective_count = models.IntegerField(default=0)
+    in_cart_count = models.IntegerField(default=0)
+    shop_allocated = models.DecimalField(max_digits=14, decimal_places=3, default=Decimal('0.000'))
+    warehouse_allocated = models.DecimalField(max_digits=14, decimal_places=3, default=Decimal('0.000'))
+    available_quantity = models.DecimalField(max_digits=14, decimal_places=3, default=Decimal('0.000'))
+    warehouse_stock = models.DecimalField(max_digits=14, decimal_places=3, default=Decimal('0.000'))
+    purchase_price = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal('0.00'))
+    selling_price = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal('0.00'))
+    stock_status = models.CharField(max_length=20)
+
+    class Meta:
+        managed = False
+        db_table = 'product_stock_summary_view'

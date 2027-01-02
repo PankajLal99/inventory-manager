@@ -38,6 +38,10 @@ def set_request_auth_context(ctx: dict[str, str] | None) -> contextvars.Token[di
     return _USER_AUTH_CTX.set(ctx)
 
 
+def get_request_auth_context() -> dict[str, str] | None:
+    return _USER_AUTH_CTX.get()
+
+
 def reset_request_auth_context(token: contextvars.Token[dict[str, str] | None]) -> None:
     _USER_AUTH_CTX.reset(token)
 

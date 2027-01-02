@@ -556,3 +556,64 @@ class WabaAndMcpIntegrationTests(TestCase):
         self.assertEqual(resp.status_code, 201, resp.data)
         self.assertEqual(resp.data["mode"], "pending_mt_group")
         self.assertEqual(resp.data["dispatched_count"], 1)
+
+    def test_attendance_signal_skips_stale_past_day_checkout_but_allows_recent(self):
+        from datetime import timedelta
+        from backend.waba.signals import _is_recent_attendance_event
+
+        now = timezone.now()
+        today = timezone.localdate(now)
+        yesterday = today - timedelta(days=1)
+        two_days_ago = today - timedelta(days=2)
+
+        # Live punch today -> allowed
+        self.assertTrue(_is_recent_attendance_event(today, now - timedelta(minutes=5)))
+        # Overnight checkout within 3h grace window -> allowed
+        self.assertTrue(_is_recent_attendance_event(yesterday, now - timedelta(hours=1)))
+        # Yesterday's checkout backfilled/edited next afternoon (14h later) -> blocked
+        self.assertFalse(_is_recent_attendance_event(yesterday, now - timedelta(hours=14)))
+        # Older than yesterday even with recent timestamp -> blocked
+        self.assertFalse(_is_recent_attendance_event(two_days_ago, now - timedelta(minutes=10)))
+        # Manual PRESENT without timestamp: allowed only for today, skipped for past dates
+        self.assertTrue(_is_recent_attendance_event(today, None))
+        self.assertFalse(_is_recent_attendance_event(yesterday, None))
+
+        emp = Employee.objects.create(
+            name="SAMEER TEST",
+            mobile="9876540008",
+            date_of_joining=two_days_ago,
+            monthly_salary=Decimal("12000.00"),
+            status=Employee.STATUS_ACTIVE,
+        )
+        with patch("backend.waba.signals.notify_attendance_event") as mock_notify:
+            with self.captureOnCommitCallbacks(execute=True):
+                att = Attendance.objects.create(
+                    employee=emp,
+                    date=yesterday,
+                    status=Attendance.STATUS_PRESENT,
+                    check_in_time=now - timedelta(hours=22),
+                )
+            mock_notify.assert_not_called()
+
+            # Backfilling yesterday's checkout 14 hours late must NOT fire WhatsApp
+            with self.captureOnCommitCallbacks(execute=True):
+                att.check_out_time = now - timedelta(hours=14)
+                att.save()
+            mock_notify.assert_not_called()
+
+            # Today's live check-in & check-out MUST fire WhatsApp
+            with self.captureOnCommitCallbacks(execute=True):
+                att_today = Attendance.objects.create(
+                    employee=emp,
+                    date=today,
+                    status=Attendance.STATUS_PRESENT,
+                    check_in_time=now - timedelta(minutes=2),
+                )
+            self.assertEqual(mock_notify.call_count, 1)
+            self.assertEqual(mock_notify.call_args.kwargs["event_type"], "checkin")
+
+            with self.captureOnCommitCallbacks(execute=True):
+                att_today.check_out_time = now
+                att_today.save()
+            self.assertEqual(mock_notify.call_count, 2)
+            self.assertEqual(mock_notify.call_args.kwargs["event_type"], "checkout")

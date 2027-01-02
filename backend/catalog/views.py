@@ -704,12 +704,19 @@ def product_barcodes_full(request, pk):
     from backend.pos.models import InvoiceItem
     product = get_object_or_404(
         Product.objects.prefetch_related(
-            'barcodes', 'barcodes__purchase', 'barcodes__purchase__store',
-            'barcodes__purchase__warehouse', 'barcodes__purchase__supplier',
+            'barcodes',
+            'barcodes__purchase',
+            'barcodes__purchase__store',
+            'barcodes__purchase__warehouse',
+            'barcodes__purchase__supplier',
+            'barcodes__purchase_item',
+            'barcodes__purchase_item__purchase',
+            'barcodes__purchase_item__purchase__supplier',
         ),
-        pk=pk
+        pk=pk,
     )
-    sold_barcode_ids = list(product.barcodes.filter(tag='sold').values_list('id', flat=True))
+    all_barcodes = list(product.barcodes.all())
+    sold_barcode_ids = [b.id for b in all_barcodes if b.tag == 'sold']
     inv_items_by_barcode = {}
     if sold_barcode_ids:
         for ii in InvoiceItem.objects.filter(
@@ -720,7 +727,7 @@ def product_barcodes_full(request, pk):
     tag_order = ['new', 'returned', 'in-cart', 'defective', 'unknown', 'sold']
     for tag in tag_order:
         by_tag[tag] = []
-    for barcode in product.barcodes.all():
+    for barcode in all_barcodes:
         tag = barcode.tag or 'unknown'
         if tag not in by_tag:
             by_tag[tag] = []
@@ -731,13 +738,14 @@ def product_barcodes_full(request, pk):
             if barcode.purchase.warehouse:
                 location_parts.append(barcode.purchase.warehouse.name)
         location = ', '.join(location_parts) if location_parts else '—'
+        purchase_price = barcode.get_purchase_price()
         item = {
             'id': barcode.id,
             'barcode': barcode.barcode,
             'short_code': barcode.short_code,
             'tag': barcode.tag,
             'tag_display': barcode.get_tag_display(),
-            'purchase_price': float(barcode.get_purchase_price()) if barcode.get_purchase_price() else None,
+            'purchase_price': float(purchase_price) if purchase_price else None,
             'supplier_name': barcode.purchase.supplier.name if barcode.purchase and barcode.purchase.supplier else None,
             'purchase_date': barcode.purchase.purchase_date.strftime('%Y-%m-%d') if barcode.purchase else None,
             'location': location,
@@ -754,7 +762,7 @@ def product_barcodes_full(request, pk):
                 item['customer_name'] = inv_item.invoice.customer.name if inv_item.invoice.customer else 'Walk-in'
                 item['sold_price'] = float(inv_item.line_total / inv_item.quantity) if inv_item.quantity else None
         by_tag[tag].append(item)
-    return Response({'by_tag': by_tag, 'total': product.barcodes.count()})
+    return Response({'by_tag': by_tag, 'total': len(all_barcodes)})
 
 
 @api_view(['GET'])
@@ -783,10 +791,20 @@ def product_invoices(request, pk):
     total = invoices_qs.count()
     invoices = list(invoices_qs[offset : offset + limit])
     has_more = offset + len(invoices) < total
+
+    page_invoice_ids = [inv.id for inv in invoices]
+    qty_by_invoice = {}
+    if page_invoice_ids:
+        qty_by_invoice = {
+            row['invoice_id']: float(row['qty'] or 0)
+            for row in InvoiceItem.objects.filter(
+                invoice_id__in=page_invoice_ids,
+                product=product,
+            ).values('invoice_id').annotate(qty=Sum('quantity'))
+        }
+
     data = []
     for inv in invoices:
-        items_for_product = InvoiceItem.objects.filter(invoice=inv, product=product)
-        qty = sum(float(i.quantity) for i in items_for_product)
         data.append({
             'id': inv.id,
             'invoice_number': inv.invoice_number,
@@ -796,7 +814,7 @@ def product_invoices(request, pk):
             'customer_name': inv.customer.name if inv.customer else 'Walk-in',
             'store_name': inv.store.name if inv.store else None,
             'created_at': inv.created_at.isoformat() if inv.created_at else None,
-            'product_quantity': qty,
+            'product_quantity': qty_by_invoice.get(inv.id, 0.0),
         })
     return Response({
         'invoices': data,
@@ -811,12 +829,15 @@ def product_invoices(request, pk):
 @permission_classes([IsAuthenticated])
 def product_barcodes(request, pk):
     """Get or create barcodes for a product"""
+    from django.db.models import Prefetch
+    from backend.pos.models import InvoiceItem
+
     product = get_object_or_404(Product, pk=pk)
-    
+
     if request.method == 'GET':
         # Get tag filter from query params
         tag_filter = request.query_params.get('tag', None)
-        
+
         if tag_filter == 'all':
             # Return all barcodes (no filtering)
             barcodes = product.barcodes.all()
@@ -836,7 +857,23 @@ def product_barcodes(request, pk):
         else:
             # Default behavior: exclude 'sold' tag (for backward compatibility)
             barcodes = product.barcodes.exclude(tag='sold')
-        
+
+        barcodes = barcodes.select_related(
+            'purchase',
+            'purchase__supplier',
+            'purchase_item',
+            'purchase_item__purchase',
+            'purchase_item__purchase__supplier',
+        ).prefetch_related(
+            Prefetch(
+                'invoice_items',
+                queryset=InvoiceItem.objects.exclude(invoice__status='void').select_related(
+                    'invoice', 'invoice__customer'
+                ),
+            ),
+            'defective_move_outs__move_out',
+        )
+
         serializer = BarcodeSerializer(barcodes, many=True)
         return Response(serializer.data)
     else:  # POST

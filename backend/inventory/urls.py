@@ -6,10 +6,13 @@ from .views import (
     stock_transfer_list_create, stock_transfer_detail
 )
 from .views_optimized import optimized_stock_list, optimized_stock_low, optimized_stock_out_of_stock
+from .stock_summary_views import fast_stock_summary_list, fast_stock_summary_detail
 
 urlpatterns = [
     # Stock endpoints
     path('stock/', optimized_stock_list, name='stock-list'),  # 🚀 OPTIMIZED!
+    path('stock/fast/', fast_stock_summary_list, name='stock-fast-list'),  # ⚡ SQL VIEW!
+    path('stock/fast/<int:product_id>/', fast_stock_summary_detail, name='stock-fast-detail'),
     path('stock/<int:pk>/', stock_detail, name='stock-detail'),
     path('stock/low/', optimized_stock_low, name='stock-low'),  # 🚀 OPTIMIZED!
     path('stock/out-of-stock/', optimized_stock_out_of_stock, name='stock-out-of-stock'),  # 🚀 OPTIMIZED!

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Boxes, ChevronDown, ChevronRight, ExternalLink, FileText, Loader2 } from 'lucide-react';
-import { productsApi } from '../../lib/api';
+import { inventoryApi } from '../../lib/api';
 import PageHeader from '../../components/ui/PageHeader';
 import Input from '../../components/ui/Input';
 import Button from '../../components/ui/Button';
@@ -29,6 +29,8 @@ export default function StockOverview() {
   const [warehouseQtyGtZero, setWarehouseQtyGtZero] = useState(initialWhGtZero);
   const [expandAll, setExpandAll] = useState(() => localStorage.getItem(EXPAND_ALL_KEY) === 'true');
   const [expandedIds, setExpandedIds] = useState<Record<number, boolean>>({});
+  const [loadedBreakdowns, setLoadedBreakdowns] = useState<Record<number, any[]>>({});
+  const [loadingBreakdownIds, setLoadingBreakdownIds] = useState<Record<number, boolean>>({});
   const [exporting, setExporting] = useState(false);
 
   // Keep URL in sync (shareable, back/forward friendly)
@@ -66,30 +68,27 @@ export default function StockOverview() {
 
   const queryParams = useMemo(() => {
     const params: any = {
-      tag: 'new',
-      exclude_other_custom: 'true',
       page: currentPage,
       limit: 50,
     };
     if (search.trim()) {
       params.search = search.trim();
-      params.search_mode = 'name_only';
     }
     if (warehouseQtyGtZero) {
       params.warehouse_qty_gt_zero = 'true';
     }
+    if (expandAll) {
+      params.include_breakdown = 'true';
+    }
     return params;
-  }, [search, currentPage, warehouseQtyGtZero]);
+  }, [search, currentPage, warehouseQtyGtZero, expandAll]);
 
   const listBaseParams = useMemo(() => {
     const params: any = {
-      tag: 'new',
-      exclude_other_custom: 'true',
       limit: 100,
     };
     if (search.trim()) {
       params.search = search.trim();
-      params.search_mode = 'name_only';
     }
     if (warehouseQtyGtZero) {
       params.warehouse_qty_gt_zero = 'true';
@@ -98,15 +97,37 @@ export default function StockOverview() {
   }, [search, warehouseQtyGtZero]);
 
   const { data, isLoading, error, isFetching } = useQuery({
-    queryKey: ['stock-overview', queryParams],
+    queryKey: ['stock-overview-fast', queryParams],
     queryFn: async () => {
-      const response = await productsApi.list(queryParams);
+      const response = await inventoryApi.stock.fastList(queryParams);
       return response.data;
     },
     retry: false,
     placeholderData: keepPreviousData,
     refetchOnWindowFocus: false,
   });
+
+  const handleToggleExpand = async (productId: number, hasInlineBreakdown: boolean) => {
+    const willExpand = !expandedIds[productId];
+    setExpandedIds((prev) => ({ ...prev, [productId]: willExpand }));
+    if (
+      willExpand &&
+      !hasInlineBreakdown &&
+      loadedBreakdowns[productId] === undefined &&
+      !loadingBreakdownIds[productId]
+    ) {
+      setLoadingBreakdownIds((prev) => ({ ...prev, [productId]: true }));
+      try {
+        const res = await inventoryApi.stock.fastDetail(productId, { include_breakdown: 'true' });
+        const rows = Array.isArray(res.data?.supplier_breakdown) ? res.data.supplier_breakdown : [];
+        setLoadedBreakdowns((prev) => ({ ...prev, [productId]: rows }));
+      } catch {
+        setLoadedBreakdowns((prev) => ({ ...prev, [productId]: [] }));
+      } finally {
+        setLoadingBreakdownIds((prev) => ({ ...prev, [productId]: false }));
+      }
+    }
+  };
 
   const products = (() => {
     if (!data) return [];
@@ -136,7 +157,7 @@ export default function StockOverview() {
 
     while (hasMore) {
       const params = { ...listBaseParams, page };
-      const response = await productsApi.list(params);
+      const response = await inventoryApi.stock.fastList(params);
       const pageData = response.data;
       const pageRows: any[] = Array.isArray(pageData?.results)
         ? pageData.results
@@ -313,8 +334,13 @@ export default function StockOverview() {
                   const available = Number(p.available_quantity) || 0;
                   const total = warehouse + available;
                   const isExpanded = !!expandedIds[p.id];
+                  const hasInlineBreakdown = Array.isArray(p.supplier_breakdown);
+                  const rawBreakdown = hasInlineBreakdown
+                    ? p.supplier_breakdown
+                    : (loadedBreakdowns[p.id] ?? []);
+                  const isLoadingBreakdown = !!loadingBreakdownIds[p.id];
                   const breakdown = sortSupplierBreakdownByDateDesc(
-                    Array.isArray(p.supplier_breakdown) ? p.supplier_breakdown : []
+                    Array.isArray(rawBreakdown) ? rawBreakdown : []
                   );
 
                   return (
@@ -332,7 +358,7 @@ export default function StockOverview() {
                               className="mt-0.5 p-1 rounded hover:bg-gray-100 text-gray-500"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setExpandedIds((prev) => ({ ...prev, [p.id]: !prev[p.id] }));
+                                void handleToggleExpand(p.id, hasInlineBreakdown);
                               }}
                               title={isExpanded ? 'Collapse' : 'Expand'}
                             >
@@ -371,7 +397,12 @@ export default function StockOverview() {
                       {isExpanded && (
                         <tr key={`${p.id}-breakdown`} className="bg-gray-50/40">
                           <td colSpan={6} className="px-4 py-3">
-                            {breakdown.length === 0 ? (
+                            {isLoadingBreakdown ? (
+                              <div className="flex items-center gap-2 text-xs text-gray-500">
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                Loading purchase breakdown…
+                              </div>
+                            ) : breakdown.length === 0 ? (
                               <div className="text-xs text-gray-500">No purchase breakdown available.</div>
                             ) : (
                               <div className="overflow-x-auto border border-gray-100 rounded-md bg-white">

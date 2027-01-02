@@ -399,6 +399,11 @@ def _optimized_product_list_internal(request):
                     'tag': row['tag'],
                 })
 
+    include_prices = str(request.query_params.get('include_prices', '')).lower() in ('true', '1', 'yes')
+    if page_results and (not is_lite or include_prices) and tag in (None, '', 'new'):
+        from backend.catalog.serializers import prefetch_supplier_breakdowns_for_products
+        prefetch_supplier_breakdowns_for_products(page_results)
+
     context = {
         'request': request,
         'active_cart_barcodes': active_cart_barcodes,

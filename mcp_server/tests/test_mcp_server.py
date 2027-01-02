@@ -22,6 +22,7 @@ class MCPServerToolTests(unittest.IsolatedAsyncioTestCase):
             "fetch",
             "search_products",
             "list_products",
+            "check_product_stock",
             "get_product",
             "list_categories",
             "list_brands",
@@ -29,6 +30,7 @@ class MCPServerToolTests(unittest.IsolatedAsyncioTestCase):
             "list_stock",
             "list_low_stock",
             "list_out_of_stock",
+            "get_mcp_tool_history",
             "list_invoices",
             "get_invoice",
             "search_credit_customers",
@@ -55,7 +57,21 @@ class MCPServerToolTests(unittest.IsolatedAsyncioTestCase):
     async def test_chatgpt_search_and_fetch_contract(self) -> None:
         async def fake_get(path: str, params=None):
             if path == "/search/":
-                return {"results": [{"id": 12, "name": "USB-C Cable", "sku": "USB-12"}]}
+                return {
+                    "products": [
+                        {
+                            "id": 12,
+                            "name": "USB-C Cable",
+                            "sku": "USB-12",
+                            "stock_quantity": 15.0,
+                            "available_quantity": 10.0,
+                            "shop_stock": 10.0,
+                            "warehouse_stock": 5.0,
+                            "stock_bifurcation": "15 AMS",
+                        }
+                    ],
+                    "variants": [],
+                }
             if path == "/credit/customers/search/":
                 return [{"credit_customer_id": 7, "name": "Acme Traders", "phone": "+919999999999"}]
             if path == "/products/12/":
@@ -66,11 +82,146 @@ class MCPServerToolTests(unittest.IsolatedAsyncioTestCase):
             search_res = await server.search("USB")
             self.assertEqual(len(search_res["results"]), 2)
             self.assertEqual(search_res["results"][0]["id"], "product:12")
+            self.assertIn('"available_quantity": 10.0', search_res["results"][0]["text"])
+            self.assertIn('"total_stock": 15.0', search_res["results"][0]["text"])
             self.assertEqual(search_res["results"][1]["id"], "credit_customer:7")
 
             fetch_res = await server.fetch("product:12")
             self.assertEqual(fetch_res["id"], "product:12")
             self.assertEqual(fetch_res["data"]["name"], "USB-C Cable")
+
+    async def test_check_product_stock_and_stock_tools(self) -> None:
+        seen_calls: list[tuple[str, dict]] = []
+
+        async def fake_get(path: str, params=None):
+            seen_calls.append((path, dict(params or {})))
+            if path == "/stock/fast/":
+                if (params or {}).get("summary_only") == "true":
+                    return {
+                        "source": "product_stock_summary_view",
+                        "summary": {"total_products": 100, "in_stock_count": 80, "low_stock_count": 5, "out_of_stock_count": 20},
+                    }
+                return {
+                    "source": "product_stock_summary_view",
+                    "count": 1,
+                    "page": 1,
+                    "page_size": 20,
+                    "next": None,
+                    "results": [
+                        {
+                            "id": 101,
+                            "product_id": 101,
+                            "name": "FOLDER BKC 8A",
+                            "sku": "FB-8A",
+                            "category_name": "Folders",
+                            "brand_name": "BKC",
+                            "track_inventory": True,
+                            "low_stock_threshold": 5,
+                            "total_stock": 18,
+                            "available_quantity": 12.0,
+                            "shop_stock": 12.0,
+                            "warehouse_stock": 6.0,
+                            "purchase_price": 400.0,
+                            "selling_price": 500.0,
+                            "stock_status": "in_stock",
+                        }
+                    ],
+                }
+            if path == "/stock/fast/101/":
+                return {
+                    "id": 101,
+                    "product_id": 101,
+                    "name": "FOLDER BKC 8A",
+                    "sku": "FB-8A",
+                    "total_stock": 18,
+                    "available_quantity": 12.0,
+                    "shop_stock": 12.0,
+                    "warehouse_stock": 6.0,
+                    "supplier_breakdown": [{"supplier": "AMS", "shop_barcode_count": 12.0}],
+                }
+            if path == "/reports/stock-ordering/":
+                return {
+                    "low_stock": [
+                        {"product__id": 201, "product__name": "Folder Low", "available_quantity": 1}
+                    ],
+                    "out_of_stock": [
+                        {"product__id": 202, "product__name": "Folder OOS", "available_quantity": 0}
+                    ],
+                }
+            raise AssertionError(f"Unexpected GET {path}")
+
+        with patch.object(server._client, "get", side_effect=fake_get):
+            res = await server.check_product_stock(query="FOLDER BKC 8A")
+            self.assertEqual(res["source"], "product_stock_summary_view")
+            self.assertEqual(res["count"], 1)
+            prod = res["products"][0]
+            self.assertEqual(prod["total_stock"], 18)
+            self.assertEqual(prod["available_quantity"], 12.0)
+            self.assertEqual(prod["shop_stock"], 12.0)
+            self.assertEqual(prod["warehouse_stock"], 6.0)
+            self.assertEqual(seen_calls[0][0], "/stock/fast/")
+            self.assertEqual(seen_calls[0][1]["search"], "FOLDER BKC 8A")
+
+            summary = await server.check_product_stock(summary_only=True)
+            self.assertEqual(summary["summary"]["total_products"], 100)
+
+            by_id = await server.check_product_stock(product_id=101)
+            self.assertEqual(by_id["count"], 1)
+            self.assertEqual(by_id["products"][0]["id"], 101)
+            self.assertEqual(seen_calls[-1][0], "/stock/fast/101/")
+
+            stock_res = await server.list_stock(search="folder", in_stock=True, page=1, page_size=15)
+            self.assertEqual(seen_calls[-1][0], "/stock/fast/")
+            self.assertEqual(seen_calls[-1][1]["limit"], 15)
+            self.assertEqual(seen_calls[-1][1]["in_stock"], "true")
+            self.assertEqual(stock_res["source"], "product_stock_summary_view")
+
+            low_res = await server.list_low_stock(store=2, search="folder", page=1, page_size=10)
+            self.assertEqual(seen_calls[-1][0], "/reports/stock-ordering/")
+            self.assertEqual(seen_calls[-1][1]["store"], 2)
+            self.assertEqual(low_res["count"], 1)
+            self.assertEqual(low_res["results"][0]["product__id"], 201)
+
+            oos_res = await server.list_out_of_stock(store=2, search="folder", page=1, page_size=10)
+            self.assertEqual(seen_calls[-1][0], "/reports/stock-ordering/")
+            self.assertEqual(oos_res["count"], 1)
+            self.assertEqual(oos_res["results"][0]["product__id"], 202)
+
+    async def test_tool_call_history_recording_and_analytics(self) -> None:
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            log_path = str(Path(tmpdir) / "mcp_history.jsonl")
+            with patch.dict(os.environ, {"MCP_HISTORY_LOG_PATH": log_path, "MCP_HISTORY_ENABLED": "true"}):
+                async def fake_get(path: str, params=None):
+                    if path == "/products/":
+                        return {"count": 1, "results": [{"id": 1, "name": "Cable", "stock_quantity": 5}]}
+                    raise RuntimeError("boom")
+
+                with patch.object(server._client, "get", side_effect=fake_get):
+                    await server.mcp._tool_manager.call_tool(
+                        "check_product_stock",
+                        {"query": "Cable"},
+                    )
+                    with self.assertRaises(Exception):
+                        await server.mcp._tool_manager.call_tool(
+                            "get_product",
+                            {"product_id": 999},
+                        )
+
+                history = await server.get_mcp_tool_history(limit=20)
+                self.assertEqual(history["total_recorded"], 2)
+                self.assertEqual(history["summary"]["error_count"], 1)
+                self.assertEqual(history["entries"][0]["tool_name"], "get_product")
+                self.assertFalse(history["entries"][0]["ok"])
+                self.assertEqual(history["entries"][1]["tool_name"], "check_product_stock")
+                self.assertTrue(history["entries"][1]["ok"])
+                self.assertEqual(history["summary"]["top_queries"][0]["query"], "query=Cable")
+
+                errors_only = await server.get_mcp_tool_history(only_errors=True)
+                self.assertEqual(errors_only["matched"], 1)
+                self.assertEqual(errors_only["entries"][0]["tool_name"], "get_product")
 
     async def test_add_credit_cart_item_enforces_quantity_only_zero_price(self) -> None:
         with self.assertRaises(ValueError):
@@ -486,6 +637,17 @@ class MCPServerHTTPTests(unittest.TestCase):
                 self.assertEqual(auth.status_code, 200)
                 body = auth.json()
                 self.assertEqual(body["result"]["serverInfo"]["name"], "inventory-manager")
+
+                unauth_hist = client.get("/history")
+                self.assertEqual(unauth_hist.status_code, 401)
+
+                auth_hist = client.get(
+                    "/history",
+                    headers={"Authorization": "Bearer secret-test-token"},
+                )
+                self.assertEqual(auth_hist.status_code, 200)
+                self.assertIn("entries", auth_hist.json())
+                self.assertIn("summary", auth_hist.json())
 
     def test_oauth_discovery_and_pkce_flow_for_gemini_and_chatgpt(self) -> None:
         import base64

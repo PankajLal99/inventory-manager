@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from datetime import timedelta
 from decimal import Decimal
 from django.core.cache import cache
 from django.db import close_old_connections, transaction
@@ -112,6 +113,25 @@ def capture_previous_attendance_times(sender, instance: Attendance, **kwargs):
     instance._prev_status = prev['status'] if prev else None
 
 
+_ATTENDANCE_ALERT_MAX_AGE = timedelta(hours=3)
+
+
+def _is_recent_attendance_event(att_date, event_ts) -> bool:
+    """Allow live today punches and recent overnight check-outs (within 3h); skip past/stale backfills."""
+    now = timezone.now()
+    today = timezone.localdate(now)
+    if att_date is None or att_date > today:
+        return False
+    if event_ts is None:
+        return att_date == today
+    ts = event_ts
+    if timezone.is_naive(ts):
+        ts = timezone.make_aware(ts, timezone.get_current_timezone())
+    if att_date < today - timedelta(days=1):
+        return False
+    return (now - ts) <= _ATTENDANCE_ALERT_MAX_AGE
+
+
 @receiver(post_save, sender=Attendance)
 def dispatch_waba_on_attendance_save(sender, instance: Attendance, created: bool, **kwargs):
     """Send check-in / check-out notification to tagged WABA group when employee punches in/out."""
@@ -140,6 +160,24 @@ def dispatch_waba_on_attendance_save(sender, instance: Attendance, created: bool
         )
     )
     checked_out_now = prev_out is None and instance.check_out_time is not None
+
+    if checked_in_now and not _is_recent_attendance_event(instance.date, instance.check_in_time):
+        logger.info(
+            'Skipping stale WABA check-in alert for attendance_id=%s date=%s check_in=%s',
+            instance.pk,
+            instance.date,
+            instance.check_in_time,
+        )
+        checked_in_now = False
+
+    if checked_out_now and not _is_recent_attendance_event(instance.date, instance.check_out_time):
+        logger.info(
+            'Skipping stale WABA check-out alert for attendance_id=%s date=%s check_out=%s',
+            instance.pk,
+            instance.date,
+            instance.check_out_time,
+        )
+        checked_out_now = False
 
     if not checked_in_now and not checked_out_now:
         return

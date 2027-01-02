@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import re
+import time
 from typing import Any
 
 from mcp.server.fastmcp import FastMCP
@@ -30,9 +31,11 @@ from .api_catalog import API_CATALOG, APIEndpoint
 from .client import (
     InventoryAPIClient,
     get_api_base_url,
+    get_request_auth_context,
     reset_request_auth_context,
     set_request_auth_context,
 )
+from .history import query_tool_history, record_tool_call
 from .oauth import decode_oauth_bearer, is_oauth_enabled, oauth_routes
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True)
@@ -64,6 +67,15 @@ mcp = FastMCP(
         "Inventory Manager MCP server in Code Mode. Always prefer `read_api_batch` to fetch "
         "multiple read-only GET endpoints in parallel in a single call instead of calling tools "
         "one at a time. Use `list_apis` first if you need exact endpoint names or routes. "
+        "STOCK & AVAILABILITY: In Inventory Manager, stock is barcode-based (`new` + `returned` "
+        "barcodes excluding draft/deleted purchases, sold items, and active cart reservations), "
+        "with shop vs warehouse quantities from finalized purchases. For ANY stock or available-stock "
+        "query, ALWAYS use `check_product_stock` (or `list_low_stock` / `list_out_of_stock`). "
+        "In `check_product_stock`, `total_stock` is total available barcodes (`new`+`returned`), "
+        "`available_quantity` / `shop_stock` is shop-available stock, and `warehouse_stock` is "
+        "warehouse-available stock. "
+        "Use `get_mcp_tool_history` when the admin asks to inspect recent MCP tool calls, user "
+        "queries, errors, or truncated responses. "
         "To create a purchase, ALWAYS use `create_draft_purchase` (creates a draft purchase for "
         "user review/approval) and NEVER finalize a purchase unless the user explicitly asks to "
         "approve/finalize it. "
@@ -111,18 +123,37 @@ async def search(query: str) -> dict[str, Any]:
 
     try:
         prod_data = await _client.get("/search/", params={"type": "product", "q": query, "limit": 10})
-        products = prod_data.get("results", prod_data) if isinstance(prod_data, dict) else prod_data
+        if isinstance(prod_data, dict):
+            products = prod_data.get("products")
+            if not isinstance(products, list):
+                products = prod_data.get("results", [])
+        else:
+            products = prod_data
         if isinstance(products, list):
             for item in products[:10]:
                 pid = item.get("id")
                 name = item.get("name") or item.get("title") or f"Product #{pid}"
                 sku = item.get("sku") or ""
+                compact_item = {
+                    "id": pid,
+                    "name": name,
+                    "sku": sku,
+                    "category_name": item.get("category_name"),
+                    "brand_name": item.get("brand_name"),
+                    "total_stock": item.get("stock_quantity"),
+                    "available_quantity": item.get("available_quantity"),
+                    "shop_stock": item.get("shop_stock"),
+                    "warehouse_stock": item.get("warehouse_stock"),
+                    "stock_bifurcation": item.get("stock_bifurcation"),
+                    "selling_price": item.get("selling_price"),
+                    "purchase_price": item.get("purchase_price"),
+                }
                 results.append(
                     {
                         "id": f"product:{pid}",
                         "title": f"{name}" + (f" ({sku})" if sku else ""),
                         "url": f"{base}/products/{pid}/",
-                        "text": json.dumps(item, default=str),
+                        "text": json.dumps(compact_item, default=str),
                     }
                 )
     except Exception:
@@ -202,20 +233,181 @@ async def list_products(
     search: str = "",
     category: int | None = None,
     brand: int | None = None,
+    in_stock: bool | None = None,
+    low_stock: bool | None = None,
+    out_of_stock: bool | None = None,
+    tag: str = "",
+    search_mode: str = "",
     page: int = 1,
     page_size: int = 20,
 ) -> Any:
-    """List catalog products with optional search, category, brand, and pagination."""
-    return await _client.get(
-        "/products/",
-        params={
-            "search": search,
-            "category": category,
-            "brand": brand,
-            "page": max(1, page),
-            "page_size": _cap_limit(page_size),
-        },
-    )
+    """List catalog products with optional search, category, brand, stock filters, and pagination."""
+    params: dict[str, Any] = {
+        "search": search,
+        "category": category,
+        "brand": brand,
+        "page": max(1, page),
+        "limit": _cap_limit(page_size),
+    }
+    if in_stock is True:
+        params["in_stock"] = "true"
+    if low_stock is True:
+        params["low_stock"] = "true"
+    if out_of_stock is True:
+        params["out_of_stock"] = "true"
+    if tag.strip():
+        params["tag"] = tag.strip()
+    if search_mode.strip():
+        params["search_mode"] = search_mode.strip()
+    elif search.strip():
+        params["search_mode"] = "name_only"
+    return await _client.get("/products/", params=params)
+
+
+def _format_product_stock_row(item: dict[str, Any], *, include_breakdown: bool = False) -> dict[str, Any]:
+    row: dict[str, Any] = {
+        "id": item.get("id") or item.get("product_id"),
+        "name": item.get("name") or item.get("product_name"),
+        "sku": item.get("sku"),
+        "category_name": item.get("category_name"),
+        "brand_name": item.get("brand_name"),
+        "track_inventory": item.get("track_inventory"),
+        "low_stock_threshold": item.get("low_stock_threshold"),
+        "total_stock": item.get("stock_quantity"),
+        "available_quantity": item.get("available_quantity"),
+        "shop_stock": item.get("shop_stock"),
+        "warehouse_stock": item.get("warehouse_stock"),
+        "stock_bifurcation": item.get("stock_bifurcation") or "",
+        "price_bifurcation": item.get("price_bifurcation") or "",
+        "purchase_price": item.get("purchase_price"),
+        "selling_price": item.get("selling_price"),
+    }
+    if include_breakdown:
+        row["supplier_breakdown"] = item.get("supplier_breakdown") or []
+    return row
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def check_product_stock(
+    query: str = "",
+    product_id: int | None = None,
+    category: int | None = None,
+    brand: int | None = None,
+    in_stock: bool | None = None,
+    low_stock: bool | None = None,
+    out_of_stock: bool | None = None,
+    include_breakdown: bool = False,
+    summary_only: bool = False,
+    page: int = 1,
+    limit: int = 20,
+) -> dict[str, Any]:
+    """Check ultra-fast barcode-based product stock and available stock (shop vs warehouse).
+
+    Backed by the database SQL VIEW (`GET /stock/fast/` -> `product_stock_summary_view`) with
+    Redis caching (single SQL query, no N+1 overhead). Falls back to `/products/` if the view
+    endpoint is unavailable.
+    - `total_stock`: available `new` + `returned` barcodes (excluding draft/deleted purchases,
+      sold items, and active cart reservations).
+    - `available_quantity` / `shop_stock`: shop-available stock (`max(0, total_stock - warehouse)`).
+    - `warehouse_stock`: warehouse-available stock.
+    - `summary_only=True`: returns instant global stock counts & unit totals in 1 query.
+    """
+    if product_id is not None:
+        try:
+            item = await _client.get(
+                f"/stock/fast/{product_id}/",
+                params={"include_breakdown": "true"},
+            )
+            if isinstance(item, dict):
+                return {"source": "product_stock_summary_view", "count": 1, "products": [item]}
+        except Exception:
+            pass
+        item = await _client.get(f"/products/{product_id}/")
+        if not isinstance(item, dict):
+            return {"source": "barcodes", "count": 0, "products": []}
+        return {
+            "source": "barcodes",
+            "count": 1,
+            "products": [_format_product_stock_row(item, include_breakdown=True)],
+        }
+
+    fast_params: dict[str, Any] = {
+        "page": max(1, page),
+        "limit": _cap_limit(limit),
+    }
+    clean_query = query.strip()
+    if clean_query:
+        fast_params["search"] = clean_query
+    if category is not None:
+        fast_params["category"] = category
+    if brand is not None:
+        fast_params["brand"] = brand
+    if in_stock is True:
+        fast_params["in_stock"] = "true"
+    if low_stock is True:
+        fast_params["low_stock"] = "true"
+    if out_of_stock is True:
+        fast_params["out_of_stock"] = "true"
+    if include_breakdown:
+        fast_params["include_breakdown"] = "true"
+    if summary_only:
+        fast_params["summary_only"] = "true"
+
+    try:
+        fast_data = await _client.get("/stock/fast/", params=fast_params)
+        if isinstance(fast_data, dict):
+            if summary_only and "summary" in fast_data:
+                return fast_data
+            return {
+                "source": fast_data.get("source", "product_stock_summary_view"),
+                "query": clean_query,
+                "count": fast_data.get("count", len(fast_data.get("results", []))),
+                "page": fast_data.get("page", max(1, page)),
+                "page_size": fast_data.get("page_size", _cap_limit(limit)),
+                "next": fast_data.get("next"),
+                "products": fast_data.get("results", []),
+            }
+    except Exception:
+        pass
+
+    # Fallback to /products/ if /stock/fast/ migration has not been applied yet
+    params: dict[str, Any] = {
+        "tag": "new",
+        "exclude_other_custom": "true",
+        "page": max(1, page),
+        "limit": _cap_limit(limit),
+    }
+    if clean_query:
+        params["search"] = clean_query
+        params["search_mode"] = "name_only"
+    if category is not None:
+        params["category"] = category
+    if brand is not None:
+        params["brand"] = brand
+    if in_stock is True:
+        params["in_stock"] = "true"
+    if low_stock is True:
+        params["low_stock"] = "true"
+    if out_of_stock is True:
+        params["out_of_stock"] = "true"
+
+    data = await _client.get("/products/", params=params)
+    raw_items = data.get("results", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
+    show_breakdown = include_breakdown or len(raw_items) <= 3
+    formatted = [
+        _format_product_stock_row(item, include_breakdown=show_breakdown)
+        for item in raw_items
+        if isinstance(item, dict)
+    ]
+    return {
+        "source": "barcodes",
+        "query": clean_query,
+        "count": data.get("count", len(formatted)) if isinstance(data, dict) else len(formatted),
+        "page": data.get("page", max(1, page)) if isinstance(data, dict) else max(1, page),
+        "page_size": data.get("page_size", _cap_limit(limit)) if isinstance(data, dict) else _cap_limit(limit),
+        "next": data.get("next") if isinstance(data, dict) else None,
+        "products": formatted,
+    }
 
 
 @mcp.tool(annotations=READ_ONLY)
@@ -246,26 +438,107 @@ async def list_stores() -> Any:
 async def list_stock(
     store: int | None = None,
     search: str = "",
+    in_stock: bool | None = None,
     page: int = 1,
     page_size: int = 20,
 ) -> Any:
-    """List inventory stock levels, optionally filtered by store ID and search query."""
-    return await _client.get(
-        "/stock/",
-        params={"store": store, "search": search, "page": max(1, page), "page_size": _cap_limit(page_size)},
+    """List barcode-based inventory stock levels using the same `/products/` calculation as Stock Overview."""
+    return await check_product_stock(
+        query=search,
+        in_stock=in_stock,
+        page=page,
+        limit=page_size,
     )
 
 
-@mcp.tool(annotations=READ_ONLY)
-async def list_low_stock(store: int | None = None) -> Any:
-    """List products that are currently low on stock."""
-    return await _client.get("/stock/low/", params={"store": store})
+def _filter_stock_alert_rows(
+    rows: list[dict[str, Any]],
+    *,
+    search: str = "",
+    page: int = 1,
+    page_size: int = 30,
+) -> dict[str, Any]:
+    clean_search = search.strip().lower()
+    filtered = rows
+    if clean_search:
+        tokens = [t for t in clean_search.split() if t]
+        filtered = [
+            r
+            for r in rows
+            if all(
+                tok
+                in (
+                    f"{r.get('product__name', '')} {r.get('product__sku', '')} "
+                    f"{r.get('supplier__name', '')}"
+                ).lower()
+                for tok in tokens
+            )
+        ]
+    safe_page = max(1, page)
+    safe_limit = _cap_limit(page_size)
+    total = len(filtered)
+    offset = (safe_page - 1) * safe_limit
+    page_rows = filtered[offset : offset + safe_limit]
+    return {
+        "source": "barcodes",
+        "count": total,
+        "page": safe_page,
+        "page_size": safe_limit,
+        "next": safe_page + 1 if offset + safe_limit < total else None,
+        "results": page_rows,
+    }
 
 
 @mcp.tool(annotations=READ_ONLY)
-async def list_out_of_stock(store: int | None = None) -> Any:
-    """List products that are currently out of stock."""
-    return await _client.get("/stock/out-of-stock/", params={"store": store})
+async def list_low_stock(
+    store: int | None = None,
+    search: str = "",
+    page: int = 1,
+    page_size: int = 30,
+) -> Any:
+    """List products that are currently low on stock (uses `/reports/stock-ordering/` barcode calculation)."""
+    data = await _client.get("/reports/stock-ordering/", params={"store": store})
+    rows = data.get("low_stock", []) if isinstance(data, dict) else []
+    return _filter_stock_alert_rows(rows, search=search, page=page, page_size=page_size)
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def list_out_of_stock(
+    store: int | None = None,
+    search: str = "",
+    page: int = 1,
+    page_size: int = 30,
+) -> Any:
+    """List products that are currently out of stock (uses `/reports/stock-ordering/` barcode calculation)."""
+    data = await _client.get("/reports/stock-ordering/", params={"store": store})
+    rows = data.get("out_of_stock", []) if isinstance(data, dict) else []
+    return _filter_stock_alert_rows(rows, search=search, page=page, page_size=page_size)
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def get_mcp_tool_history(
+    limit: int = 50,
+    tool_name: str = "",
+    username: str = "",
+    only_errors: bool = False,
+    only_truncated: bool = False,
+    search: str = "",
+    since: str = "",
+) -> dict[str, Any]:
+    """Inspect recorded MCP tool call history and analytics (who asked what, errors, truncations).
+
+    Use this to audit what users have been asking via Inventory MCP and identify tools that
+    failed, returned truncated payloads, or need improvement.
+    """
+    return query_tool_history(
+        limit=limit,
+        tool_name=tool_name,
+        username=username,
+        only_errors=only_errors,
+        only_truncated=only_truncated,
+        search=search,
+        since=since,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1516,6 +1789,10 @@ def _configure_tool_mode() -> None:
         keep = {
             "search",
             "fetch",
+            "check_product_stock",
+            "list_low_stock",
+            "list_out_of_stock",
+            "get_mcp_tool_history",
             "list_apis",
             "read_api_batch",
             "get_whatsapp_overview",
@@ -1541,7 +1818,62 @@ def _configure_tool_mode() -> None:
         _register_catalog_tools()
 
 
+def _install_tool_history_hook() -> None:
+    """Wrap FastMCP ToolManager.call_tool once so every MCP tool call is recorded."""
+    tool_mgr = mcp._tool_manager
+    if getattr(tool_mgr, "_inventory_history_wrapped", False):
+        return
+    original_call_tool = tool_mgr.call_tool
+
+    async def _tracked_call_tool(
+        name: str,
+        arguments: dict[str, Any],
+        context: Any = None,
+        convert_result: bool = False,
+    ) -> Any:
+        started = time.monotonic()
+        ctx = get_request_auth_context() or {}
+        try:
+            result = await original_call_tool(
+                name,
+                arguments,
+                context=context,
+                convert_result=convert_result,
+            )
+        except Exception as exc:
+            if name != "get_mcp_tool_history":
+                record_tool_call(
+                    tool_name=name,
+                    arguments=arguments,
+                    duration_ms=(time.monotonic() - started) * 1000.0,
+                    ok=False,
+                    error=str(exc),
+                    username=ctx.get("username", ""),
+                    client_id=ctx.get("client_id", ""),
+                    user_agent=ctx.get("user_agent", ""),
+                    transport=ctx.get("transport", "stdio"),
+                )
+            raise
+        if name != "get_mcp_tool_history":
+            record_tool_call(
+                tool_name=name,
+                arguments=arguments,
+                duration_ms=(time.monotonic() - started) * 1000.0,
+                ok=True,
+                result=result,
+                username=ctx.get("username", ""),
+                client_id=ctx.get("client_id", ""),
+                user_agent=ctx.get("user_agent", ""),
+                transport=ctx.get("transport", "stdio"),
+            )
+        return result
+
+    tool_mgr.call_tool = _tracked_call_tool  # type: ignore[method-assign]
+    tool_mgr._inventory_history_wrapped = True  # type: ignore[attr-defined]
+
+
 _configure_tool_mode()
+_install_tool_history_hook()
 
 
 # ---------------------------------------------------------------------------
@@ -1549,22 +1881,35 @@ _configure_tool_mode()
 # ---------------------------------------------------------------------------
 
 def _resolve_auth_context(request: Request, expected_token: str) -> tuple[bool, dict[str, str] | None]:
+    user_agent = request.headers.get("user-agent", "")
     auth_header = request.headers.get("authorization", "")
     if auth_header.lower().startswith("bearer "):
         token = auth_header[7:].strip()
         if expected_token and hmac.compare_digest(token, expected_token):
-            return True, None
+            return True, {
+                "username": "service-token",
+                "user_agent": user_agent,
+                "transport": "http",
+            }
         if is_oauth_enabled():
             claims = decode_oauth_bearer(token)
             if claims is not None:
                 return True, {
+                    "username": str(claims.get("sub", "")),
+                    "client_id": str(claims.get("client_id", "")),
+                    "user_agent": user_agent,
+                    "transport": "http",
                     "django_access": str(claims.get("django_access", "")),
                     "django_refresh": str(claims.get("django_refresh", "")),
                     "api_url": str(claims.get("api_url", "")),
                 }
     api_key = request.headers.get("x-api-key", "").strip()
     if api_key and expected_token and hmac.compare_digest(api_key, expected_token):
-        return True, None
+        return True, {
+            "username": "api-key",
+            "user_agent": user_agent,
+            "transport": "http",
+        }
     return False, None
 
 
@@ -1593,7 +1938,27 @@ def build_http_app(transport: str = "streamable-http") -> Starlette:
     async def health(_request: Request) -> JSONResponse:
         return JSONResponse({"status": "ok", "service": "inventory-manager-mcp", "transport": transport})
 
-    routes = [Route("/health", health, methods=["GET"])]
+    async def history_endpoint(request: Request) -> JSONResponse:
+        q = request.query_params
+        try:
+            limit_val = int(q.get("limit", "50"))
+        except ValueError:
+            limit_val = 50
+        data = query_tool_history(
+            limit=limit_val,
+            tool_name=q.get("tool_name", ""),
+            username=q.get("username", ""),
+            only_errors=q.get("only_errors", "").lower() in ("1", "true", "yes"),
+            only_truncated=q.get("only_truncated", "").lower() in ("1", "true", "yes"),
+            search=q.get("search", ""),
+            since=q.get("since", ""),
+        )
+        return JSONResponse(data)
+
+    routes = [
+        Route("/health", health, methods=["GET"]),
+        Route("/history", history_endpoint, methods=["GET"]),
+    ]
     if is_oauth_enabled():
         routes.extend(oauth_routes())
     routes.append(Mount("/", app=inner_app))

@@ -423,41 +423,21 @@ class ProductSerializer(serializers.ModelSerializer):
         ]
 
 
-def _get_supplier_breakdown_for_product(obj, exclude_fully_zero_rows=False):
-    """
-    One row per purchase batch (PurchaseItem). Warehouse/Shop from that item; Shop Qty = available
-    (shop_quantity - sold - in-cart) for that batch. Ordered by purchase date (newest first), then supplier name.
-    If exclude_fully_zero_rows=True, omit rows where both shop and warehouse available qty are <= 0.
-    """
-    from backend.purchasing.models import PurchaseItem
-    from django.db.models import Count
-
-    items = list(
-        PurchaseItem.objects.filter(
-            product=obj,
-            purchase__status='finalized',
-            purchase__deleted_at__isnull=True,
-        )
-        .select_related('purchase__supplier')
-        .order_by(
-            '-purchase__purchase_date',
-            '-purchase__created_at',
-            '-purchase__id',
-            '-id',
-        )
-    )
+def _compute_supplier_breakdown_from_data(
+    track_inventory,
+    items,
+    used_pairs,
+    nr_pairs,
+    untracked_sold=0.0,
+    exclude_fully_zero_rows=False,
+):
     if not items:
         return []
 
-    # "used" means sold, defective, or currently in-cart.
-    # Attribute by purchase_item first, then purchase (if purchase_item_id is null),
-    # then unlinked FIFO across batches so sold stock is never left showing as available.
     used_per_item = {}
     used_by_purchase = {}
     unlinked_used = 0.0
-    for pi_id, p_id in obj.barcodes.filter(
-        tag__in=['sold', 'defective', 'in-cart'],
-    ).values_list('purchase_item_id', 'purchase_id'):
+    for pi_id, p_id in used_pairs:
         if pi_id is not None:
             used_per_item[pi_id] = used_per_item.get(pi_id, 0.0) + 1.0
         elif p_id is not None:
@@ -465,20 +445,7 @@ def _get_supplier_breakdown_for_product(obj, exclude_fully_zero_rows=False):
         else:
             unlinked_used += 1.0
 
-    # Non-tracked products record sales via InvoiceItem without marking individual barcodes sold.
-    if not obj.track_inventory:
-        from backend.pos.models import InvoiceItem
-        from django.db.models import Sum
-
-        sold_agg = (
-            InvoiceItem.objects.filter(
-                product=obj,
-                invoice__status__in=['paid', 'credit', 'partial'],
-            )
-            .exclude(invoice__invoice_type='pending')
-            .aggregate(total=Sum('quantity'))
-        )
-        untracked_sold = float(sold_agg['total'] or 0)
+    if not track_inventory:
         barcode_used_total = sum(used_per_item.values()) + sum(used_by_purchase.values()) + unlinked_used
         if untracked_sold > barcode_used_total:
             unlinked_used += untracked_sold - barcode_used_total
@@ -511,23 +478,7 @@ def _get_supplier_breakdown_for_product(obj, exclude_fully_zero_rows=False):
 
         computed_by_item_id[item.id] = [whse_allocated, shop_allocated, shop_available, whse_available]
 
-    # For tracked inventory, total shop_available cannot exceed actual available
-    # (new + returned) barcodes, including when zero barcodes exist. Attribute remaining
-    # new/returned barcodes to their purchase_item (then purchase, then newest-first)
-    # so sold-out batches drop to 0.
-    if obj.track_inventory:
-        prefetched = getattr(obj, '_prefetched_objects_cache', {}).get('barcodes')
-        if prefetched is not None:
-            nr_pairs = [
-                (b.purchase_item_id, b.purchase_id)
-                for b in prefetched
-                if b.tag in ('new', 'returned')
-            ]
-        else:
-            nr_pairs = list(
-                obj.barcodes.filter(tag__in=['new', 'returned']).values_list('purchase_item_id', 'purchase_id')
-            )
-
+    if track_inventory:
         total_nr = float(len(nr_pairs))
         total_shop_avail = sum(vals[2] for vals in computed_by_item_id.values())
         if total_shop_avail > total_nr:
@@ -591,6 +542,151 @@ def _get_supplier_breakdown_for_product(obj, exclude_fully_zero_rows=False):
         reverse=True,
     )
     return breakdown
+
+
+def prefetch_supplier_breakdowns_for_products(products):
+    """Bulk-compute supplier breakdowns for a page of products in 2-3 SQL queries (eliminates N+1)."""
+    products_list = [p for p in products if getattr(p, 'id', None)]
+    if not products_list:
+        return {}
+
+    from backend.purchasing.models import PurchaseItem
+
+    product_ids = [p.id for p in products_list]
+    items_by_product = {pid: [] for pid in product_ids}
+    for item in (
+        PurchaseItem.objects.filter(
+            product_id__in=product_ids,
+            purchase__status='finalized',
+            purchase__deleted_at__isnull=True,
+        )
+        .select_related('purchase__supplier')
+        .order_by(
+            '-purchase__purchase_date',
+            '-purchase__created_at',
+            '-purchase__id',
+            '-id',
+        )
+    ):
+        items_by_product[item.product_id].append(item)
+
+    used_by_product = {pid: [] for pid in product_ids}
+    nr_by_product = {pid: [] for pid in product_ids}
+    for pid, tag, pi_id, pur_id in Barcode.objects.filter(
+        product_id__in=product_ids,
+        tag__in=['sold', 'defective', 'in-cart', 'new', 'returned'],
+    ).values_list('product_id', 'tag', 'purchase_item_id', 'purchase_id'):
+        if tag in ('new', 'returned'):
+            nr_by_product[pid].append((pi_id, pur_id))
+        else:
+            used_by_product[pid].append((pi_id, pur_id))
+
+    untracked_ids = [p.id for p in products_list if not p.track_inventory]
+    untracked_sold_map = {}
+    if untracked_ids:
+        from backend.pos.models import InvoiceItem
+
+        untracked_sold_map = {
+            row['product_id']: float(row['total'] or 0)
+            for row in InvoiceItem.objects.filter(
+                product_id__in=untracked_ids,
+                invoice__status__in=['paid', 'credit', 'partial'],
+            )
+            .exclude(invoice__invoice_type='pending')
+            .values('product_id')
+            .annotate(total=Sum('quantity'))
+        }
+
+    result_by_id = {}
+    for prod in products_list:
+        full_rows = _compute_supplier_breakdown_from_data(
+            prod.track_inventory,
+            items_by_product.get(prod.id, []),
+            used_by_product.get(prod.id, []),
+            nr_by_product.get(prod.id, []),
+            untracked_sold=untracked_sold_map.get(prod.id, 0.0),
+            exclude_fully_zero_rows=False,
+        )
+        non_zero_rows = [
+            row for row in full_rows
+            if (row.get('shop_barcode_count') or 0) > 0 or (row.get('warehouse_available') or 0) > 0
+        ]
+        setattr(prod, '_supplier_breakdown_cache', {False: full_rows, True: non_zero_rows})
+        result_by_id[prod.id] = non_zero_rows
+    return result_by_id
+
+
+def _get_supplier_breakdown_for_product(obj, exclude_fully_zero_rows=False):
+    """
+    One row per purchase batch (PurchaseItem). Warehouse/Shop from that item; Shop Qty = available
+    (shop_quantity - sold - in-cart) for that batch. Ordered by purchase date (newest first), then supplier name.
+    If exclude_fully_zero_rows=True, omit rows where both shop and warehouse available qty are <= 0.
+    """
+    cached = getattr(obj, '_supplier_breakdown_cache', None)
+    if isinstance(cached, dict) and bool(exclude_fully_zero_rows) in cached:
+        return cached[bool(exclude_fully_zero_rows)]
+
+    from backend.purchasing.models import PurchaseItem
+
+    items = list(
+        PurchaseItem.objects.filter(
+            product=obj,
+            purchase__status='finalized',
+            purchase__deleted_at__isnull=True,
+        )
+        .select_related('purchase__supplier')
+        .order_by(
+            '-purchase__purchase_date',
+            '-purchase__created_at',
+            '-purchase__id',
+            '-id',
+        )
+    )
+    if not items:
+        return []
+
+    used_pairs = list(
+        obj.barcodes.filter(
+            tag__in=['sold', 'defective', 'in-cart'],
+        ).values_list('purchase_item_id', 'purchase_id')
+    )
+
+    untracked_sold = 0.0
+    if not obj.track_inventory:
+        from backend.pos.models import InvoiceItem
+
+        sold_agg = (
+            InvoiceItem.objects.filter(
+                product=obj,
+                invoice__status__in=['paid', 'credit', 'partial'],
+            )
+            .exclude(invoice__invoice_type='pending')
+            .aggregate(total=Sum('quantity'))
+        )
+        untracked_sold = float(sold_agg['total'] or 0)
+
+    nr_pairs = []
+    if obj.track_inventory:
+        prefetched = getattr(obj, '_prefetched_objects_cache', {}).get('barcodes')
+        if prefetched is not None:
+            nr_pairs = [
+                (b.purchase_item_id, b.purchase_id)
+                for b in prefetched
+                if b.tag in ('new', 'returned')
+            ]
+        else:
+            nr_pairs = list(
+                obj.barcodes.filter(tag__in=['new', 'returned']).values_list('purchase_item_id', 'purchase_id')
+            )
+
+    return _compute_supplier_breakdown_from_data(
+        obj.track_inventory,
+        items,
+        used_pairs,
+        nr_pairs,
+        untracked_sold=untracked_sold,
+        exclude_fully_zero_rows=exclude_fully_zero_rows,
+    )
 
 
 class ProductListSerializer(serializers.ModelSerializer):

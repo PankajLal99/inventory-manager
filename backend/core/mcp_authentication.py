@@ -24,6 +24,8 @@ _ALLOWED = {
     'expense-borrower-suggestions': {'GET'},
     'global-search': {'GET'},
     'stock-list': {'GET'},
+    'stock-fast-list': {'GET'},
+    'stock-fast-detail': {'GET'},
     'stock-low': {'GET'},
     'stock-out-of-stock': {'GET'},
     'invoice-list-create': {'GET'},

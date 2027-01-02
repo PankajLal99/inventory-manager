@@ -674,11 +674,13 @@ def global_search(request):
             ordered_ids = list(products_base.order_by('name').values_list('id', flat=True)[:product_limit])
 
         if ordered_ids:
+            from backend.catalog.serializers import prefetch_supplier_breakdowns_for_products
+
             preserved_order = Case(
                 *[When(pk=pk, then=Value(idx)) for idx, pk in enumerate(ordered_ids)],
                 output_field=IntegerField(),
             )
-            products = (
+            products = list(
                 products_base.filter(pk__in=ordered_ids)
                 .select_related('category', 'brand')
                 .prefetch_related(
@@ -692,8 +694,9 @@ def global_search(request):
                 .annotate(_search_order=preserved_order)
                 .order_by('_search_order')
             )
+            prefetch_supplier_breakdowns_for_products(products)
         else:
-            products = products_base.none()
+            products = []
 
         product_context = {
             'request': request,
