@@ -527,7 +527,9 @@ export default function POS() {
   const processingQueueIdsRef = useRef<Set<string>>(new Set());
   const MAX_PARALLEL_SCAN_WORKERS = 4;
   const queuedKnownBarcodesRef = useRef<Set<string>>(new Set());
+  const latestCartIdRef = useRef<number | null>(null);
   const queueRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingRefreshCartIdRef = useRef<number | null>(null);
   const queryClient = useQueryClient();
   const barcodeInputRef = useRef<HTMLInputElement>(null);
   const priceInputRefs = useRef<Record<number, HTMLInputElement | null>>({});
@@ -564,11 +566,23 @@ export default function POS() {
     queuedKnownBarcodesRef.current = nextSet;
   }, [cartId, queryClient]);
 
-  const scheduleQueueCartRefresh = useCallback(() => {
+  useEffect(() => {
+    latestCartIdRef.current = cartId;
+  }, [cartId]);
+
+  const scheduleQueueCartRefresh = useCallback((explicitCartId?: number | null) => {
+    const resolvedId = explicitCartId ?? latestCartIdRef.current ?? cartId;
+    if (resolvedId) {
+      pendingRefreshCartIdRef.current = resolvedId;
+    }
     if (queueRefreshTimerRef.current) return;
     queueRefreshTimerRef.current = setTimeout(() => {
-      if (cartId) {
-        queryClient.invalidateQueries({ queryKey: ['cart', cartId] });
+      const targetId = pendingRefreshCartIdRef.current ?? latestCartIdRef.current ?? cartId;
+      pendingRefreshCartIdRef.current = null;
+      if (targetId) {
+        queryClient.invalidateQueries({ queryKey: ['cart', targetId] });
+      } else {
+        queryClient.invalidateQueries({ queryKey: ['cart'] });
       }
       queueRefreshTimerRef.current = null;
     }, 250);
@@ -1251,6 +1265,7 @@ export default function POS() {
           setScanQueue(prev => prev.map(item =>
             item.id === nextItem.id ? { ...item, status: 'success', message: 'Already in cart' } : item
           ));
+          scheduleQueueCartRefresh();
           return;
         }
 
@@ -1304,13 +1319,18 @@ export default function POS() {
 
         queuedKnownBarcodesRef.current.add(String(barcodeToScan || '').trim());
         queuedKnownBarcodesRef.current.add(String(scannedBarcodeForAdd || '').trim());
-        scheduleQueueCartRefresh();
+        const addedCartId = result?.data?._cart_id ?? result?.data?.cart ?? latestCartIdRef.current ?? cartId;
+        if (addedCartId) {
+          latestCartIdRef.current = addedCartId;
+        }
+        scheduleQueueCartRefresh(addedCartId);
 
       } catch (error: any) {
         const errorMsg = error?.response?.data?.message || error?.message || 'Failed';
         const isAlreadyInCartError =
           errorMsg?.includes('already in another cart') || errorMsg?.includes('already been scanned');
-        if (isAlreadyInCartError && cartId) {
+        const activeCartId = latestCartIdRef.current ?? cartId;
+        if (isAlreadyInCartError && activeCartId) {
           const isAnotherCart = errorMsg?.includes('another cart');
           if (!isAnotherCart) {
             setScanQueue(prev => prev.map(item =>
@@ -1318,7 +1338,7 @@ export default function POS() {
             ));
             queuedKnownBarcodesRef.current.add(String(barcodeToScan || '').trim());
             queuedKnownBarcodesRef.current.add(String(scannedBarcodeForAdd || '').trim());
-            scheduleQueueCartRefresh();
+            scheduleQueueCartRefresh(activeCartId);
             return;
           }
         }
@@ -1784,7 +1804,7 @@ export default function POS() {
 
   // Helper function to ensure cart exists before adding items
   const ensureCartAndAddItem = useCallback(async (itemData: any) => {
-    let currentCartId = cartId;
+    let currentCartId = latestCartIdRef.current ?? cartId;
     let cartWasCreated = false;
 
     // If no cart exists, create one first
@@ -1810,6 +1830,7 @@ export default function POS() {
         setInvoiceType(cartInvoiceType);
 
         // Update state immediately
+        latestCartIdRef.current = currentCartId;
         setCartId(currentCartId);
         setActiveTabId(currentCartId);
 
