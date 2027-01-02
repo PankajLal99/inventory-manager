@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { posApi, productsApi, catalogApi, customersApi } from '../../lib/api';
+import { posApi, productsApi, catalogApi, customersApi, wabaApi } from '../../lib/api';
 import { parseBarcodesFromInput, looksLikeBarcode, sanitizeScannedBarcode } from '../../lib/scanningQueue';
 import { auth } from '../../lib/auth';
 import { scaleForEmergencyMask } from '../../lib/emergencyMaskGuard';
@@ -1514,7 +1514,14 @@ export default function POS() {
 
   const checkoutMutation = useMutation({
     mutationFn: (data: any) => posApi.carts.checkout(cartId!, data),
-    onSuccess: () => {
+    onSuccess: (response: any) => {
+      const createdInv = response?.data || response;
+      const createdId = createdInv?.id;
+      const createdType = String(createdInv?.invoice_type || '').toLowerCase();
+      const createdStatus = String(createdInv?.status || '').toLowerCase();
+      if (createdId && (createdType === 'credit' || createdStatus === 'credit') && createdStatus !== 'void') {
+        wabaApi.autoDispatchPosInvoice(Number(createdId)).catch(() => {});
+      }
       queryClient.invalidateQueries({ queryKey: ['pos/invoices'] });
 
       // Close repair modal if open and reset repair fields
@@ -1909,6 +1916,11 @@ export default function POS() {
       // Get invoice ID from response
       const createdInv = response?.data || response;
       const invoiceId = createdInv?.id;
+      const createdType = String(createdInv?.invoice_type || '').toLowerCase();
+      const createdStatus = String(createdInv?.status || '').toLowerCase();
+      if (invoiceId && (createdType === 'credit' || createdStatus === 'credit') && createdStatus !== 'void') {
+        wabaApi.autoDispatchPosInvoice(Number(invoiceId)).catch(() => {});
+      }
 
       if (!invoiceId) {
         alert('Failed to get invoice ID from checkout response');

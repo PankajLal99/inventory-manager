@@ -756,9 +756,9 @@ def pos_invoice_auto_dispatch_view(request, invoice_id: int):
     is_repair = (hasattr(invoice, 'repair') and invoice.repair is not None) or (
         str(store_name or '').strip().lower() == 'repair'
     )
-    if is_repair:
-        return Response({'invoice_id': invoice.id, 'dispatched_count': 0, 'skipped': 'repair_waba_disabled'})
     is_credit = inv_type_lower == 'credit' or inv_status_lower == 'credit'
+    if is_repair and not is_credit:
+        return Response({'invoice_id': invoice.id, 'dispatched_count': 0, 'skipped': 'repair_waba_disabled'})
     is_sale_invoice = inv_type_lower in {'cash', 'upi', 'mixed'} or (
         inv_status_lower in {'paid', 'partial'} and not is_defective
     )

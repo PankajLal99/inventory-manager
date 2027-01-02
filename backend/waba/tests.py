@@ -775,6 +775,37 @@ class POSAndRepairCustomerUpdateTests(TestCase):
                 self.assertTrue(req_obj.full_url.endswith("/api/v1/whatsapp/groups/dispatch"))
                 self.assertEqual(res.json()["logs"][0]["recipient"], "120363888888888888@g.us")
 
+        # 7. Repair store: credit invoice dispatches to group; cash/upi/mixed/pending are skipped
+        repair_store = Store.objects.create(name="Repair", shop_type="repair")
+        inv_rep_credit = Invoice.objects.create(
+            invoice_number="INV-TEST-REP-CREDIT",
+            store=repair_store,
+            customer=c_grp_no_phone,
+            invoice_type="credit",
+            status="credit",
+            total=Decimal("400.00"),
+        )
+        with patch("backend.waba.services.urllib.request.urlopen") as mock_open:
+            mock_open.return_value = _DummyHTTPResp(b'{"status": "sent"}')
+            with patch("backend.waba.renderer.render_pos_invoice_pngs", return_value=[b"PNG"]):
+                res = api.post(f"/api/v1/waba/invoices/{inv_rep_credit.id}/auto-dispatch/", {}, format="json")
+                self.assertEqual(res.status_code, 201)
+                req_obj = mock_open.call_args.args[0]
+                self.assertTrue(req_obj.full_url.endswith("/api/v1/whatsapp/groups/dispatch"))
+
+        for rep_type, rep_status in (("cash", "paid"), ("upi", "paid"), ("mixed", "paid"), ("pending", "draft")):
+            inv_rep_skip = Invoice.objects.create(
+                invoice_number=f"INV-TEST-REP-{rep_type.upper()}",
+                store=repair_store,
+                customer=c_phone,
+                invoice_type=rep_type,
+                status=rep_status,
+                total=Decimal("300.00"),
+            )
+            res = api.post(f"/api/v1/waba/invoices/{inv_rep_skip.id}/auto-dispatch/", {}, format="json")
+            self.assertEqual(res.status_code, 200)
+            self.assertEqual(res.json().get("skipped"), "repair_waba_disabled")
+
     def test_repair_lifecycle_updates_group_phone_skip(self):
         from backend.pos.models import Invoice, Repair
         from backend.locations.models import Store
