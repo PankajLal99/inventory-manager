@@ -68,6 +68,7 @@ def _serialize_row(
     *,
     reserved: int = 0,
     supplier_breakdown: list[dict[str, Any]] | None = None,
+    compact: bool = False,
 ) -> dict[str, Any]:
     total_stock = max(0, int(row.total_stock or 0) - reserved)
     wh_alloc = float(row.warehouse_allocated or 0)
@@ -80,6 +81,18 @@ def _serialize_row(
         status_val = 'low_stock'
     else:
         status_val = 'in_stock'
+
+    if compact:
+        return {
+            'id': row.product_id,
+            'name': row.product_name,
+            'sku': row.sku or '',
+            'limit': threshold,
+            'total': total_stock,
+            'shop': available_qty,
+            'wh': warehouse_qty,
+            'status': status_val,
+        }
 
     payload: dict[str, Any] = {
         'id': row.product_id,
@@ -142,7 +155,11 @@ def fast_stock_summary_list(request):
             status_param = 'out_of_stock'
 
     summary_only = str(request.query_params.get('summary_only', '')).lower() in ('true', '1', 'yes')
-    include_breakdown = str(request.query_params.get('include_breakdown', '')).lower() in ('true', '1', 'yes')
+    compact = str(request.query_params.get('compact', '')).lower() in ('true', '1', 'yes')
+    include_breakdown = (
+        not compact
+        and str(request.query_params.get('include_breakdown', '')).lower() in ('true', '1', 'yes')
+    )
     warehouse_qty_gt_zero = str(request.query_params.get('warehouse_qty_gt_zero', '')).lower() in ('true', '1', 'yes')
     bypass_cache = str(request.query_params.get('refresh', '')).lower() in ('true', '1', 'yes')
     page = _parse_int(request.query_params.get('page'), 1, minimum=1, maximum=10000)
@@ -150,12 +167,12 @@ def fast_stock_summary_list(request):
         request.query_params.get('limit') or request.query_params.get('page_size'),
         20,
         minimum=1,
-        maximum=100,
+        maximum=500 if compact else 100,
     )
 
     cache_key = (
-        f"stock_fast:v1:{search}:{product_id}:{category_id}:{brand_id}:"
-        f"{status_param}:{warehouse_qty_gt_zero}:{summary_only}:{include_breakdown}:{page}:{limit}"
+        f"stock_fast:v2:{search}:{product_id}:{category_id}:{brand_id}:"
+        f"{status_param}:{warehouse_qty_gt_zero}:{summary_only}:{compact}:{include_breakdown}:{page}:{limit}"
     )
     if not bypass_cache:
         try:
@@ -260,6 +277,7 @@ def fast_stock_summary_list(request):
             row,
             reserved=reserved_map.get(row.product_id, 0),
             supplier_breakdown=breakdowns_by_id.get(row.product_id) if include_breakdown else None,
+            compact=compact,
         )
         for row in page_rows
     ]

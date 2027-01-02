@@ -151,6 +151,17 @@ class FastStockSummaryViewTests(TestCase):
         wh_ids = [r["product_id"] for r in wh_resp.json()["results"]]
         self.assertEqual(wh_ids, [self.product_in_stock.id])
 
+        # Compact mode (lightweight keys + limit up to 500 for bulk category comparison)
+        compact_resp = self.client.get("/api/v1/stock/fast/", {"compact": "true", "limit": "500", "refresh": "1"})
+        self.assertEqual(compact_resp.status_code, 200)
+        compact_data = compact_resp.json()
+        self.assertEqual(compact_data["page_size"], 500)
+        self.assertEqual(compact_data["count"], 3)
+        self.assertEqual(
+            set(compact_data["results"][0].keys()),
+            {"id", "name", "sku", "limit", "total", "shop", "wh", "status"},
+        )
+
         # Single-product detail endpoint with supplier_breakdown
         detail_resp = self.client.get(f"/api/v1/stock/fast/{self.product_in_stock.id}/")
         self.assertEqual(detail_resp.status_code, 200)

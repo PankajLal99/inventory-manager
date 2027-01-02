@@ -64,16 +64,23 @@ def _transport_security() -> TransportSecuritySettings:
 mcp = FastMCP(
     name="inventory-manager",
     instructions=(
-        "Inventory Manager MCP server in Code Mode. Always prefer `read_api_batch` to fetch "
-        "multiple read-only GET endpoints in parallel in a single call instead of calling tools "
-        "one at a time. Use `list_apis` first if you need exact endpoint names or routes. "
-        "STOCK & AVAILABILITY: In Inventory Manager, stock is barcode-based (`new` + `returned` "
+        "Inventory Manager MCP server in Code Mode. "
+        "STOCK & AVAILABILITY (CRITICAL): In Inventory Manager, stock is barcode-based (`new` + `returned` "
         "barcodes excluding draft/deleted purchases, sold items, and active cart reservations), "
-        "with shop vs warehouse quantities from finalized purchases. For ANY stock or available-stock "
-        "query, ALWAYS use `check_product_stock` (or `list_low_stock` / `list_out_of_stock`). "
-        "In `check_product_stock`, `total_stock` is total available barcodes (`new`+`returned`), "
-        "`available_quantity` / `shop_stock` is shop-available stock, and `warehouse_stock` is "
-        "warehouse-available stock. "
+        "with shop vs warehouse quantities from finalized purchases. For ANY stock, available-stock, "
+        "category stock comparison, limit-wise, low-stock, out-of-stock, or reorder list query, "
+        "ALWAYS call `check_product_stock` (or `list_low_stock` / `list_out_of_stock`). "
+        "NEVER use `read_api_batch` with legacy `/stock/`, `/stock/low/`, `/stock/out-of-stock/`, or "
+        "`/products/` for stock queries (those are slow/oversized and get truncated). "
+        "When fetching a full category or >20 products (e.g. comparing categories or building a "
+        "limit-wise / reorder table), call `check_product_stock(..., compact=True, limit=500)` "
+        "which returns all products (`id`, `name`, `sku`, `limit`, `total`, `shop`, `wh`, `status`) "
+        "in one fast, non-truncated response. "
+        "In `check_product_stock`, `total_stock`/`total` is total available barcodes (`new`+`returned`), "
+        "`available_quantity`/`shop_stock`/`shop` is shop-available stock, `warehouse_stock`/`wh` is "
+        "warehouse-available stock, and `low_stock_threshold`/`limit` is the reorder limit. "
+        "For other non-stock read-only endpoints, prefer `read_api_batch` to fetch multiple GET "
+        "endpoints in parallel in a single call, and use `list_apis` first if you need exact endpoint names. "
         "Use `get_mcp_tool_history` when the admin asks to inspect recent MCP tool calls, user "
         "queries, errors, or truncated responses. "
         "To create a purchase, ALWAYS use `create_draft_purchase` (creates a draft purchase for "
@@ -298,6 +305,7 @@ async def check_product_stock(
     out_of_stock: bool | None = None,
     include_breakdown: bool = False,
     summary_only: bool = False,
+    compact: bool = False,
     page: int = 1,
     limit: int = 20,
 ) -> dict[str, Any]:
@@ -306,10 +314,14 @@ async def check_product_stock(
     Backed by the database SQL VIEW (`GET /stock/fast/` -> `product_stock_summary_view`) with
     Redis caching (single SQL query, no N+1 overhead). Falls back to `/products/` if the view
     endpoint is unavailable.
-    - `total_stock`: available `new` + `returned` barcodes (excluding draft/deleted purchases,
-      sold items, and active cart reservations).
-    - `available_quantity` / `shop_stock`: shop-available stock (`max(0, total_stock - warehouse)`).
-    - `warehouse_stock`: warehouse-available stock.
+    - `total_stock` / `total`: available `new` + `returned` barcodes (excluding draft/deleted
+      purchases, sold items, and active cart reservations).
+    - `available_quantity` / `shop_stock` / `shop`: shop-available stock (`max(0, total_stock - warehouse)`).
+    - `warehouse_stock` / `wh`: warehouse-available stock.
+    - `low_stock_threshold` / `limit`: product reorder limit.
+    - `compact=True`: returns lightweight rows (`id`, `name`, `sku`, `limit`, `total`, `shop`,
+      `wh`, `status`) and allows `limit` up to 500 in one non-truncated call — ideal for full
+      category comparisons and limit-wise reorder lists.
     - `summary_only=True`: returns instant global stock counts & unit totals in 1 query.
     """
     if product_id is not None:
@@ -331,9 +343,10 @@ async def check_product_stock(
             "products": [_format_product_stock_row(item, include_breakdown=True)],
         }
 
+    effective_limit = _cap_limit(limit, maximum=500 if compact else 50)
     fast_params: dict[str, Any] = {
         "page": max(1, page),
-        "limit": _cap_limit(limit),
+        "limit": effective_limit,
     }
     clean_query = query.strip()
     if clean_query:
@@ -348,22 +361,30 @@ async def check_product_stock(
         fast_params["low_stock"] = "true"
     if out_of_stock is True:
         fast_params["out_of_stock"] = "true"
-    if include_breakdown:
+    if include_breakdown and not compact:
         fast_params["include_breakdown"] = "true"
     if summary_only:
         fast_params["summary_only"] = "true"
+    if compact:
+        fast_params["compact"] = "true"
 
     try:
-        fast_data = await _client.get("/stock/fast/", params=fast_params)
+        get_kwargs: dict[str, Any] = {"params": fast_params}
+        if compact:
+            get_kwargs["max_items"] = 500
+            get_kwargs["max_chars"] = 80000
+        fast_data = await _client.get("/stock/fast/", **get_kwargs)
         if isinstance(fast_data, dict):
             if summary_only and "summary" in fast_data:
+                return fast_data
+            if fast_data.get("_truncated"):
                 return fast_data
             return {
                 "source": fast_data.get("source", "product_stock_summary_view"),
                 "query": clean_query,
                 "count": fast_data.get("count", len(fast_data.get("results", []))),
                 "page": fast_data.get("page", max(1, page)),
-                "page_size": fast_data.get("page_size", _cap_limit(limit)),
+                "page_size": fast_data.get("page_size", effective_limit),
                 "next": fast_data.get("next"),
                 "products": fast_data.get("results", []),
             }
@@ -1276,12 +1297,19 @@ async def _invoke_catalog_endpoint(
             f"Allowed: {entry['methods']}"
         )
     resolved_path = _format_route(entry["route"], path_params)
-    return await _client.request(
-        chosen_method,
-        resolved_path,
-        params=query_params,
-        json_body=body,
+    is_compact_fast_stock = (
+        resolved_path == "/stock/fast/"
+        and isinstance(query_params, dict)
+        and str(query_params.get("compact", "")).lower() in ("true", "1", "yes")
     )
+    req_kwargs: dict[str, Any] = {
+        "params": query_params,
+        "json_body": body,
+    }
+    if is_compact_fast_stock:
+        req_kwargs["max_items"] = 500
+        req_kwargs["max_chars"] = 80000
+    return await _client.request(chosen_method, resolved_path, **req_kwargs)
 
 
 @mcp.tool(annotations=READ_ONLY)

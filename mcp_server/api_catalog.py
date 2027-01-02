@@ -759,6 +759,30 @@ API_CATALOG: list[APIEndpoint] = [
     "tool_name": "api_defective_product_move_out_add_items"
   },
   {
+    "name": "stock-fast-list",
+    "route": "/stock/fast/",
+    "methods": [
+      "GET"
+    ],
+    "module": "inventory",
+    "path_params": [],
+    "doc": "Ultra-fast SQL-view stock summary (supports search, category, brand, status, summary_only, compact=true, limit up to 500)",
+    "tool_name": "api_stock_fast_list"
+  },
+  {
+    "name": "stock-fast-detail",
+    "route": "/stock/fast/<int:product_id>/",
+    "methods": [
+      "GET"
+    ],
+    "module": "inventory",
+    "path_params": [
+      "product_id"
+    ],
+    "doc": "Ultra-fast single-product SQL-view stock summary with supplier breakdown",
+    "tool_name": "api_stock_fast_detail"
+  },
+  {
     "name": "stock-list",
     "route": "/stock/",
     "methods": [
@@ -766,7 +790,7 @@ API_CATALOG: list[APIEndpoint] = [
     ],
     "module": "inventory",
     "path_params": [],
-    "doc": "Optimized stock list with pagination and caching",
+    "doc": "Legacy stock list (slow for large queries; prefer check_product_stock or stock-fast-list)",
     "tool_name": "api_stock_list"
   },
   {

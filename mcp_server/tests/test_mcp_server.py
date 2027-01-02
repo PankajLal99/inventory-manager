@@ -187,6 +187,38 @@ class MCPServerToolTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(oos_res["count"], 1)
             self.assertEqual(oos_res["results"][0]["product__id"], 202)
 
+        compact_calls: list[tuple[str, dict[str, Any] | None, int | None, int | None]] = []
+
+        async def fake_compact_get(
+            path: str,
+            params: dict[str, Any] | None = None,
+            *,
+            max_items: int | None = None,
+            max_chars: int | None = None,
+        ) -> dict[str, Any]:
+            compact_calls.append((path, params, max_items, max_chars))
+            return {
+                "source": "product_stock_summary_view",
+                "count": 353,
+                "page": 1,
+                "page_size": 500,
+                "next": None,
+                "results": [
+                    {"id": i, "name": f"PG{i}", "sku": f"SKU{i}", "limit": 5, "total": 10, "shop": 8.0, "wh": 2.0, "status": "in_stock"}
+                    for i in range(1, 354)
+                ],
+            }
+
+        with patch.object(server._client, "get", side_effect=fake_compact_get):
+            compact_res = await server.check_product_stock(category=39, compact=True, limit=500)
+            self.assertEqual(compact_res["count"], 353)
+            self.assertEqual(len(compact_res["products"]), 353)
+            self.assertEqual(compact_calls[0][0], "/stock/fast/")
+            self.assertEqual(compact_calls[0][1]["compact"], "true")
+            self.assertEqual(compact_calls[0][1]["limit"], 500)
+            self.assertEqual(compact_calls[0][2], 500)
+            self.assertEqual(compact_calls[0][3], 80000)
+
     async def test_tool_call_history_recording_and_analytics(self) -> None:
         import tempfile
         from pathlib import Path

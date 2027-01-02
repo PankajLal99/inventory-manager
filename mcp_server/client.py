@@ -87,38 +87,43 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
-def _trim_payload(data: Any) -> Any:
+def _trim_payload(
+    data: Any,
+    *,
+    max_items: int | None = None,
+    max_chars: int | None = None,
+) -> Any:
     """Cap large lists and oversized JSON payloads for fast MCP responses."""
-    max_items = _env_int("MCP_MAX_LIST_ITEMS", 50)
-    max_chars = _env_int("MCP_MAX_RESPONSE_CHARS", 32000)
+    resolved_max_items = max_items if max_items is not None else _env_int("MCP_MAX_LIST_ITEMS", 50)
+    resolved_max_chars = max_chars if max_chars is not None else _env_int("MCP_MAX_RESPONSE_CHARS", 32000)
 
-    if isinstance(data, list) and len(data) > max_items:
+    if isinstance(data, list) and len(data) > resolved_max_items:
         data = {
-            "results": data[:max_items],
+            "results": data[:resolved_max_items],
             "_truncated": True,
             "_total_items": len(data),
-            "_returned_items": max_items,
+            "_returned_items": resolved_max_items,
             "_hint": "Narrow results using search, page/page_size, or date filters.",
         }
-    elif isinstance(data, dict) and isinstance(data.get("results"), list) and len(data["results"]) > max_items:
+    elif isinstance(data, dict) and isinstance(data.get("results"), list) and len(data["results"]) > resolved_max_items:
         total = len(data["results"])
         data = {
             **data,
-            "results": data["results"][:max_items],
+            "results": data["results"][:resolved_max_items],
             "_truncated": True,
             "_total_items": total,
-            "_returned_items": max_items,
+            "_returned_items": resolved_max_items,
             "_hint": "Narrow results using search, page/page_size, or date filters.",
         }
 
     serialized = json.dumps(data, default=str)
-    if len(serialized) > max_chars:
+    if len(serialized) > resolved_max_chars:
         return {
             "_truncated": True,
             "_total_chars": len(serialized),
-            "_max_chars": max_chars,
+            "_max_chars": resolved_max_chars,
             "_hint": "Response exceeded MCP size limit; narrow query with filters, smaller page_size, or date range.",
-            "preview": serialized[: max_chars - 512],
+            "preview": serialized[: resolved_max_chars - 512],
         }
     return data
 
@@ -173,6 +178,8 @@ class InventoryAPIClient:
         *,
         params: dict[str, Any] | None = None,
         json_body: dict[str, Any] | None = None,
+        max_items: int | None = None,
+        max_chars: int | None = None,
     ) -> Any:
         base_url = get_api_base_url()
         url = f"{base_url}/{path.lstrip('/')}"
@@ -193,7 +200,7 @@ class InventoryAPIClient:
         cache_key = ""
         auth_scope = headers.get("Authorization", "")[-16:]
         if method == "GET" and cache_ttl > 0:
-            cache_key = f"{auth_scope}:{url}?{json.dumps(cleaned_params, sort_keys=True, default=str)}"
+            cache_key = f"{auth_scope}:{url}?{json.dumps(cleaned_params, sort_keys=True, default=str)}:{max_items}:{max_chars}"
             cached = self._get_cache.get(cache_key)
             if cached and (time.monotonic() - cached[0]) < cache_ttl:
                 return cached[1]
@@ -241,15 +248,22 @@ class InventoryAPIClient:
                 payload=data,
             )
 
-        trimmed = _trim_payload(data)
+        trimmed = _trim_payload(data, max_items=max_items, max_chars=max_chars)
         if cache_key and cache_ttl > 0:
             if len(self._get_cache) > 128:
                 self._get_cache.clear()
             self._get_cache[cache_key] = (time.monotonic(), trimmed)
         return trimmed
 
-    async def get(self, path: str, params: dict[str, Any] | None = None) -> Any:
-        return await self.request("GET", path, params=params)
+    async def get(
+        self,
+        path: str,
+        params: dict[str, Any] | None = None,
+        *,
+        max_items: int | None = None,
+        max_chars: int | None = None,
+    ) -> Any:
+        return await self.request("GET", path, params=params, max_items=max_items, max_chars=max_chars)
 
     async def post(self, path: str, json_body: dict[str, Any] | None = None) -> Any:
         return await self.request("POST", path, json_body=json_body)
