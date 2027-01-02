@@ -1119,7 +1119,7 @@ export default function POS() {
               (activeElement as HTMLInputElement).type === 'number';
 
             if (!isPriceInputFocused) {
-              barcodeInputRef.current.focus();
+              barcodeInputRef.current.focus({ preventScroll: true });
             }
           }
         }, 1500);
@@ -1139,7 +1139,7 @@ export default function POS() {
               (activeElement as HTMLInputElement).type === 'number';
 
             if (!isPriceInputFocused) {
-              barcodeInputRef.current.focus();
+              barcodeInputRef.current.focus({ preventScroll: true });
             }
           }
         }, 1500);
@@ -2148,7 +2148,7 @@ export default function POS() {
       // Small delay to ensure DOM is ready
       const timer = setTimeout(() => {
         // Double-check that user is not typing in price input
-        if (barcodeInputRef.current && !isEditingPrice && !isTypingInPriceInput.current) {
+        if (barcodeInputRef.current && !isTypingInPriceInput.current) {
           // Check if any price input is currently focused
           const activeElement = document.activeElement;
           const isPriceInputFocused = activeElement && activeElement.tagName === 'INPUT' &&
@@ -2156,13 +2156,13 @@ export default function POS() {
             activeElement.closest('[class*="price"]') !== null;
 
           if (!isPriceInputFocused) {
-            barcodeInputRef.current.focus();
+            barcodeInputRef.current.focus({ preventScroll: true });
           }
         }
       }, 100);
       return () => clearTimeout(timer);
     }
-  }, [cartId, isEditingPrice]);
+  }, [cartId]);
 
   // Sync invoice_type and customer from cart when it loads
   useEffect(() => {
