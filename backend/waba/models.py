@@ -244,6 +244,7 @@ DEFAULT_MANISH_TRADERS_RULES = {
     'auto_send_ledger_on_entry': True,
     'attendance_master_group_name': 'MT ATTENDANCE',
     'attendance_salary_tag': 'salary',
+    'ai_message_randomizer_enabled': False,
     'message_templates': {
         'attendance_checkin': (
             '✅ *Attendance Check-In — Manish Traders*\n'

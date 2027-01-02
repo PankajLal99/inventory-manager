@@ -626,6 +626,77 @@ class _SafeTemplateDict(dict):
         return ''
 
 
+def _randomize_or_improve_message(text: str) -> str:
+    """Optionally polish/vary message phrasing when WABAConfig.rules['ai_message_randomizer_enabled'] is True."""
+    import random
+    if not text:
+        return text
+    try:
+        cfg = WABAConfig.get_manish_traders_config()
+        enabled = bool((cfg.rules or {}).get('ai_message_randomizer_enabled', False))
+    except Exception:
+        enabled = False
+    if not enabled:
+        return text
+
+    # Optional LLM polish if OPENAI_API_KEY is configured in environment
+    api_key = os.environ.get('OPENAI_API_KEY', '').strip()
+    if api_key:
+        try:
+            req = urllib.request.Request(
+                'https://api.openai.com/v1/chat/completions',
+                data=json.dumps({
+                    'model': os.environ.get('OPENAI_WABA_MODEL', 'gpt-4o-mini'),
+                    'temperature': 0.7,
+                    'max_tokens': 250,
+                    'messages': [
+                        {
+                            'role': 'system',
+                            'content': (
+                                'Lightly vary and polish this WhatsApp shop notification so it sounds warm and natural. '
+                                'Preserve all names, numbers, ticket barcodes, invoice numbers, amounts, and dates verbatim.'
+                            ),
+                        },
+                        {'role': 'user', 'content': text},
+                    ],
+                }).encode('utf-8'),
+                headers={'Content-Type': 'application/json', 'Authorization': f'Bearer {api_key}'},
+                method='POST',
+            )
+            with urllib.request.urlopen(req, timeout=4) as resp:
+                data = json.loads(resp.read().decode('utf-8') or '{}')
+                choices = data.get('choices') or []
+                if choices:
+                    polished = str((choices[0].get('message') or {}).get('content') or '').strip()
+                    if polished:
+                        return polished
+        except Exception:
+            pass
+
+    # Built-in natural phrasing randomizer (zero-latency fallback)
+    out = text
+    for prefix in ('Hi *', 'Hello *', 'Namaste *'):
+        if out.startswith(prefix):
+            alt = random.choice(['Hi *', 'Hello *', 'Namaste *', 'Dear *'])
+            out = alt + out[len(prefix):]
+            break
+    closings = [
+        'We will keep you updated as your repair progresses.',
+        'We will keep you posted with every update on your repair.',
+        'You will receive live updates here as work progresses.',
+    ]
+    if closings[0] in out:
+        out = out.replace(closings[0], random.choice(closings))
+    thanks = [
+        '🙏 Thank you for choosing Manish Traders!',
+        '🙏 Thanks for trusting Manish Traders!',
+        '🙏 We appreciate your visit to Manish Traders!',
+    ]
+    if thanks[0] in out:
+        out = out.replace(thanks[0], random.choice(thanks))
+    return out
+
+
 def _render_waba_template(template_key: str, context: dict[str, Any]) -> str:
     """Render a customizable WABA message template from WABAConfig.rules['message_templates'] with safe fallback."""
     from .models import DEFAULT_MANISH_TRADERS_RULES
@@ -645,7 +716,7 @@ def _render_waba_template(template_key: str, context: dict[str, Any]) -> str:
     rendered = raw_tpl.format_map(_SafeTemplateDict(context))
     # Remove blank lines where optional placeholders (like booking_amount/delivery_date) were empty
     cleaned_lines = [ln for ln in rendered.splitlines() if ln.strip() and not ln.strip().endswith(': Rs.') and not ln.strip().endswith(':')]
-    return '\n'.join(cleaned_lines).strip()
+    return _randomize_or_improve_message('\n'.join(cleaned_lines).strip())
 
 
 def notify_attendance_event(
