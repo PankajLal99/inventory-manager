@@ -822,7 +822,8 @@ export default function InvoiceDetail() {
         queryClient.setQueryData(['invoice', invoiceId], updatedInvoice);
         const updType = String(updatedInvoice.invoice_type || '').toLowerCase();
         const updStatus = String(updatedInvoice.status || '').toLowerCase();
-        if (updatedInvoice.id && updType !== 'defective' && updStatus !== 'void') {
+        const isRepairInv = Boolean(updatedInvoice.repair);
+        if (updatedInvoice.id && !isRepairInv && updType !== 'defective' && updStatus !== 'void') {
           wabaApi.autoDispatchPosInvoice(Number(updatedInvoice.id)).catch(() => {});
         }
       }
@@ -855,7 +856,9 @@ export default function InvoiceDetail() {
         ...(payload.repair_status ? { repair_status: payload.repair_status } : {}),
       }),
     onSuccess: async () => {
-      wabaApi.autoDispatchPosInvoice(Number(invoiceId)).catch(() => {});
+      if (!invoice?.data?.repair) {
+        wabaApi.autoDispatchPosInvoice(Number(invoiceId)).catch(() => {});
+      }
       await queryClient.invalidateQueries({ queryKey: ['invoice', invoiceId] });
       await queryClient.refetchQueries({ queryKey: ['invoice', invoiceId] });
       queryClient.invalidateQueries({ queryKey: ['invoices'] });
@@ -963,7 +966,6 @@ export default function InvoiceDetail() {
     mutationFn: (data: { repair_status: string }) =>
       posApi.repair.updateStatus(invoiceId, data),
     onSuccess: async () => {
-      wabaApi.autoDispatchPosInvoice(Number(invoiceId)).catch(() => {});
       await queryClient.invalidateQueries({ queryKey: ['invoice', invoiceId] });
       queryClient.invalidateQueries({ queryKey: ['repair-invoices'] });
       setShowRepairStatusModal(false);
@@ -1085,7 +1087,9 @@ export default function InvoiceDetail() {
       });
     },
     onSuccess: async () => {
-      wabaApi.autoDispatchPosInvoice(Number(invoiceId)).catch(() => {});
+      if (!invoice?.data?.repair) {
+        wabaApi.autoDispatchPosInvoice(Number(invoiceId)).catch(() => {});
+      }
       await queryClient.invalidateQueries({ queryKey: ['invoice', invoiceId] });
       await queryClient.refetchQueries({ queryKey: ['invoice', invoiceId] });
       const latestInvoice = (queryClient.getQueryData(['invoice', invoiceId]) as any)?.data;
