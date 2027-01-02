@@ -626,6 +626,7 @@ class POSAndRepairCustomerUpdateTests(TestCase):
         self.assertNotEqual(c1.id, c2.id)
         self.assertEqual(Customer.objects.filter(name="Pankaj").count(), 2)
 
+    @override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
     def test_pos_invoice_group_phone_skip_rule_and_cash_upi_mixed(self):
         from django.core.cache import cache
         from backend.pos.models import Invoice
@@ -776,7 +777,7 @@ class POSAndRepairCustomerUpdateTests(TestCase):
                 self.assertEqual(res.json()["logs"][0]["recipient"], "120363888888888888@g.us")
 
         # 7. Repair store: credit invoice dispatches to group; cash/upi/mixed/pending are skipped
-        repair_store = Store.objects.create(name="Repair", shop_type="repair")
+        repair_store = Store.objects.create(name="Repair", code="REPAIR", shop_type="repair")
         inv_rep_credit = Invoice.objects.create(
             invoice_number="INV-TEST-REP-CREDIT",
             store=repair_store,
