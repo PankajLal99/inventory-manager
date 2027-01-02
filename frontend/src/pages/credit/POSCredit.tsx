@@ -1678,35 +1678,56 @@ export default function POSCredit() {
                       {isCustomerSearching ||
                       customerSearch.trim() !== debouncedCustomerSearch.trim() ? (
                         <div className="px-3 py-2 text-sm text-gray-400">Searching…</div>
-                      ) : customersList.length === 0 ? (
-                        <div className="px-3 py-2 text-sm text-gray-400">
-                          No customers found — press Enter to create “{customerSearch.trim()}”
-                        </div>
                       ) : (
-                        customersList.map((c, idx) => (
+                        <>
+                          {customersList.length === 0 ? (
+                            <div className="px-3 py-2 text-sm text-gray-400">
+                              No customers found — press Enter to create “{customerSearch.trim()}”
+                            </div>
+                          ) : (
+                            customersList.map((c, idx) => (
+                              <button
+                                key={`${c.source}-${c.id}`}
+                                type="button"
+                                className={`w-full text-left px-3 py-2 text-sm hover:bg-amber-50 ${
+                                  idx === customerIndex ? 'bg-amber-50' : ''
+                                }`}
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  selectCustomer(c);
+                                }}
+                              >
+                                <div className="flex justify-between gap-2">
+                                  <span className="font-medium text-gray-900 truncate">
+                                    {c.name}
+                                    <span className="ml-2 text-xs font-normal text-gray-500 font-mono">
+                                      {c.phone ? `• ${c.phone}` : '• No mobile'}
+                                    </span>
+                                  </span>
+                                  <span className="text-xs uppercase text-gray-400 shrink-0">{c.source}</span>
+                                </div>
+                                <div className="flex justify-between gap-2 text-xs text-gray-400 mt-0.5">
+                                  <span>{c.phone || '—'}</span>
+                                  <span className="text-amber-700 font-medium">
+                                    ₹{formatNumber(parseFloat(String(c.balance || 0)))}
+                                  </span>
+                                </div>
+                              </button>
+                            ))
+                          )}
                           <button
-                            key={`${c.source}-${c.id}`}
                             type="button"
-                            className={`w-full text-left px-3 py-2 text-sm hover:bg-amber-50 ${
-                              idx === customerIndex ? 'bg-amber-50' : ''
-                            }`}
+                            className="w-full text-left px-3 py-2.5 text-sm font-medium text-blue-600 bg-blue-50/40 hover:bg-blue-50 border-t border-dashed border-blue-200 flex items-center gap-1.5"
                             onMouseDown={(e) => {
                               e.preventDefault();
-                              selectCustomer(c);
+                              setNewCustomer({ name: customerSearch.trim(), phone: '' });
+                              setShowCreateCustomer(true);
                             }}
                           >
-                            <div className="flex justify-between gap-2">
-                              <span className="font-medium text-gray-900 truncate">{c.name}</span>
-                              <span className="text-xs uppercase text-gray-400 shrink-0">{c.source}</span>
-                            </div>
-                            <div className="flex justify-between gap-2 text-xs text-gray-400 mt-0.5">
-                              <span>{c.phone || '—'}</span>
-                              <span className="text-amber-700 font-medium">
-                                ₹{formatNumber(parseFloat(String(c.balance || 0)))}
-                              </span>
-                            </div>
+                            <UserPlus className="h-4 w-4 shrink-0" />
+                            <span>+ Create New Customer “{customerSearch.trim()}”</span>
                           </button>
-                        ))
+                        </>
                       )}
                     </div>
                   )}

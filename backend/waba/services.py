@@ -314,6 +314,25 @@ def dispatch_to_intraflow(
     if waba_group:
         recipient = (waba_group.group_jid or waba_group.group_link or '').strip()
     if not waba_group or not recipient:
+        group_only = False
+        try:
+            group_only = bool((WABAConfig.get_manish_traders_config().rules or {}).get('group_only_no_1to1', False))
+        except Exception:
+            group_only = False
+        if fallback_phone and not group_only:
+            return dispatch_1to1_openwa(
+                event_type=event_type,
+                phone=fallback_phone,
+                message_text=message_text,
+                dedupe_key=dedupe_key,
+                customer=customer,
+                contact_name=customer.name if customer else '',
+                image_png_bytes=image_png_bytes,
+                image_filename=image_filename,
+                dry_run=dry_run,
+                force=force,
+                bypass_rate_cap=bypass_rate_cap,
+            )
         return WABADispatchLog.objects.create(
             event_type=event_type,
             dedupe_key=dedupe_key,
@@ -326,7 +345,9 @@ def dispatch_to_intraflow(
             message_text=message_text,
             has_image=bool(image_png_bytes),
             status='skipped',
-            provider_response={'reason': 'group_only_no_1to1_fallback'},
+            provider_response={
+                'reason': 'group_only_no_1to1_fallback' if group_only else 'No number or groups attached to customer',
+            },
         )
 
     log_row = WABADispatchLog.objects.create(
@@ -382,6 +403,121 @@ def dispatch_to_intraflow(
             elif inner.get('queued') is False or inner.get('openwa_note'):
                 note_str = str(inner.get('openwa_note') or '')
                 log_row.status = 'skipped' if ('not in group' in note_str or 'not an admin' in note_str) else 'failed'
+            else:
+                log_row.status = str(resp_body.get('status') or 'sent')
+            log_row.provider_response = resp_body
+            log_row.save(update_fields=['status', 'provider_response'])
+    except urllib.error.HTTPError as exc:
+        err_txt = exc.read().decode('utf-8', errors='ignore')[:400]
+        log_row.status = 'failed'
+        log_row.provider_response = {'http_status': exc.code, 'error': err_txt}
+        log_row.save(update_fields=['status', 'provider_response'])
+    except Exception as exc:
+        log_row.status = 'logged_offline'
+        log_row.provider_response = {'note': 'IntraFlow unreachable; stored in WABADispatchLog', 'error': str(exc)}
+        log_row.save(update_fields=['status', 'provider_response'])
+    return log_row
+
+
+def format_whatsapp_phone(phone: str | None) -> str:
+    """Return digits-only WhatsApp phone (prefixed with 91 for 10-digit Indian numbers), or ''."""
+    if not phone:
+        return ''
+    indian10 = normalize_indian_phone(phone)
+    if indian10:
+        return f'91{indian10}'
+    digits = re.sub(r'\D', '', str(phone))
+    if 10 <= len(digits) <= 15:
+        return digits
+    return ''
+
+
+def dispatch_1to1_openwa(
+    *,
+    event_type: str,
+    phone: str | None,
+    message_text: str,
+    dedupe_key: str = '',
+    customer=None,
+    contact_name: str = '',
+    image_png_bytes: bytes | None = None,
+    image_filename: str = '',
+    dry_run: bool = False,
+    force: bool = False,
+    bypass_rate_cap: bool = True,
+) -> WABADispatchLog:
+    """Send a 1:1 WhatsApp text message (and optional PNG image) via IntraFlow OpenWA."""
+    if dedupe_key and not force and not dry_run:
+        existing = WABADispatchLog.objects.filter(
+            dedupe_key=dedupe_key,
+            status__in=['sent', 'simulated', 'queued', 'queued_intraflow'],
+        ).first()
+        if existing:
+            return existing
+
+    formatted_phone = format_whatsapp_phone(phone)
+    if not formatted_phone:
+        return WABADispatchLog.objects.create(
+            event_type=event_type,
+            dedupe_key=dedupe_key,
+            waba_group=None,
+            customer=customer,
+            recipient='',
+            message_text=message_text,
+            has_image=bool(image_png_bytes),
+            status='skipped',
+            provider_response={
+                'code': 'no_number_or_groups_attached_to_customer',
+                'reason': 'No number or groups attached to customer',
+            },
+        )
+
+    log_row = WABADispatchLog.objects.create(
+        event_type=event_type,
+        dedupe_key=dedupe_key,
+        waba_group=None,
+        customer=customer,
+        recipient=formatted_phone,
+        message_text=message_text,
+        has_image=bool(image_png_bytes),
+        status='dry_run' if dry_run else 'pending',
+    )
+    if dry_run:
+        log_row.provider_response = {'dry_run': True, 'recipient': formatted_phone, 'channel': 'openwa_1to1'}
+        log_row.save(update_fields=['provider_response'])
+        return log_row
+
+    base_url, pat = _intraflow_config()
+    payload: dict[str, Any] = {
+        'to': formatted_phone,
+        'text': message_text,
+        'message': message_text,
+        'contact_name': contact_name or (customer.name if customer else ''),
+        'bypass_rate_cap': bypass_rate_cap,
+    }
+    if image_png_bytes:
+        payload['file_base64'] = base64.b64encode(image_png_bytes).decode('ascii')
+        payload['filename'] = image_filename or 'invoice.png'
+        payload['mimetype'] = 'image/png'
+
+    headers = {'Content-Type': 'application/json', 'Accept': 'application/json'}
+    if pat:
+        headers['Authorization'] = f'Bearer {pat}'
+
+    req = urllib.request.Request(
+        f'{base_url}/api/v1/whatsapp/openwa/send',
+        data=json.dumps(payload).encode('utf-8'),
+        headers=headers,
+        method='POST',
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            resp_body = json.loads(resp.read().decode('utf-8') or '{}')
+            inner = resp_body.get('provider_response') if isinstance(resp_body.get('provider_response'), dict) else {}
+            if resp_body.get('status') == 'duplicate_blocked':
+                log_row.status = 'skipped'
+            elif inner.get('queued') is False:
+                log_row.status = 'failed'
             else:
                 log_row.status = str(resp_body.get('status') or 'sent')
             log_row.provider_response = resp_body
@@ -940,22 +1076,54 @@ def dispatch_pos_invoice_images(
         inv_type = (getattr(invoice, 'invoice_type', None) or '').strip().lower()
         if not groups and inv_type != 'credit':
             groups = resolve_customer_groups_for_tag(party_customer, get_routing_tags('mt_group'), flag_field='notify_on_invoice')
-    if not groups:
-        return [
-            WABADispatchLog.objects.create(
-                event_type=WABADispatchLog.EVENT_POS_INVOICE,
-                dedupe_key=f'posinv:{invoice.id}:skipped:no_group',
-                customer=party_customer,
-                recipient='',
-                message_text='',
-                has_image=bool(pages),
-                status='skipped',
-                provider_response={'reason': 'no_active_credit_invoice_or_mt_group', 'invoice_number': invoice.invoice_number},
-            )
-        ]
-
     total = len(pages)
     cust_name = party_customer.name if party_customer else (getattr(invoice, 'customer_name', '') or 'Customer')
+    if not groups:
+        phone = format_whatsapp_phone(party_customer.phone if party_customer else '')
+        if not phone:
+            return [
+                WABADispatchLog.objects.create(
+                    event_type=WABADispatchLog.EVENT_POS_INVOICE,
+                    dedupe_key=f'posinv:{invoice.id}:skipped:no_number_or_group',
+                    customer=party_customer,
+                    recipient='',
+                    message_text='',
+                    has_image=bool(pages),
+                    status='skipped',
+                    provider_response={
+                        'code': 'no_number_or_groups_attached_to_customer',
+                        'reason': 'No number or groups attached to customer',
+                        'invoice_number': invoice.invoice_number,
+                    },
+                )
+            ]
+        phone_base_caption = (
+            f'Hi *{cust_name}*,\n'
+            f'Thank you for shopping at Manish Traders!\n'
+            f'🧾 *Invoice #{invoice.invoice_number}*\n'
+            f'💵 Total Amount: *Rs. {Decimal(str(invoice.total)):,.2f}*'
+        )
+        phone_logs: list[WABADispatchLog] = []
+        for idx, png_bytes in enumerate(pages, start=1):
+            caption = phone_base_caption if idx == 1 else f'🧾 Invoice #{invoice.invoice_number} — page {idx} of {total}'
+            if idx == 1 and total > 1:
+                caption += f'\n📄 Page 1 of {total}'
+            phone_logs.append(
+                dispatch_1to1_openwa(
+                    event_type=WABADispatchLog.EVENT_POS_INVOICE,
+                    phone=phone,
+                    message_text=caption,
+                    dedupe_key=f'posinv:{invoice.id}:phone:{phone}:p{idx}',
+                    customer=party_customer,
+                    contact_name=cust_name,
+                    image_png_bytes=png_bytes,
+                    image_filename=f'invoice-{invoice.invoice_number}-p{idx}.png',
+                    dry_run=dry_run,
+                    force=force,
+                )
+            )
+        return phone_logs
+
     base_caption = ''
     if include_caption:
         base_caption = (
@@ -1039,6 +1207,144 @@ def dispatch_pos_pending_images(
                 )
             )
     return logs
+
+
+REPAIR_STATUS_LABELS = {
+    'received': 'Received',
+    'work_in_progress': 'Work in Progress',
+    'done': 'Done (Ready for Pickup)',
+    'delivered': 'Delivered',
+    'not_repaired': 'Not Repaired',
+    'cancelled': 'Cancelled',
+}
+
+
+def dispatch_repair_status_update(
+    repair,
+    *,
+    event_kind: str = 'status_change',
+    old_status: str = '',
+    new_status: str = '',
+    added_items: list[str] | None = None,
+    dry_run: bool = False,
+    force: bool = False,
+) -> list[WABADispatchLog]:
+    """Send WhatsApp repair registration / item-added / status-change update to customer's WABAGroup(s) or phone."""
+    cfg = WABAConfig.get_manish_traders_config()
+    if not cfg.is_enabled:
+        return []
+
+    invoice = getattr(repair, 'invoice', None)
+    if not invoice:
+        return []
+    party_customer = getattr(invoice, 'customer', None)
+    cust_name = (party_customer.name if party_customer else '') or 'Customer'
+    current_status = new_status or getattr(repair, 'status', '') or 'received'
+    status_label = REPAIR_STATUS_LABELS.get(current_status, current_status.replace('_', ' ').title())
+    model_name = (getattr(repair, 'model_name', '') or 'Mobile').strip()
+    barcode = (getattr(repair, 'barcode', '') or '').strip()
+    description = (getattr(repair, 'description', '') or '').strip()
+    booking_amt = getattr(repair, 'booking_amount', None)
+    delivery_date = getattr(repair, 'delivery_date', None)
+    inv_total = Decimal(str(getattr(invoice, 'total', None) or '0'))
+
+    if event_kind == 'registered':
+        lines = [
+            f'Hi *{cust_name}*,',
+            f'We have received your *{model_name}* for repair at Manish Traders.',
+            f'🎫 Ticket: *{barcode}*',
+            f'🧾 Invoice: #{invoice.invoice_number}',
+        ]
+        if description:
+            lines.append(f'🔧 Issue / Details: {description}')
+        if booking_amt and Decimal(str(booking_amt)) > 0:
+            lines.append(f'💰 Booking Amount: Rs. {Decimal(str(booking_amt)):,.2f}')
+        if delivery_date:
+            lines.append(f'📅 Expected Delivery: {delivery_date}')
+        lines.append('We will keep you updated as your repair progresses.')
+        dedupe_suffix = f'registered:{current_status}'
+    elif event_kind == 'item_added':
+        items_text = ', '.join(str(x).strip() for x in (added_items or []) if str(x).strip()) or 'Repair part / service'
+        lines = [
+            f'Hi *{cust_name}*,',
+            f'Update on your *{model_name}* repair (Ticket: *{barcode}*):',
+            f'🛠️ Status: *{status_label}*',
+            f'➕ Added: {items_text}',
+            f'💵 Updated Total: Rs. {inv_total:,.2f}',
+        ]
+        dedupe_suffix = f'item_added:{uuid.uuid4().hex[:8]}'
+    else:
+        lines = [
+            f'Hi *{cust_name}*,',
+            f'Your *{model_name}* repair (Ticket: *{barcode}*) status is now: *{status_label}*.',
+            f'🧾 Invoice: #{invoice.invoice_number}',
+        ]
+        if inv_total > 0 and current_status in {'done', 'delivered', 'work_in_progress'}:
+            lines.append(f'💵 Total Amount: Rs. {inv_total:,.2f}')
+        if delivery_date and current_status in {'done', 'delivered'}:
+            lines.append(f'📅 Delivery Date: {delivery_date}')
+        if current_status == 'done':
+            lines.append('✅ Your device is ready for pickup!')
+        elif current_status == 'delivered':
+            lines.append('🙏 Thank you for choosing Manish Traders!')
+        dedupe_suffix = f'status:{old_status}->{current_status}'
+
+    message_text = '\n'.join(lines)
+
+    groups = resolve_customer_groups_for_tag(party_customer, get_routing_tags('invoice'))
+    if not groups:
+        groups = resolve_customer_groups_for_tag(party_customer, get_routing_tags('mt_group'), flag_field='notify_on_invoice')
+
+    if groups:
+        logs: list[WABADispatchLog] = []
+        for grp in groups:
+            logs.append(
+                dispatch_to_intraflow(
+                    event_type=WABADispatchLog.EVENT_REPAIR_UPDATE,
+                    waba_group=grp,
+                    message_text=message_text,
+                    dedupe_key=f'repair:{repair.id}:{dedupe_suffix}:grp:{grp.id}',
+                    customer=party_customer,
+                    dry_run=dry_run,
+                    force=force,
+                    bypass_rate_cap=True,
+                )
+            )
+        return logs
+
+    phone = format_whatsapp_phone((party_customer.phone if party_customer else '') or getattr(repair, 'contact_no', '') or '')
+    if not phone:
+        return [
+            WABADispatchLog.objects.create(
+                event_type=WABADispatchLog.EVENT_REPAIR_UPDATE,
+                dedupe_key=f'repair:{repair.id}:{dedupe_suffix}:skipped:no_number_or_group',
+                customer=party_customer,
+                recipient='',
+                message_text=message_text,
+                has_image=False,
+                status='skipped',
+                provider_response={
+                    'code': 'no_number_or_groups_attached_to_customer',
+                    'reason': 'No number or groups attached to customer',
+                    'repair_barcode': barcode,
+                    'invoice_number': invoice.invoice_number,
+                },
+            )
+        ]
+
+    return [
+        dispatch_1to1_openwa(
+            event_type=WABADispatchLog.EVENT_REPAIR_UPDATE,
+            phone=phone,
+            message_text=message_text,
+            dedupe_key=f'repair:{repair.id}:{dedupe_suffix}:phone:{phone}',
+            customer=party_customer,
+            contact_name=cust_name,
+            dry_run=dry_run,
+            force=force,
+            bypass_rate_cap=True,
+        )
+    ]
 
 
 def notify_salary_group_payment(

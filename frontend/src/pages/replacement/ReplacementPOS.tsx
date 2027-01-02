@@ -1440,14 +1440,18 @@ export default function ReplacementPOS({ embedded = false, isActive = true, onCa
                             onMouseEnter={() => setCustomerSearchSelectedIndex(index)}
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <div className="font-medium">{customer.name}</div>
+                              <div className="font-medium truncate">
+                                {customer.name}
+                                <span className="ml-2 text-xs font-normal text-gray-500 font-mono">
+                                  {customer.phone ? `• ${customer.phone}` : '• No mobile'}
+                                </span>
+                              </div>
                               {customer.customer_group_name && (
                                 <span className="px-1.5 py-0.5 bg-blue-100 text-blue-700 text-[10px] uppercase tracking-wider rounded font-bold shrink-0">
                                   {customer.customer_group_name}
                                 </span>
                               )}
                             </div>
-                            {customer.phone && <div className="text-sm text-gray-500">{customer.phone}</div>}
                           </button>
                         );
                       })}

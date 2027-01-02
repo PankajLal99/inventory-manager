@@ -822,7 +822,7 @@ export default function InvoiceDetail() {
         queryClient.setQueryData(['invoice', invoiceId], updatedInvoice);
         const updType = String(updatedInvoice.invoice_type || '').toLowerCase();
         const updStatus = String(updatedInvoice.status || '').toLowerCase();
-        if (updatedInvoice.id && (updType === 'credit' || updType === 'pending' || updStatus === 'credit')) {
+        if (updatedInvoice.id && updType !== 'defective' && updStatus !== 'void') {
           wabaApi.autoDispatchPosInvoice(Number(updatedInvoice.id)).catch(() => {});
         }
       }

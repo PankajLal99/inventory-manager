@@ -26,6 +26,9 @@ export const TRIGGER_TREE: ModuleTree[] = [
         entity: 'POS Invoices',
         triggers: [
           { key: 'pos_invoice_create', label: 'POS Invoice Created / Saved', action: 'create', description: 'When a new POS invoice is saved', suggestedTag: 'credit_invoice' },
+          { key: 'pos_cash', label: 'POS Cash Invoice', action: 'create', description: 'When a POS Cash invoice is created or checked out', suggestedTag: 'credit_invoice' },
+          { key: 'pos_upi', label: 'POS UPI Invoice', action: 'create', description: 'When a POS UPI invoice is created or checked out', suggestedTag: 'credit_invoice' },
+          { key: 'pos_mixed', label: 'POS Mixed (Cash + UPI) Invoice', action: 'create', description: 'When a POS Mixed invoice is created or checked out', suggestedTag: 'credit_invoice' },
           { key: 'pos_credit', label: 'POS Marked Credit', action: 'status', description: 'When a POS invoice is marked as Credit', suggestedTag: 'credit_invoice' },
           { key: 'pos_pending', label: 'POS Marked Pending', action: 'status', description: 'When a POS invoice is saved as Pending', suggestedTag: 'mt_group' },
           { key: 'pos_invoice_edit', label: 'POS Invoice Edited', action: 'edit', description: 'When an existing POS invoice is updated', suggestedTag: 'credit_invoice' },

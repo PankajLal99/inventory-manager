@@ -179,24 +179,8 @@ export default function RepairRegistration() {
         mutationFn: async (data: { name: string; phone?: string }) => {
             const payload: any = { ...data };
             if (repairGroup) payload.customer_group = repairGroup.id;
-            try {
-                const resp = await customersApi.create(payload);
-                return resp.data;
-            } catch (err: any) {
-                const duplicateNameError = err?.response?.data?.name;
-                const hasDuplicateName =
-                    Array.isArray(duplicateNameError) &&
-                    duplicateNameError.some((msg: string) => String(msg).toLowerCase().includes('already exists'));
-                if (!hasDuplicateName) throw err;
-
-                const searchResp = await customersApi.list({ exact_name: data.name });
-                const searchData = searchResp?.data;
-                const customers = searchData?.results || searchData?.data || (Array.isArray(searchData) ? searchData : []);
-                const existingCustomer = customers[0];
-
-                if (!existingCustomer) throw err;
-                return existingCustomer;
-            }
+            const resp = await customersApi.create(payload);
+            return resp.data;
         },
         onSuccess: (customer) => {
             setSelectedCustomer(customer);
@@ -432,15 +416,17 @@ export default function RepairRegistration() {
                                 onChange={(e) => setCustomerSearch(e.target.value)}
                                 onKeyDown={(e) => {
                                     const list = Array.isArray(customerSearchResults) ? customerSearchResults : [];
-                                    const canNavigate = (isSearchFocused || customerSearch) && (customerSearch || customerGroupFilter) && list.length > 0;
+                                    const hasCreateOption = customerSearch.trim().length > 0;
+                                    const totalOptions = list.length + (hasCreateOption ? 1 : 0);
+                                    const canNavigate = (isSearchFocused || customerSearch) && (customerSearch || customerGroupFilter) && totalOptions > 0;
                                     if (e.key === 'ArrowDown' && canNavigate) {
                                         e.preventDefault();
-                                        setActiveCustomerIndex((prev) => (prev + 1) % list.length);
+                                        setActiveCustomerIndex((prev) => (prev + 1) % totalOptions);
                                         return;
                                     }
                                     if (e.key === 'ArrowUp' && canNavigate) {
                                         e.preventDefault();
-                                        setActiveCustomerIndex((prev) => (prev <= 0 ? list.length - 1 : prev - 1));
+                                        setActiveCustomerIndex((prev) => (prev <= 0 ? totalOptions - 1 : prev - 1));
                                         return;
                                     }
                                     if (e.key === 'Enter' && canNavigate && activeCustomerIndex >= 0 && activeCustomerIndex < list.length) {
@@ -450,6 +436,11 @@ export default function RepairRegistration() {
                                         setCustomerSearch('');
                                         setRepairContactNo(picked.phone || '');
                                         setIsSearchFocused(false);
+                                        return;
+                                    }
+                                    if (e.key === 'Enter' && hasCreateOption && activeCustomerIndex === list.length) {
+                                        e.preventDefault();
+                                        handleQuickCustomerCreate();
                                         return;
                                     }
                                     if (e.key === 'Escape') {
@@ -500,7 +491,12 @@ export default function RepairRegistration() {
                                     </div>
                                     <div>
                                         <p className="text-xs font-black text-white/60 uppercase tracking-widest leading-none mb-1">Selected</p>
-                                        <p className="font-bold text-white truncate">{selectedCustomer.name}</p>
+                                        <p className="font-bold text-white truncate">
+                                            {selectedCustomer.name}
+                                            <span className="ml-2 text-xs font-normal text-white/80 font-mono">
+                                                {selectedCustomer.phone ? `• ${selectedCustomer.phone}` : '• No mobile'}
+                                            </span>
+                                        </p>
                                     </div>
                                 </div>
                                 <button
@@ -542,12 +538,20 @@ export default function RepairRegistration() {
                                                         <div className="w-10 h-10 bg-gray-100 rounded-xl flex items-center justify-center group-hover:bg-blue-600 transition-colors">
                                                             <User className="h-5 w-5 text-gray-400 group-hover:text-white" />
                                                         </div>
-                                                        <div>
-                                                            <p className="font-black text-gray-900">
-                                                                {c.name}
-                                                                {` (${c.customer_group_name || c.customer_group?.name || 'No Group'})`}
-                                                            </p>
-                                                            <p className="text-xs font-black text-gray-400 group-hover:text-blue-600 transition-colors uppercase">{c.phone || 'No Phone'}</p>
+                                                        <div className="min-w-0">
+                                                            <div className="flex items-center gap-2 flex-wrap">
+                                                                <p className="font-black text-gray-900">
+                                                                    {c.name}
+                                                                    <span className="ml-2 text-xs font-semibold text-gray-500 font-mono">
+                                                                        {c.phone ? `• ${c.phone}` : '• No mobile'}
+                                                                    </span>
+                                                                </p>
+                                                                {(c.customer_group_name || c.customer_group?.name) && (
+                                                                    <span className="px-1.5 py-0.5 bg-blue-100 text-blue-700 text-[10px] uppercase tracking-wider rounded font-bold">
+                                                                        {c.customer_group_name || c.customer_group?.name}
+                                                                    </span>
+                                                                )}
+                                                            </div>
                                                         </div>
                                                     </div>
                                                     <div className="opacity-0 group-hover:opacity-100 transition-opacity">
@@ -566,8 +570,11 @@ export default function RepairRegistration() {
                                         {customerSearch && (
                                             <button
                                                 onClick={handleQuickCustomerCreate}
+                                                onMouseEnter={() => setActiveCustomerIndex(customerSearchResults.length)}
                                                 disabled={createCustomerMutation.isPending}
-                                                className="w-full text-left p-5 text-blue-600 font-black hover:bg-blue-50 rounded-xl flex items-center gap-3 transition-colors border-2 border-dashed border-blue-100 mt-2"
+                                                className={`w-full text-left p-5 text-blue-600 font-black rounded-xl flex items-center gap-3 transition-colors border-2 border-dashed border-blue-100 mt-2 ${
+                                                    activeCustomerIndex === customerSearchResults.length ? 'bg-blue-50' : 'hover:bg-blue-50'
+                                                }`}
                                             >
                                                 <Plus className="h-6 w-6" />
                                                 {createCustomerMutation.isPending ? 'Registering...' : `Register New: "${customerSearch}"`}

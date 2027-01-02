@@ -1064,6 +1064,17 @@ def find_repair_invoice_by_barcode(request):
         return Response({'error': 'Repair invoice not found'}, status=status.HTTP_404_NOT_FOUND)
 
 
+def _safe_dispatch_repair_waba(repair_id: int, **kwargs) -> None:
+    """Best-effort non-blocking WhatsApp notification for repair lifecycle updates."""
+    try:
+        from backend.waba.services import dispatch_repair_status_update
+        repair_obj = Repair.objects.select_related('invoice', 'invoice__customer').filter(pk=repair_id).first()
+        if repair_obj:
+            dispatch_repair_status_update(repair_obj, **kwargs)
+    except Exception:
+        pass
+
+
 @api_view(['PATCH'])
 @permission_classes([IsAuthenticated])
 def update_repair_status(request, pk):
@@ -1106,7 +1117,15 @@ def update_repair_status(request, pk):
             'repair_status': {'old': old_status, 'new': new_status},
         }
     )
-    
+
+    if new_status != old_status:
+        _safe_dispatch_repair_waba(
+            repair.id,
+            event_kind='status_change',
+            old_status=old_status,
+            new_status=new_status,
+        )
+
     serializer = RepairSerializer(repair)
     return Response(serializer.data)
 
@@ -3928,11 +3947,12 @@ def cart_checkout(request, pk):
         )
 
         # 9. Handle Repairs
+        created_repair = None
         if is_repair_shop:
             repair_barcode = f"REP-{timezone.now().strftime('%Y%m%d')}-{str(uuid.uuid4())[:8].upper()}"
             booking_amt = request.data.get('repair_booking_amount')
             booking_amt_decimal = Decimal(str(booking_amt)) if booking_amt else Decimal('0.00')
-            Repair.objects.create(
+            created_repair = Repair.objects.create(
                 invoice=invoice,
                 contact_no=repair_contact_no,
                 model_name=repair_model_name,
@@ -4116,6 +4136,16 @@ def cart_checkout(request, pk):
                 'items_count': items_added
             }
         )
+
+        if created_repair is not None:
+            repair_id_to_notify = created_repair.id
+            transaction.on_commit(
+                lambda: _safe_dispatch_repair_waba(
+                    repair_id_to_notify,
+                    event_kind='registered',
+                    new_status='received',
+                )
+            )
 
         serializer = InvoiceSerializer(invoice)
         return Response(serializer.data, status=status.HTTP_201_CREATED)
@@ -5947,6 +5977,7 @@ def invoice_checkout(request, pk):
     try:
         repair = invoice.repair
         if repair:
+            old_repair_status = repair.status
             submitted_repair_status = request.data.get('repair_status', None)
             if submitted_repair_status not in (None, ''):
                 valid_statuses = [value for value, _ in Repair.STATUS_CHOICES]
@@ -5999,6 +6030,13 @@ def invoice_checkout(request, pk):
             if invoice.items.exists() and repair.status == 'received':
                 repair.status = 'work_in_progress'
             repair.save()
+            if repair.status != old_repair_status:
+                _safe_dispatch_repair_waba(
+                    repair.id,
+                    event_kind='status_change',
+                    old_status=old_repair_status,
+                    new_status=repair.status,
+                )
     except Repair.DoesNotExist:
         pass
 
@@ -6418,6 +6456,7 @@ def invoice_mark_credit(request, pk):
         try:
             repair = invoice.repair
             if repair:
+                old_repair_status = repair.status
                 submitted_repair_status = request.data.get('repair_status', None)
                 if submitted_repair_status not in (None, ''):
                     # Respect latest UI status selection (trim + case-insensitive).
@@ -6448,6 +6487,13 @@ def invoice_mark_credit(request, pk):
                 if not repair.delivery_date:
                     repair.delivery_date = timezone.now().date()
                 repair.save()
+                if repair.status != old_repair_status:
+                    _safe_dispatch_repair_waba(
+                        repair.id,
+                        event_kind='status_change',
+                        old_status=old_repair_status,
+                        new_status=repair.status,
+                    )
         except Repair.DoesNotExist:
             pass
         
@@ -7038,9 +7084,19 @@ def invoice_items(request, pk):
         # If this invoice is linked to a repair, auto-set status to work_in_progress when first product is added (was received)
         try:
             repair = invoice.repair
-            if repair and repair.status == 'received':
-                repair.status = 'work_in_progress'
-                repair.save(update_fields=['status'])
+            if repair:
+                old_repair_status = repair.status
+                if repair.status == 'received':
+                    repair.status = 'work_in_progress'
+                    repair.save(update_fields=['status'])
+                added_label = item.product.name if item.product else 'Repair item'
+                _safe_dispatch_repair_waba(
+                    repair.id,
+                    event_kind='item_added',
+                    old_status=old_repair_status,
+                    new_status=repair.status,
+                    added_items=[added_label],
+                )
         except Repair.DoesNotExist:
             pass
 

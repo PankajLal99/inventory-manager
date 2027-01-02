@@ -155,6 +155,7 @@ class WABADispatchLog(models.Model):
     EVENT_LEDGER = 'credit_ledger_image'
     EVENT_POS_INVOICE = 'pos_invoice_image'
     EVENT_POS_PENDING = 'pos_pending_image'
+    EVENT_REPAIR_UPDATE = 'repair_update'
 
     event_type = models.CharField(max_length=48, db_index=True)
     dedupe_key = models.CharField(max_length=160, blank=True, default='', db_index=True)
@@ -209,7 +210,7 @@ class WABADispatchLog(models.Model):
 
 
 DEFAULT_MANISH_TRADERS_RULES = {
-    'group_only_no_1to1': True,
+    'group_only_no_1to1': False,
     'no_auto_join_groups': True,
     'credit_invoice_target_tag': 'credit_invoice',
     'shop_boy_fallback_tag': 'mt_group',

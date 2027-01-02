@@ -747,19 +747,22 @@ def pos_invoice_auto_dispatch_view(request, invoice_id: int):
     if not cfg.is_enabled:
         return Response({'invoice_id': invoice.id, 'dispatched_count': 0, 'skipped': 'waba_disabled'})
 
-    is_pending = str(invoice.invoice_type or '').lower() == 'pending'
+    inv_type_lower = str(invoice.invoice_type or '').lower()
+    inv_status_lower = str(invoice.status or '').lower()
+    is_pending = inv_type_lower == 'pending'
+    is_defective = inv_type_lower == 'defective'
     is_replacement = bool(getattr(invoice, 'is_replacement_return', False))
     store_name = invoice.store.name if getattr(invoice, 'store', None) else ''
     is_repair = (hasattr(invoice, 'repair') and invoice.repair is not None) or (
         str(store_name or '').strip().lower() == 'repair'
     )
-    is_credit = (
-        str(invoice.invoice_type or '').lower() == 'credit'
-        or str(invoice.status or '').lower() == 'credit'
+    is_credit = inv_type_lower == 'credit' or inv_status_lower == 'credit'
+    is_sale_invoice = inv_type_lower in {'cash', 'upi', 'mixed'} or (
+        inv_status_lower in {'paid', 'partial'} and not is_defective
     )
     if is_pending and not is_repair:
         target_event = WABADispatchLog.EVENT_POS_PENDING
-    elif is_credit or is_replacement:
+    elif is_credit or is_replacement or is_sale_invoice:
         target_event = WABADispatchLog.EVENT_POS_INVOICE
     else:
         target_event = None
@@ -845,9 +848,9 @@ def pos_invoice_auto_dispatch_view(request, invoice_id: int):
     elif is_pending and not is_repair:
         pages = render_pos_invoice_pngs(invoice, quantity_only=True)
         logs = dispatch_pos_pending_images(invoice, pages=pages, dry_run=dry_run, force=force)
-    elif is_credit or is_replacement:
+    elif is_credit or is_replacement or is_sale_invoice:
         pages = render_pos_invoice_pngs(invoice, quantity_only=False)
-        logs = dispatch_pos_invoice_images(invoice, pages=pages, include_caption=False, dry_run=dry_run, force=force)
+        logs = dispatch_pos_invoice_images(invoice, pages=pages, include_caption=is_sale_invoice and not is_credit, dry_run=dry_run, force=force)
     else:
         pages = []
         logs = []

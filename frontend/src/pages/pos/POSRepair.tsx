@@ -1494,7 +1494,7 @@ export default function POS() {
       const createdId = createdInv?.id;
       const createdType = String(createdInv?.invoice_type || '').toLowerCase();
       const createdStatus = String(createdInv?.status || '').toLowerCase();
-      if (createdId && (createdType === 'credit' || createdStatus === 'credit')) {
+      if (createdId && createdType !== 'defective' && createdStatus !== 'void') {
         wabaApi.autoDispatchPosInvoice(Number(createdId)).catch(() => {});
       }
       queryClient.invalidateQueries({ queryKey: ['pos/invoices'] });
@@ -1893,7 +1893,7 @@ export default function POS() {
       const invoiceId = createdInv?.id;
       const createdType = String(createdInv?.invoice_type || '').toLowerCase();
       const createdStatus = String(createdInv?.status || '').toLowerCase();
-      if (invoiceId && (createdType === 'credit' || createdStatus === 'credit')) {
+      if (invoiceId && createdType !== 'defective' && createdStatus !== 'void') {
         wabaApi.autoDispatchPosInvoice(Number(invoiceId)).catch(() => {});
       }
 
@@ -2660,10 +2660,11 @@ export default function POS() {
                             setCustomerSearch('');
                             setCustomerSearchSelectedIndex(-1);
                             updateCartMutation.mutate({ customer: customer.id });
-                          } else if (customers.length === 0) {
+                          } else if (customerSearchSelectedIndex === customers.length || customers.length === 0) {
                             // Create new customer
                             setNewCustomerName(customerSearch.trim());
                             setShowCreateCustomerModal(true);
+                            setCustomerSearchSelectedIndex(-1);
                           }
                         }
                       } else if (e.key === 'ArrowDown') {
@@ -2675,7 +2676,7 @@ export default function POS() {
                             if (Array.isArray(customersResponse)) return customersResponse;
                             return [];
                           })();
-                          const maxIndex = customers.length > 0 ? customers.length - 1 : 0;
+                          const maxIndex = customerSearch.trim() ? customers.length : Math.max(0, customers.length - 1);
                           setCustomerSearchSelectedIndex(prev => prev < maxIndex ? prev + 1 : prev);
                         }
                       } else if (e.key === 'ArrowUp') {
@@ -2698,9 +2699,11 @@ export default function POS() {
                       if (Array.isArray(customersResponse)) return customersResponse;
                       return [];
                     })();
-                    if (customers.length > 0) {
+                    if (customers.length > 0 || customerSearch.trim().length > 0) {
+                      const createIndex = customers.length;
+                      const isCreateSelected = customerSearchSelectedIndex === createIndex;
                       return (
-                        <div className="absolute z-10 w-full mt-1 bg-white border border-gray-200 rounded-lg shadow-lg max-h-48 overflow-y-auto">
+                        <div className="absolute z-10 w-full mt-1 bg-white border border-gray-200 rounded-lg shadow-lg max-h-60 overflow-y-auto">
                           {customers.map((customer: any, index: number) => {
                             const isSelected = index === customerSearchSelectedIndex;
                             return (
@@ -2716,40 +2719,44 @@ export default function POS() {
                                   }`}
                                 onMouseEnter={() => setCustomerSearchSelectedIndex(index)}
                               >
-                                <div className="font-medium">{customer.name}</div>
-                                {customer.phone && (
-                                  <div className="text-sm text-gray-500">{customer.phone}</div>
-                                )}
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="font-medium truncate">
+                                    {customer.name}
+                                    <span className="ml-2 text-xs font-normal text-gray-500 font-mono">
+                                      {customer.phone ? `• ${customer.phone}` : '• No mobile'}
+                                    </span>
+                                  </div>
+                                  {customer.customer_group_name && (
+                                    <span className="px-1.5 py-0.5 bg-blue-100 text-blue-700 text-[10px] uppercase tracking-wider rounded font-bold shrink-0">
+                                      {customer.customer_group_name}
+                                    </span>
+                                  )}
+                                </div>
                               </button>
                             );
                           })}
-                        </div>
-                      );
-                    } else {
-                      // Show "Create New Customer" option when no results found
-                      const isCreateSelected = customerSearchSelectedIndex === 0;
-                      return (
-                        <div className="absolute z-10 w-full mt-1 bg-white border border-gray-200 rounded-lg shadow-lg">
-                          <button
-                            onClick={() => {
-                              // Pre-fill name if search looks like a name
-                              setNewCustomerName(customerSearch.trim());
-                              setShowCreateCustomerModal(true);
-                              setCustomerSearchSelectedIndex(-1);
-                            }}
-                            className={`w-full text-left px-4 py-3 border-b last:border-b-0 flex items-center gap-2 text-blue-600 ${isCreateSelected ? 'bg-blue-100' : 'hover:bg-blue-50'
-                              }`}
-                            onMouseEnter={() => setCustomerSearchSelectedIndex(0)}
-                          >
-                            <UserPlus className="h-4 w-4" />
-                            <div>
-                              <div className="font-medium">Create New Customer</div>
-                              <div className="text-sm text-gray-500">"{customerSearch}"</div>
-                            </div>
-                          </button>
+                          {customerSearch.trim().length > 0 && (
+                            <button
+                              onClick={() => {
+                                setNewCustomerName(customerSearch.trim());
+                                setShowCreateCustomerModal(true);
+                                setCustomerSearchSelectedIndex(-1);
+                              }}
+                              className={`w-full text-left px-4 py-2.5 border-t border-dashed border-blue-200 flex items-center gap-2 text-blue-600 ${isCreateSelected ? 'bg-blue-100' : 'bg-blue-50/40 hover:bg-blue-50'
+                                }`}
+                              onMouseEnter={() => setCustomerSearchSelectedIndex(createIndex)}
+                            >
+                              <UserPlus className="h-4 w-4 shrink-0" />
+                              <div className="text-sm">
+                                <span className="font-semibold">+ Create New Customer</span>{' '}
+                                <span className="text-gray-600">"{customerSearch.trim()}"</span>
+                              </div>
+                            </button>
+                          )}
                         </div>
                       );
                     }
+                    return null;
                   })()}
                 </div>
               </div>

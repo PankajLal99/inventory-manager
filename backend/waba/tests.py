@@ -617,3 +617,184 @@ class WabaAndMcpIntegrationTests(TestCase):
                 att_today.save()
             self.assertEqual(mock_notify.call_count, 2)
             self.assertEqual(mock_notify.call_args.kwargs["event_type"], "checkout")
+
+
+class POSAndRepairCustomerUpdateTests(TestCase):
+    def test_duplicate_customer_names_with_different_phones(self):
+        c1 = Customer.objects.create(name="Pankaj", phone="9876543210")
+        c2 = Customer.objects.create(name="Pankaj", phone="9876543211")
+        self.assertNotEqual(c1.id, c2.id)
+        self.assertEqual(Customer.objects.filter(name="Pankaj").count(), 2)
+
+    def test_pos_invoice_group_phone_skip_rule_and_cash_upi_mixed(self):
+        from backend.pos.models import Invoice
+        from backend.locations.models import Store
+        from backend.waba.services import dispatch_pos_invoice_images
+
+        store = Store.objects.create(name="Main Retail", shop_type="retail")
+        User = get_user_model()
+        staff = User.objects.create_user(username="pos_staff_test", password="p", is_staff=True)
+        api = APIClient()
+        api.force_authenticate(user=staff)
+
+        # 1. Customer with no group and no phone -> skipped with explicit reason
+        c_none = Customer.objects.create(name="NoContact", phone=None)
+        inv_none = Invoice.objects.create(
+            invoice_number="INV-TEST-NONE",
+            store=store,
+            customer=c_none,
+            invoice_type="cash",
+            status="paid",
+            total=Decimal("500.00"),
+        )
+        logs_none = dispatch_pos_invoice_images(inv_none, pages=[b"PNG"], include_caption=True)
+        self.assertEqual(len(logs_none), 1)
+        self.assertEqual(logs_none[0].status, "skipped")
+        self.assertEqual(logs_none[0].provider_response.get("code"), "no_number_or_groups_attached_to_customer")
+
+        # 2. Customer with no group but with phone -> 1:1 OpenWA
+        c_phone = Customer.objects.create(name="Pankaj Phone", phone="9876543212")
+        inv_cash = Invoice.objects.create(
+            invoice_number="INV-TEST-CASH",
+            store=store,
+            customer=c_phone,
+            invoice_type="cash",
+            status="paid",
+            total=Decimal("1200.00"),
+        )
+        with patch("backend.waba.services.urllib.request.urlopen") as mock_open:
+            import json
+            mock_open.return_value = _DummyHTTPResp(b'{"status": "sent"}')
+            with patch("backend.waba.renderer.render_pos_invoice_pngs", return_value=[b"PNG"]):
+                res = api.post(f"/api/v1/waba/invoices/{inv_cash.id}/auto-dispatch/", {}, format="json")
+                self.assertEqual(res.status_code, 201)
+                self.assertEqual(res.json()["dispatched_count"], 1)
+                req_obj = mock_open.call_args.args[0]
+                self.assertTrue(req_obj.full_url.endswith("/api/v1/whatsapp/openwa/send"))
+                body = json.loads(req_obj.data.decode("utf-8"))
+                self.assertEqual(body["to"], "919876543212")
+                self.assertIn("INV-TEST-CASH", body["text"])
+
+        # 3. UPI & Mixed also dispatch
+        for inv_type in ("upi", "mixed"):
+            inv = Invoice.objects.create(
+                invoice_number=f"INV-TEST-{inv_type.upper()}",
+                store=store,
+                customer=c_phone,
+                invoice_type=inv_type,
+                status="paid",
+                total=Decimal("750.00"),
+            )
+            with patch("backend.waba.services.urllib.request.urlopen") as mock_open:
+                mock_open.return_value = _DummyHTTPResp(b'{"status": "sent"}')
+                with patch("backend.waba.renderer.render_pos_invoice_pngs", return_value=[b"PNG"]):
+                    res = api.post(f"/api/v1/waba/invoices/{inv.id}/auto-dispatch/", {}, format="json")
+                    self.assertEqual(res.status_code, 201)
+                    self.assertEqual(res.json()["dispatched_count"], 1)
+
+        # 4. Customer WITH mt_group AND phone -> goes to MT Group, NOT personal phone
+        c_mt = Customer.objects.create(name="Pankaj MT Group", phone="9876543213")
+        mt_grp = WABAGroup.objects.create(
+            name="MT SHOP TEST GRP",
+            tag="mt_group",
+            group_jid="120363777777777777@g.us",
+        )
+        CustomerWABAGroup.objects.create(
+            customer=c_mt, waba_group=mt_grp, tag="mt_group", notify_on_invoice=True, is_active=True
+        )
+        inv_upi_mt = Invoice.objects.create(
+            invoice_number="INV-TEST-UPI-MT",
+            store=store,
+            customer=c_mt,
+            invoice_type="upi",
+            status="paid",
+            total=Decimal("900.00"),
+        )
+        with patch("backend.waba.services.urllib.request.urlopen") as mock_open:
+            mock_open.return_value = _DummyHTTPResp(b'{"status": "sent"}')
+            with patch("backend.waba.renderer.render_pos_invoice_pngs", return_value=[b"PNG"]):
+                res = api.post(f"/api/v1/waba/invoices/{inv_upi_mt.id}/auto-dispatch/", {}, format="json")
+                self.assertEqual(res.status_code, 201)
+                self.assertEqual(res.json()["dispatched_count"], 1)
+                req_obj = mock_open.call_args.args[0]
+                self.assertTrue(req_obj.full_url.endswith("/api/v1/whatsapp/groups/dispatch"))
+                self.assertEqual(res.json()["logs"][0]["recipient"], "120363777777777777@g.us")
+
+    def test_repair_lifecycle_updates_group_phone_skip(self):
+        from backend.pos.models import Invoice, Repair
+        from backend.locations.models import Store
+        from backend.waba.services import dispatch_repair_status_update
+
+        store = Store.objects.create(name="Repair", shop_type="repair")
+        c_phone = Customer.objects.create(name="Pankaj Repair", phone="9876543219")
+        inv = Invoice.objects.create(
+            invoice_number="INV-REP-1",
+            store=store,
+            customer=c_phone,
+            invoice_type="pending",
+            status="draft",
+            total=Decimal("1500.00"),
+        )
+        repair = Repair.objects.create(
+            invoice=inv,
+            contact_no="9876543219",
+            model_name="iPhone 14",
+            description="Screen replacement",
+            booking_amount=Decimal("500.00"),
+            status="received",
+            barcode="REP-TEST-001",
+        )
+        with patch("backend.waba.services.urllib.request.urlopen") as mock_open:
+            import json
+            mock_open.return_value = _DummyHTTPResp(b'{"status": "sent"}')
+            logs_reg = dispatch_repair_status_update(repair, event_kind="registered", new_status="received")
+            self.assertEqual(len(logs_reg), 1)
+            self.assertEqual(logs_reg[0].status, "sent")
+            self.assertIn("Hi *Pankaj Repair*", logs_reg[0].message_text)
+            self.assertIn("iPhone 14", logs_reg[0].message_text)
+            self.assertIn("Screen replacement", logs_reg[0].message_text)
+
+            logs_item = dispatch_repair_status_update(
+                repair,
+                event_kind="item_added",
+                old_status="received",
+                new_status="work_in_progress",
+                added_items=["Original OLED Display"],
+            )
+            self.assertEqual(len(logs_item), 1)
+            self.assertIn("Original OLED Display", logs_item[0].message_text)
+            self.assertIn("Work in Progress", logs_item[0].message_text)
+
+            repair.status = "done"
+            repair.save(update_fields=["status"])
+            logs_done = dispatch_repair_status_update(
+                repair,
+                event_kind="status_change",
+                old_status="work_in_progress",
+                new_status="done",
+            )
+            self.assertEqual(len(logs_done), 1)
+            self.assertIn("ready for pickup", logs_done[0].message_text)
+
+        # No group & no phone -> skipped
+        c_empty = Customer.objects.create(name="NoPhoneRepair", phone=None)
+        inv2 = Invoice.objects.create(
+            invoice_number="INV-REP-2",
+            store=store,
+            customer=c_empty,
+            invoice_type="pending",
+            status="draft",
+            total=Decimal("0.00"),
+        )
+        repair2 = Repair.objects.create(
+            invoice=inv2,
+            contact_no="",
+            model_name="Redmi Note 12",
+            description="Battery issue",
+            status="received",
+            barcode="REP-TEST-002",
+        )
+        logs_skip = dispatch_repair_status_update(repair2, event_kind="registered", new_status="received")
+        self.assertEqual(len(logs_skip), 1)
+        self.assertEqual(logs_skip[0].status, "skipped")
+        self.assertEqual(logs_skip[0].provider_response.get("code"), "no_number_or_groups_attached_to_customer")

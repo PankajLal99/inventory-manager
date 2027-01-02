@@ -21,7 +21,7 @@ class CustomerGroup(models.Model):
 
 class Customer(models.Model):
     """Customers"""
-    name = models.CharField(max_length=200, unique=True)
+    name = models.CharField(max_length=200, db_index=True)
     phone = models.CharField(max_length=20, unique=True, blank=True, null=True)
     email = models.EmailField(blank=True)
     address = models.TextField(blank=True)
