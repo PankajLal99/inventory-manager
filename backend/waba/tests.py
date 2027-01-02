@@ -627,9 +627,12 @@ class POSAndRepairCustomerUpdateTests(TestCase):
         self.assertEqual(Customer.objects.filter(name="Pankaj").count(), 2)
 
     def test_pos_invoice_group_phone_skip_rule_and_cash_upi_mixed(self):
+        from django.core.cache import cache
         from backend.pos.models import Invoice
         from backend.locations.models import Store
         from backend.waba.services import dispatch_pos_invoice_images
+
+        cache.delete_many([f"waba:dispatch:lock:pos_invoice:{i}" for i in range(1, 20)])
 
         store = Store.objects.create(name="Main Retail", shop_type="retail")
         User = get_user_model()
@@ -692,7 +695,7 @@ class POSAndRepairCustomerUpdateTests(TestCase):
                     self.assertEqual(res.status_code, 201)
                     self.assertEqual(res.json()["dispatched_count"], 1)
 
-        # 4. Customer WITH mt_group AND phone -> goes to MT Group, NOT personal phone
+        # 4. Customer WITH mt_group AND phone -> Cash/UPI/Mixed goes 1:1 to phone, NOT to MT Group
         c_mt = Customer.objects.create(name="Pankaj MT Group", phone="9876543213")
         mt_grp = WABAGroup.objects.create(
             name="MT SHOP TEST GRP",
@@ -717,8 +720,60 @@ class POSAndRepairCustomerUpdateTests(TestCase):
                 self.assertEqual(res.status_code, 201)
                 self.assertEqual(res.json()["dispatched_count"], 1)
                 req_obj = mock_open.call_args.args[0]
+                self.assertTrue(req_obj.full_url.endswith("/api/v1/whatsapp/openwa/send"))
+                self.assertEqual(res.json()["logs"][0]["recipient"], "919876543213")
+
+        # 5. Customer WITH groups and NO phone -> Cash/UPI/Mixed is skipped (never sent to group)
+        c_grp_no_phone = Customer.objects.create(name="Group NoPhone", phone=None)
+        inv_grp = WABAGroup.objects.create(
+            name="CREDIT TEST GRP",
+            tag="credit_invoice",
+            group_jid="120363888888888888@g.us",
+        )
+        CustomerWABAGroup.objects.create(
+            customer=c_grp_no_phone, waba_group=mt_grp, tag="mt_group", notify_on_invoice=True, is_active=True
+        )
+        CustomerWABAGroup.objects.create(
+            customer=c_grp_no_phone, waba_group=inv_grp, tag="credit_invoice", notify_on_invoice=True, is_active=True
+        )
+        for inv_type in ("cash", "upi", "mixed"):
+            inv_skip = Invoice.objects.create(
+                invoice_number=f"INV-TEST-GRP-NOPHONE-{inv_type.upper()}",
+                store=store,
+                customer=c_grp_no_phone,
+                invoice_type=inv_type,
+                status="paid",
+                total=Decimal("500.00"),
+            )
+            with patch("backend.waba.services.urllib.request.urlopen") as mock_open:
+                with patch("backend.waba.renderer.render_pos_invoice_pngs", return_value=[b"PNG"]):
+                    res = api.post(f"/api/v1/waba/invoices/{inv_skip.id}/auto-dispatch/", {}, format="json")
+                    self.assertEqual(res.status_code, 201)
+                    self.assertEqual(res.json()["logs"][0]["status"], "skipped")
+                    dispatch_calls = [
+                        c.args[0].full_url
+                        for c in mock_open.call_args_list
+                        if "/openwa/send" in c.args[0].full_url or "/groups/dispatch" in c.args[0].full_url
+                    ]
+                    self.assertEqual(dispatch_calls, [])
+
+        # 6. Credit invoice for customer WITH group and NO phone -> still goes to group
+        inv_credit_grp = Invoice.objects.create(
+            invoice_number="INV-TEST-CREDIT-GRP",
+            store=store,
+            customer=c_grp_no_phone,
+            invoice_type="credit",
+            status="credit",
+            total=Decimal("1500.00"),
+        )
+        with patch("backend.waba.services.urllib.request.urlopen") as mock_open:
+            mock_open.return_value = _DummyHTTPResp(b'{"status": "sent"}')
+            with patch("backend.waba.renderer.render_pos_invoice_pngs", return_value=[b"PNG"]):
+                res = api.post(f"/api/v1/waba/invoices/{inv_credit_grp.id}/auto-dispatch/", {}, format="json")
+                self.assertEqual(res.status_code, 201)
+                req_obj = mock_open.call_args.args[0]
                 self.assertTrue(req_obj.full_url.endswith("/api/v1/whatsapp/groups/dispatch"))
-                self.assertEqual(res.json()["logs"][0]["recipient"], "120363777777777777@g.us")
+                self.assertEqual(res.json()["logs"][0]["recipient"], "120363888888888888@g.us")
 
     def test_repair_lifecycle_updates_group_phone_skip(self):
         from backend.pos.models import Invoice, Repair
